@@ -5,7 +5,10 @@ import {
   Marker as LeafletMarker,
   Popup as LeafletPopup,
   useMap as useLeafletMap,
+  TileLayer,
+  useMapEvents,
 } from 'react-leaflet';
+
 import 'leaflet/dist/leaflet.css';
 
 import {

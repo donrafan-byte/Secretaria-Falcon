@@ -128,4 +128,12 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
     expected: 'PERMISSION_DENIED',
     rationale: 'canOperateField() blocks consulta users from mutating zoneUnits.',
   },
+  {
+    id: 15,
+    name: 'Standard Operator Writing Cuadrantes de Paz Catalog',
+    collection: 'cuadrantesPaz',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    rationale: 'canEditCatalogs() restricts cuadrantesPaz mutations to Admin and Supervisors.',
+  },
 ];

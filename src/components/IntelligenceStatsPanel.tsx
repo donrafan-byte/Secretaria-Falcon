@@ -128,7 +128,8 @@ export function resolveTrujilloMunicipality(
 
   if (hasValidCoords) {
     for (const muni of TRUJILLO_MUNICIPALITY_BOUNDARIES) {
-      if (isPointInPolygon({ lat, lng }, muni.polygon)) {
+      const rings = muni.polygons ?? [muni.polygon];
+      if (rings.some((ring) => isPointInPolygon({ lat, lng }, ring))) {
         return muni;
       }
     }

@@ -19,6 +19,7 @@ import {
   CUADRANTE_TYPE_LABELS,
   TRUJILLO_CUADRANTES_PAZ,
   getCuadranteByCode,
+  type CuadrantePaz,
 } from '../data/trujilloCuadrantes';
 import {
   getCompaniasForDestacamento,
@@ -45,6 +46,7 @@ interface CommissionFormModalProps {
   initial?: Commission | null;
   prefillUnit?: ZoneUnit | null;
   zoneUnits?: ZoneUnit[];
+  cuadrantes?: CuadrantePaz[];
   existingCommissions?: Commission[];
   defaultDestacamento?: DestacamentoId;
   defaultAuthorizer?: string;
@@ -57,6 +59,7 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
   initial,
   prefillUnit,
   zoneUnits = [],
+  cuadrantes = TRUJILLO_CUADRANTES_PAZ,
   existingCommissions = [],
   defaultDestacamento = 'REG-CENTRAL',
   defaultAuthorizer = '',
@@ -291,7 +294,7 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
 
   const handleCuadranteSelect = (code: string) => {
     setCuadrantePaz(code);
-    const q = getCuadranteByCode(code);
+    const q = getCuadranteByCode(code, cuadrantes);
     if (!q) return;
     setSector(`${q.codigo} — ${q.municipio} (${q.sectores.split(',')[0].trim()})`.slice(0, 100));
     setLat(String(q.lat));
@@ -736,7 +739,7 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
                   className="w-full bg-[#0B1117] border border-teal-700/60 rounded-md px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-teal-400"
                 >
                   <option value="">Sin cuadrante específico (sector libre)</option>
-                  {TRUJILLO_CUADRANTES_PAZ.map((q) => (
+                  {cuadrantes.map((q) => (
                     <option key={q.codigo} value={q.codigo}>
                       {q.codigo} · {q.municipio} — {q.nombre} ({CUADRANTE_TYPE_LABELS[q.tipo]})
                     </option>

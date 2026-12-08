@@ -10,6 +10,7 @@ import {
   Copy,
   Crosshair,
   Database,
+  Edit3,
   History,
   MapPin,
   Phone,
@@ -63,7 +64,7 @@ interface VerificationViewProps {
   onSaveVerificationLog: (payload: VerificationLogFormPayload) => Promise<void>;
   onUpdateVerificationResult: (log: VerificationLog, resultado: VerificationResult) => Promise<void>;
   onDeleteVerificationLog: (log: VerificationLog) => Promise<void>;
-  onSaveWantedRecord: (payload: WantedRecordFormPayload) => Promise<void>;
+  onSaveWantedRecord: (payload: WantedRecordFormPayload, existingId?: string) => Promise<void>;
   onToggleWantedStatus: (record: WantedRecord) => Promise<void>;
   onDeleteWantedRecord: (record: WantedRecord) => Promise<void>;
   onLocateCoords: (lat: number, lng: number, zoom?: number) => void;
@@ -272,8 +273,9 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
   const [wantedSearch, setWantedSearch] = useState('');
   const [wantedFilter, setWantedFilter] = useState<'all' | 'solicitado' | 'persona' | 'vehiculo'>('all');
   const [wantedModalOpen, setWantedModalOpen] = useState(false);
+  const [editingWanted, setEditingWanted] = useState<WantedRecord | null>(null);
 
-  // New Wanted Record modal form
+  // New / Edit Wanted Record modal form
   const [wTipo, setWTipo] = useState<VerificationEntityType>('persona');
   const [wIdentificador, setWIdentificador] = useState('');
   const [wNombre, setWNombre] = useState('');
@@ -285,6 +287,36 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
   const [wNotas, setWNotas] = useState('');
   const [savingWanted, setSavingWanted] = useState(false);
   const [wantedError, setWantedError] = useState<string | null>(null);
+
+  const openNewWantedModal = () => {
+    setEditingWanted(null);
+    setWantedError(null);
+    setWTipo('persona');
+    setWIdentificador('');
+    setWNombre('');
+    setWAlias('');
+    setWDelito('');
+    setWExpediente('');
+    setWOrganismo('CICPC Delegación Municipal Coro');
+    setWPeligrosidad('alta');
+    setWNotas('');
+    setWantedModalOpen(true);
+  };
+
+  const openEditWantedModal = (rec: WantedRecord) => {
+    setEditingWanted(rec);
+    setWantedError(null);
+    setWTipo(rec.tipo);
+    setWIdentificador(rec.identificador);
+    setWNombre(rec.nombreDescripcion);
+    setWAlias(rec.aliasOSecundario);
+    setWDelito(rec.delito);
+    setWExpediente(rec.expediente);
+    setWOrganismo(rec.organismoSolicitante);
+    setWPeligrosidad(rec.peligrosidad);
+    setWNotas(rec.notas);
+    setWantedModalOpen(true);
+  };
 
   // Instant cross-check results
   const matchedWanted = useMemo(() => {
@@ -473,19 +505,23 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
 
     setSavingWanted(true);
     try {
-      await onSaveWantedRecord({
-        tipo: wTipo,
-        identificador: wIdentificador.trim().toUpperCase().slice(0, 48),
-        nombreDescripcion: wNombre.trim().slice(0, 120),
-        aliasOSecundario: wAlias.trim().slice(0, 100),
-        delito: wDelito.trim().slice(0, 120),
-        expediente: wExpediente.trim().toUpperCase().slice(0, 80),
-        organismoSolicitante: wOrganismo.trim().slice(0, 100),
-        peligrosidad: wPeligrosidad,
-        estado: 'solicitado',
-        notas: wNotas.trim().slice(0, 500),
-      });
+      await onSaveWantedRecord(
+        {
+          tipo: wTipo,
+          identificador: wIdentificador.trim().toUpperCase().slice(0, 48),
+          nombreDescripcion: wNombre.trim().slice(0, 120),
+          aliasOSecundario: wAlias.trim().slice(0, 100),
+          delito: wDelito.trim().slice(0, 120),
+          expediente: wExpediente.trim().toUpperCase().slice(0, 80),
+          organismoSolicitante: wOrganismo.trim().slice(0, 100),
+          peligrosidad: wPeligrosidad,
+          estado: editingWanted ? editingWanted.estado : 'solicitado',
+          notas: wNotas.trim().slice(0, 500),
+        },
+        editingWanted?.id
+      );
       setWantedModalOpen(false);
+      setEditingWanted(null);
       setWIdentificador('');
       setWNombre('');
       setWAlias('');
@@ -493,7 +529,11 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
       setWExpediente('');
       setWNotas('');
     } catch {
-      setWantedError('Error al registrar la orden judicial en Firestore.');
+      setWantedError(
+        editingWanted
+          ? 'Error al actualizar la orden judicial en Firestore.'
+          : 'Error al registrar la orden judicial en Firestore.'
+      );
     } finally {
       setSavingWanted(false);
     }
@@ -799,7 +839,7 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setWantedModalOpen(true)}
+              onClick={openNewWantedModal}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-600 rounded-md transition-colors cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
@@ -2283,7 +2323,16 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
                     </button>
 
                     {canEditCatalogs && (
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditWantedModal(rec)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-[#192332] hover:bg-[#233145] text-slate-200 rounded cursor-pointer"
+                          title="Editar orden judicial"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 text-sky-400" />
+                          Editar
+                        </button>
                         <button
                           type="button"
                           onClick={() => void onToggleWantedStatus(rec)}
@@ -2313,7 +2362,7 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
         </div>
       )}
 
-      {/* MODAL: REGISTRAR NUEVA ORDEN / SOLICITADO */}
+      {/* MODAL: REGISTRAR O EDITAR ORDEN / SOLICITADO */}
       {canEditCatalogs && wantedModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-[#111822] border border-slate-700 rounded-xl w-full max-w-lg shadow-2xl overflow-hidden my-auto">
@@ -2321,12 +2370,17 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
               <div className="flex items-center gap-2">
                 <ShieldAlert className="w-5 h-5 text-red-400" />
                 <h2 className="font-display text-lg font-bold text-white">
-                  Cargar Persona o Vehículo Solicitado
+                  {editingWanted
+                    ? 'Editar Persona o Vehículo Solicitado'
+                    : 'Cargar Persona o Vehículo Solicitado'}
                 </h2>
               </div>
               <button
                 type="button"
-                onClick={() => setWantedModalOpen(false)}
+                onClick={() => {
+                  setWantedModalOpen(false);
+                  setEditingWanted(null);
+                }}
                 className="text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -2500,7 +2554,10 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setWantedModalOpen(false)}
+                  onClick={() => {
+                    setWantedModalOpen(false);
+                    setEditingWanted(null);
+                  }}
                   className="px-4 py-2 text-xs font-medium text-slate-300 bg-[#192332] hover:bg-[#243247] rounded-md cursor-pointer"
                 >
                   Cancelar
@@ -2510,7 +2567,11 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
                   disabled={savingWanted}
                   className="px-4 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-600 disabled:opacity-60 rounded-md cursor-pointer"
                 >
-                  {savingWanted ? 'Registrando...' : 'Guardar Orden Judicial'}
+                  {savingWanted
+                    ? 'Guardando...'
+                    : editingWanted
+                      ? 'Guardar Cambios'
+                      : 'Guardar Orden Judicial'}
                 </button>
               </div>
             </form>

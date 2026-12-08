@@ -28,9 +28,10 @@ export type FriendlyForceFormPayload = Omit<
 
 export const GangZoneFormModal: React.FC<{
   initial?: GangZone | null;
+  defaultCoords?: { lat: number; lng: number } | null;
   onClose: () => void;
   onSave: (payload: GangFormPayload, existingId?: string) => Promise<void>;
-}> = ({ initial, onClose, onSave }) => {
+}> = ({ initial, defaultCoords = null, onClose, onSave }) => {
   const isEditing = Boolean(initial);
   const [nombre, setNombre] = useState(initial?.nombre ?? '');
   const [alias, setAlias] = useState(initial?.alias ?? '');
@@ -43,8 +44,12 @@ export const GangZoneFormModal: React.FC<{
   const [recomendacionTactica, setRecomendacionTactica] = useState(
     initial?.recomendacionTactica ?? ''
   );
-  const [lat, setLat] = useState(String(initial?.lat ?? TRUJILLO_SECTORS[3].lat));
-  const [lng, setLng] = useState(String(initial?.lng ?? TRUJILLO_SECTORS[3].lng));
+  const [lat, setLat] = useState(
+    String(initial?.lat ?? defaultCoords?.lat ?? TRUJILLO_SECTORS[3].lat)
+  );
+  const [lng, setLng] = useState(
+    String(initial?.lng ?? defaultCoords?.lng ?? TRUJILLO_SECTORS[3].lng)
+  );
   const [radioKm, setRadioKm] = useState(String(initial?.radioKm ?? 10));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -256,9 +261,10 @@ export const GangZoneFormModal: React.FC<{
 
 export const FriendlyForceFormModal: React.FC<{
   initial?: FriendlyForce | null;
+  defaultCoords?: { lat: number; lng: number } | null;
   onClose: () => void;
   onSave: (payload: FriendlyForceFormPayload, existingId?: string) => Promise<void>;
-}> = ({ initial, onClose, onSave }) => {
+}> = ({ initial, defaultCoords = null, onClose, onSave }) => {
   const isEditing = Boolean(initial);
   const [nombre, setNombre] = useState(initial?.nombre ?? '');
   const [organismo, setOrganismo] = useState<FriendlyAgency>(initial?.organismo ?? 'PNB');
@@ -268,8 +274,12 @@ export const FriendlyForceFormModal: React.FC<{
     initial?.frecuenciaRadio ?? 'VHF 154.000 MHz'
   );
   const [capacidad, setCapacidad] = useState(initial?.capacidad ?? '');
-  const [lat, setLat] = useState(String(initial?.lat ?? TRUJILLO_SECTORS[3].lat));
-  const [lng, setLng] = useState(String(initial?.lng ?? TRUJILLO_SECTORS[3].lng));
+  const [lat, setLat] = useState(
+    String(initial?.lat ?? defaultCoords?.lat ?? TRUJILLO_SECTORS[3].lat)
+  );
+  const [lng, setLng] = useState(
+    String(initial?.lng ?? defaultCoords?.lng ?? TRUJILLO_SECTORS[3].lng)
+  );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 

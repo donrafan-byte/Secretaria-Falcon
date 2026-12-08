@@ -1,17 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import L from 'leaflet';
 import {
-  AdvancedMarker,
-  InfoWindow,
-  Map as GoogleMap,
-  useMap,
-  type MapMouseEvent,
-} from '@vis.gl/react-google-maps';
-import {
-  GOOGLE_MAPS_API_KEY,
-  GOOGLE_MAPS_ATTRIBUTION_IDS,
-  GOOGLE_MAPS_MAP_ID,
+  LeafletMap,
+  LeafletMarker,
+  LeafletPopup,
+  useLeafletMap,
   type TacticalBaseMapStyle,
-} from '../lib/googleMaps';
+} from '../lib/leafletMap';
 import {
   AlertTriangle,
   Anchor,
@@ -132,7 +127,10 @@ export type TacticalMapMode =
   | 'relocate_commission'
   | 'relocate_unit'
   | 'relocate_incident'
-  | 'create_unit';
+  | 'create_unit'
+  | 'create_cuadrante'
+  | 'create_friendly'
+  | 'create_gang';
 
 export interface MapLayerVisibility {
   boundaries: boolean;
@@ -148,11 +146,13 @@ export interface MapLayerVisibility {
   crimeZones: boolean;
   gangZones: boolean;
   friendlyForces: boolean;
+  fanbForces: boolean;
 }
 
 interface TacticalMapProps {
   commissions: Commission[];
   zoneUnits: ZoneUnit[];
+  cuadrantes?: CuadrantePaz[];
   incidents: Incident[];
   patrolPoints: PatrolPoint[];
   liveLocations: LiveLocation[];
@@ -180,6 +180,11 @@ interface TacticalMapProps {
   relocatingIncident?: Incident | null;
   onMapClickForRelocateIncident?: (coords: { lat: number; lng: number }) => void;
   onMapClickForCreateUnit?: (coords: { lat: number; lng: number }) => void;
+  onMapClickForCreateCuadrante?: (coords: { lat: number; lng: number }) => void;
+  onMapClickForCreateFriendly?: (coords: { lat: number; lng: number }) => void;
+  onMapClickForCreateGang?: (coords: { lat: number; lng: number }) => void;
+  onEditCuadrante?: (cuadrante: CuadrantePaz) => void;
+  onEditPatrolPoint?: (point: PatrolPoint) => void;
   onEditGangZone?: (zone: GangZone) => void;
   onEditFriendlyForce?: (force: FriendlyForce) => void;
   onEditZoneUnit?: (unit: ZoneUnit) => void;
@@ -214,7 +219,7 @@ interface TacticalMapProps {
   onOpenIncidentHistory?: () => void;
 }
 
-const DEFAULT_CENTER = { lat: 11.4045, lng: -69.6734 };
+const DEFAULT_CENTER = { lat: 11.24, lng: -69.72 };
 const DEFAULT_ZOOM = 8;
 
 type ActivePopup =
@@ -255,13 +260,14 @@ function CameraController({
   commissions: Commission[];
   liveLocations: LiveLocation[];
 }) {
-  const map = useMap();
+  const map = useLeafletMap();
 
   useEffect(() => {
     if (!map || !focusTarget) return;
-    map.panTo({ lat: focusTarget.lat, lng: focusTarget.lng });
     if (focusTarget.zoom) {
-      map.setZoom(focusTarget.zoom);
+      map.setView([focusTarget.lat, focusTarget.lng], focusTarget.zoom, { animate: true });
+    } else {
+      map.panTo([focusTarget.lat, focusTarget.lng], { animate: true });
     }
   }, [map, focusTarget]);
 
@@ -272,20 +278,18 @@ function CameraController({
     const totalPoints = active.length + activeUsers.length;
 
     if (totalPoints === 0) {
-      map.panTo(DEFAULT_CENTER);
-      map.setZoom(DEFAULT_ZOOM);
+      map.setView([DEFAULT_CENTER.lat, DEFAULT_CENTER.lng], DEFAULT_ZOOM, { animate: true });
       return;
     }
     if (totalPoints === 1) {
       const only = active[0] || activeUsers[0];
-      map.panTo({ lat: only.lat, lng: only.lng });
-      map.setZoom(13);
+      map.setView([only.lat, only.lng], 13, { animate: true });
       return;
     }
-    const bounds = new google.maps.LatLngBounds();
-    active.forEach((c) => bounds.extend({ lat: c.lat, lng: c.lng }));
-    activeUsers.forEach((u) => bounds.extend({ lat: u.lat, lng: u.lng }));
-    map.fitBounds(bounds, { top: 72, bottom: 60, left: 60, right: 60 });
+    const pts: L.LatLngExpression[] = [];
+    active.forEach((c) => pts.push([c.lat, c.lng]));
+    activeUsers.forEach((u) => pts.push([u.lat, u.lng]));
+    map.fitBounds(L.latLngBounds(pts), { padding: [64, 64], maxZoom: 15 });
   }, [map, fitAllSeq, commissions, liveLocations]);
 
   return null;
@@ -334,22 +338,18 @@ function TrujilloBoundariesOverlay({
   ovsValuesByMuniId: Map<string, number>;
   ovsMaxVal: number;
 }) {
-  const map = useMap();
-  const polygonsRef = useRef<google.maps.Polygon[]>([]);
-  const listenersRef = useRef<google.maps.MapsEventListener[]>([]);
+  const map = useLeafletMap();
+  const polygonsRef = useRef<L.Polygon[]>([]);
   const onSelectRef = useRef(onSelectMunicipality);
   onSelectRef.current = onSelectMunicipality;
 
   useEffect(() => {
-    listenersRef.current.forEach((l) => google.maps.event.removeListener(l));
-    listenersRef.current = [];
-    polygonsRef.current.forEach((p) => p.setMap(null));
+    polygonsRef.current.forEach((p) => p.remove());
     polygonsRef.current = [];
 
     if (!map || !visible) return;
 
-    const nextPolygons: google.maps.Polygon[] = [];
-    const nextListeners: google.maps.MapsEventListener[] = [];
+    const nextPolygons: L.Polygon[] = [];
 
     // 25 Estado Falcón Municipalities (topology-aligned polygons)
     TRUJILLO_MUNICIPALITY_BOUNDARIES.forEach((muni) => {
@@ -368,80 +368,71 @@ function TrujilloBoundariesOverlay({
       const baseWeight = isSelected ? 2.6 : ovsChoroplethActive ? 1.8 : 1.5;
       const baseStrokeOpacity = isSelected ? 0.98 : ovsChoroplethActive ? 0.92 : 0.86;
 
-      const poly = new google.maps.Polygon({
-        map,
-        paths: muni.polygon,
-        clickable,
-        strokeColor: baseStroke,
-        strokeOpacity: baseStrokeOpacity,
-        strokeWeight: baseWeight,
+      const rings = muni.polygons ?? [muni.polygon];
+      const latLngs: L.LatLngExpression[][] = rings.map((ring) =>
+        ring.map((pt) => [pt.lat, pt.lng] as L.LatLngExpression)
+      );
+      const poly = L.polygon(latLngs, {
+        interactive: clickable,
+        color: baseStroke,
+        opacity: baseStrokeOpacity,
+        weight: baseWeight,
         fillColor: baseFill,
         fillOpacity: baseFillOpacity,
-        zIndex: isSelected ? 4 : 2,
-      });
+      }).addTo(map);
 
       if (clickable) {
-        nextListeners.push(
-          poly.addListener('mouseover', () => {
-            poly.setOptions({
-              fillOpacity: Math.min(0.78, baseFillOpacity + 0.12),
-              strokeWeight: 2.5,
-              strokeOpacity: 0.98,
-            });
-          })
-        );
-        nextListeners.push(
-          poly.addListener('mouseout', () => {
-            poly.setOptions({
-              fillOpacity: baseFillOpacity,
-              strokeWeight: baseWeight,
-              strokeOpacity: baseStrokeOpacity,
-            });
-          })
-        );
-        nextListeners.push(
-          poly.addListener('click', (e: google.maps.PolyMouseEvent) => {
-            const clickLat = e.latLng ? e.latLng.lat() : muni.center.lat;
-            const clickLng = e.latLng ? e.latLng.lng() : muni.center.lng;
-            onSelectRef.current(muni, { lat: clickLat, lng: clickLng });
-          })
-        );
+        poly.on('mouseover', () => {
+          poly.setStyle({
+            fillOpacity: Math.min(0.78, baseFillOpacity + 0.12),
+            weight: 2.5,
+            opacity: 0.98,
+          });
+        });
+        poly.on('mouseout', () => {
+          poly.setStyle({
+            fillOpacity: baseFillOpacity,
+            weight: baseWeight,
+            opacity: baseStrokeOpacity,
+          });
+        });
+        poly.on('click', (e: L.LeafletMouseEvent) => {
+          L.DomEvent.stopPropagation(e);
+          const clickLat = e.latlng ? e.latlng.lat : muni.center.lat;
+          const clickLng = e.latlng ? e.latlng.lng : muni.center.lng;
+          onSelectRef.current(muni, { lat: clickLat, lng: clickLng });
+        });
       }
 
       nextPolygons.push(poly);
     });
 
     // Outer Estado Falcón Perimeter (drawn on top with dark casing + luminous stroke)
-    const stateCasing = new google.maps.Polygon({
-      map,
-      paths: TRUJILLO_STATE_BOUNDARY,
-      clickable: false,
-      strokeColor: '#0B1117',
-      strokeOpacity: 0.72,
-      strokeWeight: 4.8,
-      fillOpacity: 0,
-      zIndex: 5,
-    });
-    const stateBorder = new google.maps.Polygon({
-      map,
-      paths: TRUJILLO_STATE_BOUNDARY,
-      clickable: false,
-      strokeColor: '#F8FAFC',
-      strokeOpacity: 0.96,
-      strokeWeight: 2.6,
-      fillOpacity: 0,
-      zIndex: 6,
-    });
+    const stateLatLngs: L.LatLngExpression[] = TRUJILLO_STATE_BOUNDARY.map((pt) => [
+      pt.lat,
+      pt.lng,
+    ]);
+    const stateCasing = L.polygon(stateLatLngs, {
+      interactive: false,
+      color: '#0B1117',
+      opacity: 0.72,
+      weight: 4.8,
+      fill: false,
+    }).addTo(map);
+    const stateBorder = L.polygon(stateLatLngs, {
+      interactive: false,
+      color: '#F8FAFC',
+      opacity: 0.96,
+      weight: 2.6,
+      fill: false,
+    }).addTo(map);
     nextPolygons.push(stateCasing, stateBorder);
 
     polygonsRef.current = nextPolygons;
-    listenersRef.current = nextListeners;
 
     return () => {
-      nextListeners.forEach((l) => google.maps.event.removeListener(l));
-      nextPolygons.forEach((p) => p.setMap(null));
+      nextPolygons.forEach((p) => p.remove());
       polygonsRef.current = [];
-      listenersRef.current = [];
     };
   }, [
     map,
@@ -461,6 +452,7 @@ function TacticalCirclesOverlay({
   gangZones,
   liveLocations,
   deviations,
+  cuadrantes,
   selectedCommissionId,
   showCrimeZones,
   showGangZones,
@@ -472,6 +464,7 @@ function TacticalCirclesOverlay({
   gangZones: GangZone[];
   liveLocations: LiveLocation[];
   deviations: CommissionDeviationInfo[];
+  cuadrantes: CuadrantePaz[];
   selectedCommissionId: string | null;
   showCrimeZones: boolean;
   showGangZones: boolean;
@@ -479,31 +472,28 @@ function TacticalCirclesOverlay({
   showSectorGeofence: boolean;
   showCuadrantesPaz: boolean;
 }) {
-  const map = useMap();
-  const overlaysRef = useRef<Array<google.maps.Circle | google.maps.Polyline>>([]);
+  const map = useLeafletMap();
+  const overlaysRef = useRef<Array<L.Circle | L.Polyline>>([]);
 
   useEffect(() => {
-    overlaysRef.current.forEach((layer) => layer.setMap(null));
+    overlaysRef.current.forEach((layer) => layer.remove());
     overlaysRef.current = [];
     if (!map) return;
 
-    const layers: Array<google.maps.Circle | google.maps.Polyline> = [];
+    const layers: Array<L.Circle | L.Polyline> = [];
 
     if (showCuadrantesPaz) {
-      TRUJILLO_CUADRANTES_PAZ.forEach((q) => {
+      cuadrantes.forEach((q) => {
         const st = CUADRANTE_TYPE_STYLES[q.tipo];
-        const circle = new google.maps.Circle({
-          map,
-          center: { lat: q.lat, lng: q.lng },
+        const circle = L.circle([q.lat, q.lng], {
           radius: q.radioKm * 1000,
-          clickable: false,
-          strokeColor: st.stroke,
-          strokeOpacity: 0.52,
-          strokeWeight: 1.4,
+          interactive: false,
+          color: st.stroke,
+          opacity: 0.52,
+          weight: 1.4,
           fillColor: st.fill,
           fillOpacity: 0.06,
-          zIndex: 8,
-        });
+        }).addTo(map);
         layers.push(circle);
       });
     }
@@ -514,44 +504,31 @@ function TacticalCirclesOverlay({
           dev.isDeviated || dev.commission.id === selectedCommissionId;
         if (!shouldDrawCircle) return;
 
-        const circle = new google.maps.Circle({
-          map,
-          center: { lat: dev.sectorAnchor.lat, lng: dev.sectorAnchor.lng },
+        const circle = L.circle([dev.sectorAnchor.lat, dev.sectorAnchor.lng], {
           radius: dev.maxRadiusKm * 1000,
-          clickable: false,
-          strokeColor: dev.isDeviated ? '#F97316' : '#10B981',
-          strokeOpacity: dev.isDeviated ? 0.9 : 0.65,
-          strokeWeight: dev.isDeviated ? 2.5 : 1.5,
+          interactive: false,
+          color: dev.isDeviated ? '#F97316' : '#10B981',
+          opacity: dev.isDeviated ? 0.9 : 0.65,
+          weight: dev.isDeviated ? 2.5 : 1.5,
           fillColor: dev.isDeviated ? '#EA580C' : '#10B981',
           fillOpacity: dev.isDeviated ? 0.11 : 0.06,
-          zIndex: 10,
-        });
+        }).addTo(map);
         layers.push(circle);
 
         if (dev.isDeviated) {
-          const dashedLine = new google.maps.Polyline({
-            map,
-            path: [
-              { lat: dev.sectorAnchor.lat, lng: dev.sectorAnchor.lng },
-              { lat: dev.commission.lat, lng: dev.commission.lng },
+          const dashedLine = L.polyline(
+            [
+              [dev.sectorAnchor.lat, dev.sectorAnchor.lng],
+              [dev.commission.lat, dev.commission.lng],
             ],
-            clickable: false,
-            strokeOpacity: 0,
-            icons: [
-              {
-                icon: {
-                  path: 'M 0,-1 0,1',
-                  strokeOpacity: 0.95,
-                  strokeColor: '#FB923C',
-                  strokeWeight: 3,
-                  scale: 3.5,
-                },
-                offset: '0',
-                repeat: '16px',
-              },
-            ],
-            zIndex: 12,
-          });
+            {
+              interactive: false,
+              color: '#FB923C',
+              opacity: 0.95,
+              weight: 3,
+              dashArray: '8 10',
+            }
+          ).addTo(map);
           layers.push(dashedLine);
         }
       });
@@ -562,18 +539,15 @@ function TacticalCirclesOverlay({
         .filter((z) => z.activa)
         .forEach((zone) => {
           const isCritical = zone.nivelAmenaza === 'critico';
-          const circle = new google.maps.Circle({
-            map,
-            center: { lat: zone.lat, lng: zone.lng },
+          const circle = L.circle([zone.lat, zone.lng], {
             radius: zone.radioKm * 1000,
-            clickable: false,
-            strokeColor: isCritical ? '#EF4444' : '#F59E0B',
-            strokeOpacity: 0.75,
-            strokeWeight: isCritical ? 2 : 1.5,
+            interactive: false,
+            color: isCritical ? '#EF4444' : '#F59E0B',
+            opacity: 0.75,
+            weight: isCritical ? 2 : 1.5,
             fillColor: isCritical ? '#DC2626' : '#D97706',
             fillOpacity: isCritical ? 0.13 : 0.09,
-            zIndex: 9,
-          });
+          }).addTo(map);
           layers.push(circle);
         });
     }
@@ -593,19 +567,16 @@ function TacticalCirclesOverlay({
               : isViolent
                 ? { stroke: '#F43F5E', fill: '#9F1239' }
                 : SEVERITY_COLORS[inc.severidad];
-        const circle = new google.maps.Circle({
-          map,
-          center: { lat: inc.lat, lng: inc.lng },
+        const circle = L.circle([inc.lat, inc.lng], {
           radius: SEVERITY_RADIUS_M[inc.severidad],
-          clickable: false,
-          strokeColor: colors.stroke,
-          strokeOpacity: 0.62,
-          strokeWeight: isPublicOrder ? 1.8 : 1.3,
+          interactive: false,
+          color: colors.stroke,
+          opacity: 0.62,
+          weight: isPublicOrder ? 1.8 : 1.3,
           fillColor: colors.fill,
           fillOpacity:
             inc.severidad === 'critica' || isViolent || isPublicOrder ? 0.25 : 0.16,
-          zIndex: 9,
-        });
+        }).addTo(map);
         layers.push(circle);
       });
     }
@@ -615,18 +586,15 @@ function TacticalCirclesOverlay({
         .filter((loc) => loc.enComision)
         .forEach((loc) => {
           const radius = Math.max(35, Math.min(loc.accuracyMeters || 60, 1200));
-          const circle = new google.maps.Circle({
-            map,
-            center: { lat: loc.lat, lng: loc.lng },
+          const circle = L.circle([loc.lat, loc.lng], {
             radius,
-            clickable: false,
-            strokeColor: '#22D3EE',
-            strokeOpacity: 0.75,
-            strokeWeight: 1.5,
+            interactive: false,
+            color: '#22D3EE',
+            opacity: 0.75,
+            weight: 1.5,
             fillColor: '#06B6D4',
             fillOpacity: 0.15,
-            zIndex: 11,
-          });
+          }).addTo(map);
           layers.push(circle);
         });
     }
@@ -634,7 +602,7 @@ function TacticalCirclesOverlay({
     overlaysRef.current = layers;
 
     return () => {
-      layers.forEach((layer) => layer.setMap(null));
+      layers.forEach((layer) => layer.remove());
       overlaysRef.current = [];
     };
   }, [
@@ -643,6 +611,7 @@ function TacticalCirclesOverlay({
     gangZones,
     liveLocations,
     deviations,
+    cuadrantes,
     selectedCommissionId,
     showCrimeZones,
     showGangZones,
@@ -661,81 +630,59 @@ function CommissionTrailOverlay({
   commission: Commission | null;
   visible: boolean;
 }) {
-  const map = useMap();
-  const overlaysRef = useRef<Array<google.maps.Polyline | google.maps.Circle>>([]);
+  const map = useLeafletMap();
+  const overlaysRef = useRef<Array<L.Polyline | L.Circle>>([]);
 
   useEffect(() => {
-    overlaysRef.current.forEach((o) => o.setMap(null));
+    overlaysRef.current.forEach((o) => o.remove());
     overlaysRef.current = [];
 
     if (!map || !visible || !commission?.gpsTrail || commission.gpsTrail.length < 2) {
       return;
     }
 
-    const path: google.maps.LatLngLiteral[] = commission.gpsTrail.map((pt) => ({
-      lat: pt.lat,
-      lng: pt.lng,
-    }));
+    const path: [number, number][] = commission.gpsTrail.map((pt) => [pt.lat, pt.lng]);
     const last = path[path.length - 1];
     if (
-      Math.abs(last.lat - commission.lat) > 0.0001 ||
-      Math.abs(last.lng - commission.lng) > 0.0001
+      Math.abs(last[0] - commission.lat) > 0.0001 ||
+      Math.abs(last[1] - commission.lng) > 0.0001
     ) {
-      path.push({ lat: commission.lat, lng: commission.lng });
+      path.push([commission.lat, commission.lng]);
     }
 
     const trailColor = commission.modalidad === 'lacustre' ? '#38BDF8' : '#22D3EE';
 
-    const baseLine = new google.maps.Polyline({
-      map,
-      path,
-      clickable: false,
-      strokeColor: '#0C4A6E',
-      strokeOpacity: 0.5,
-      strokeWeight: 5,
-      zIndex: 14,
-    });
+    const baseLine = L.polyline(path, {
+      interactive: false,
+      color: '#0C4A6E',
+      opacity: 0.5,
+      weight: 5,
+    }).addTo(map);
 
-    const dashedLine = new google.maps.Polyline({
-      map,
-      path,
-      clickable: false,
-      strokeOpacity: 0,
-      icons: [
-        {
-          icon: {
-            path: 'M 0,-1 0,1',
-            strokeOpacity: 0.95,
-            strokeColor: trailColor,
-            strokeWeight: 2.6,
-            scale: 3,
-          },
-          offset: '0',
-          repeat: '14px',
-        },
-      ],
-      zIndex: 15,
-    });
+    const dashedLine = L.polyline(path, {
+      interactive: false,
+      color: trailColor,
+      opacity: 0.95,
+      weight: 2.6,
+      dashArray: '8 8',
+    }).addTo(map);
 
-    const originDot = new google.maps.Circle({
-      map,
-      center: path[0],
+    const originDot = L.circle(path[0], {
       radius: 45,
-      clickable: false,
-      strokeColor: '#FFFFFF',
-      strokeOpacity: 0.95,
-      strokeWeight: 1.5,
+      interactive: false,
+      color: '#FFFFFF',
+      opacity: 0.95,
+      weight: 1.5,
       fillColor: trailColor,
       fillOpacity: 0.9,
-      zIndex: 16,
-    });
+    }).addTo(map);
 
     overlaysRef.current = [baseLine, dashedLine, originDot];
 
     return () => {
-      baseLine.setMap(null);
-      dashedLine.setMap(null);
-      originDot.setMap(null);
+      baseLine.remove();
+      dashedLine.remove();
+      originDot.remove();
       overlaysRef.current = [];
     };
   }, [map, visible, commission]);
@@ -746,6 +693,7 @@ function CommissionTrailOverlay({
 export const TacticalMap: React.FC<TacticalMapProps> = ({
   commissions,
   zoneUnits,
+  cuadrantes = TRUJILLO_CUADRANTES_PAZ,
   incidents,
   patrolPoints,
   liveLocations,
@@ -773,6 +721,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   relocatingIncident = null,
   onMapClickForRelocateIncident,
   onMapClickForCreateUnit,
+  onMapClickForCreateCuadrante,
+  onMapClickForCreateFriendly,
+  onMapClickForCreateGang,
+  onEditCuadrante,
+  onEditPatrolPoint,
   onEditGangZone,
   onEditFriendlyForce,
   onEditZoneUnit,
@@ -806,7 +759,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   archivedIncidentsCount = 0,
   onOpenIncidentHistory,
 }) => {
-  const [mapTypeId, setMapTypeId] = useState<TacticalBaseMapStyle>('hybrid');
+  const [mapTypeId, setMapTypeId] = useState<TacticalBaseMapStyle>('roadmap');
   const [activePopup, setActivePopup] = useState<ActivePopup>(null);
   const [deviationBannerCollapsed, setDeviationBannerCollapsed] = useState(false);
   const [showLegend, setShowLegend] = useState(false);
@@ -847,12 +800,31 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
   const ovsChoroplethActive = Boolean(layers.ovsChoropleth && activeOvsReport);
 
+  useEffect(() => {
+    if (agencyGroupFilter === 'fanb' && !layers.fanbForces) {
+      setAgencyGroupFilter('all');
+    } else if (
+      agencyGroupFilter !== 'all' &&
+      agencyGroupFilter !== 'fanb' &&
+      !layers.friendlyForces
+    ) {
+      setAgencyGroupFilter('all');
+    }
+  }, [agencyGroupFilter, layers.friendlyForces, layers.fanbForces]);
+
+  const activeLayerForces = useMemo(() => {
+    return friendlyForces.filter((f) => {
+      const isFanb = getFriendlyAgencyGroup(f.organismo) === 'fanb';
+      return isFanb ? layers.fanbForces : layers.friendlyForces;
+    });
+  }, [friendlyForces, layers.friendlyForces, layers.fanbForces]);
+
   const visibleFriendlyForces = useMemo(() => {
-    if (agencyGroupFilter === 'all') return friendlyForces;
-    return friendlyForces.filter(
+    if (agencyGroupFilter === 'all') return activeLayerForces;
+    return activeLayerForces.filter(
       (f) => getFriendlyAgencyGroup(f.organismo) === agencyGroupFilter
     );
-  }, [friendlyForces, agencyGroupFilter]);
+  }, [activeLayerForces, agencyGroupFilter]);
 
   const agencyGroupCounts = useMemo(() => {
     const counts: Record<FriendlyAgencyGroup, number> = {
@@ -862,11 +834,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
       salud: 0,
       gobierno: 0,
     };
-    for (const f of friendlyForces) {
+    for (const f of activeLayerForces) {
       counts[getFriendlyAgencyGroup(f.organismo)] += 1;
     }
     return counts;
-  }, [friendlyForces]);
+  }, [activeLayerForces]);
 
   const renderAgencyIcon = (agency: FriendlyAgency, className: string) => {
     switch (agency) {
@@ -923,11 +895,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   const commissionDeviations = useMemo(() => {
     const list: CommissionDeviationInfo[] = [];
     for (const c of commissions) {
-      const info = evaluateCommissionDeviation(c, patrolRadiusKm);
+      const info = evaluateCommissionDeviation(c, patrolRadiusKm, cuadrantes);
       if (info) list.push(info);
     }
     return list;
-  }, [commissions, patrolRadiusKm]);
+  }, [commissions, patrolRadiusKm, cuadrantes]);
 
   const deviationByCommissionId = useMemo(() => {
     const map = new Map<string, CommissionDeviationInfo>();
@@ -1087,6 +1059,24 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         return;
       }
 
+      if (mapMode === 'create_cuadrante' && onMapClickForCreateCuadrante) {
+        const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
+        onMapClickForCreateCuadrante(clamped);
+        return;
+      }
+
+      if (mapMode === 'create_friendly' && onMapClickForCreateFriendly) {
+        const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
+        onMapClickForCreateFriendly(clamped);
+        return;
+      }
+
+      if (mapMode === 'create_gang' && onMapClickForCreateGang) {
+        const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
+        onMapClickForCreateGang(clamped);
+        return;
+      }
+
       setActivePopup(null);
     },
     [
@@ -1097,6 +1087,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
       onMapClickForRelocateUnit,
       onMapClickForRelocateIncident,
       onMapClickForCreateUnit,
+      onMapClickForCreateCuadrante,
+      onMapClickForCreateFriendly,
+      onMapClickForCreateGang,
     ]
   );
 
@@ -1108,11 +1101,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   const activeLayerCount = Object.values(layers).filter(Boolean).length;
   const isOnlyStateBoundaryActive = activeLayerCount === 1 && layers.boundaries;
 
-  const baseMapCycleOrder: TacticalBaseMapStyle[] = ['hybrid', 'terrain', 'roadmap'];
+  const baseMapCycleOrder: TacticalBaseMapStyle[] = ['roadmap', 'terrain', 'hybrid'];
   const baseMapLabels: Record<TacticalBaseMapStyle, string> = {
-    hybrid: 'Satélite',
+    roadmap: 'OSM Vial',
     terrain: 'Relieve',
-    roadmap: 'Vial',
+    hybrid: 'Satélite',
   };
   const handleCycleBaseMap = () => {
     const idx = baseMapCycleOrder.indexOf(mapTypeId);
@@ -1272,6 +1265,68 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 {mapMode === 'create_unit' ? 'Cancelar Estación' : 'Estación / PAC'}
               </button>
 
+              {(isCommandAdmin || canModerateIntelligence) && (
+                <>
+                  {onMapClickForCreateCuadrante && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onMapModeChange(
+                          mapMode === 'create_cuadrante' ? 'inspect' : 'create_cuadrante'
+                        )
+                      }
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        mapMode === 'create_cuadrante'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-[#192332] text-emerald-200 hover:bg-[#223044] border border-slate-700/80'
+                      }`}
+                      title="Toca el mapa para crear un nuevo Cuadrante de Paz"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      {mapMode === 'create_cuadrante' ? 'Cancelar Cuadrante' : 'Cuadrante'}
+                    </button>
+                  )}
+
+                  {onMapClickForCreateFriendly && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onMapModeChange(
+                          mapMode === 'create_friendly' ? 'inspect' : 'create_friendly'
+                        )
+                      }
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        mapMode === 'create_friendly'
+                          ? 'bg-sky-600 text-white'
+                          : 'bg-[#192332] text-sky-200 hover:bg-[#223044] border border-slate-700/80'
+                      }`}
+                      title="Toca el mapa para agregar un Organismo de Seguridad Ciudadana (OSC)"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      {mapMode === 'create_friendly' ? 'Cancelar OSC' : 'OSC'}
+                    </button>
+                  )}
+
+                  {onMapClickForCreateGang && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onMapModeChange(mapMode === 'create_gang' ? 'inspect' : 'create_gang')
+                      }
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        mapMode === 'create_gang'
+                          ? 'bg-red-600 text-white'
+                          : 'bg-[#192332] text-rose-200 hover:bg-[#223044] border border-slate-700/80'
+                      }`}
+                      title="Toca el mapa para agregar una Zona de Banda / GEDO"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      {mapMode === 'create_gang' ? 'Cancelar Banda' : 'Banda'}
+                    </button>
+                  )}
+                </>
+              )}
+
               <button
                 type="button"
                 onClick={onToggleMyLiveGps}
@@ -1344,7 +1399,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 { key: 'heatmap', label: 'Mapa de Calor' },
                 { key: 'crimeZones', label: 'Criminalidad' },
                 { key: 'gangZones', label: 'Bandas' },
-                { key: 'friendlyForces', label: 'OSC / Organismos' },
+                { key: 'friendlyForces', label: 'OSC' },
+                { key: 'fanbForces', label: 'FANB' },
               ] as const
             ).map((item) => (
               <button
@@ -1361,7 +1417,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           ? 'bg-rose-700/90 text-white'
                           : item.key === 'boundaries'
                             ? 'bg-indigo-700/80 text-indigo-50'
-                            : 'bg-[#1F2D40] text-slate-100'
+                            : item.key === 'friendlyForces'
+                              ? 'bg-sky-700/85 text-sky-50'
+                              : item.key === 'fanbForces'
+                                ? 'bg-amber-700/85 text-amber-50'
+                                : 'bg-[#1F2D40] text-slate-100'
                     : 'text-slate-500 hover:text-slate-300'
                 }`}
               >
@@ -1417,9 +1477,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             <Layers className="w-3.5 h-3.5 text-slate-500 mx-1.5 shrink-0" />
             {(
               [
-                { id: 'hybrid', label: 'Satélite' },
+                { id: 'roadmap', label: 'OSM Vial' },
                 { id: 'terrain', label: 'Relieve' },
-                { id: 'roadmap', label: 'Vial' },
+                { id: 'hybrid', label: 'Satélite' },
               ] as const
             ).map((mt) => (
               <button
@@ -1542,11 +1602,15 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         </div>
       </div>
 
-      {/* Institutional Category Filter Bar (visible when Organismos layer is active) */}
-      {layers.friendlyForces && friendlyForces.length > 0 && (
+      {/* Institutional Category Filter Bar (visible when OSC or FANB layer is active) */}
+      {(layers.friendlyForces || layers.fanbForces) && activeLayerForces.length > 0 && (
         <div className="shrink-0 px-2.5 md:px-3 py-1.5 bg-[#0D141F] border-b border-slate-800/90 flex items-center gap-1.5 overflow-x-auto">
           <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 whitespace-nowrap shrink-0 mr-1">
-            OSC Estado Falcón:
+            {layers.friendlyForces && layers.fanbForces
+              ? 'OSC y FANB Falcón:'
+              : layers.fanbForces
+                ? 'FANB Estado Falcón:'
+                : 'OSC Estado Falcón:'}
           </span>
           <button
             type="button"
@@ -1557,9 +1621,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 : 'bg-[#111822] border-slate-800 text-slate-400 hover:text-slate-200'
             }`}
           >
-            Todos ({friendlyForces.length})
+            Todos ({activeLayerForces.length})
           </button>
-          {AGENCY_GROUP_ORDER.map((grp) => {
+          {AGENCY_GROUP_ORDER.filter((grp) =>
+            grp === 'fanb' ? layers.fanbForces : layers.friendlyForces
+          ).map((grp) => {
             const active = agencyGroupFilter === grp;
             const grpAccent =
               grp === 'seguridad'
@@ -1595,17 +1661,22 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           className={`px-4 py-2 text-xs font-medium flex items-center justify-between gap-3 border-b shrink-0 ${
             mapMode === 'mark_incident' || mapMode === 'relocate_incident'
               ? 'bg-amber-950/90 border-amber-500/40 text-amber-100'
-              : mapMode === 'mark_patrol'
+              : mapMode === 'mark_patrol' || mapMode === 'create_cuadrante'
                 ? 'bg-teal-950/90 border-teal-500/40 text-teal-100'
-                : mapMode === 'create_unit' || mapMode === 'relocate_unit'
-                  ? 'bg-indigo-950/90 border-indigo-400/50 text-indigo-100'
-                  : 'bg-sky-950/90 border-sky-500/40 text-sky-100'
+                : mapMode === 'create_gang'
+                  ? 'bg-red-950/90 border-red-500/40 text-red-100'
+                  : mapMode === 'create_unit' || mapMode === 'relocate_unit'
+                    ? 'bg-indigo-950/90 border-indigo-400/50 text-indigo-100'
+                    : 'bg-sky-950/90 border-sky-500/40 text-sky-100'
           }`}
         >
           <span className="flex items-center gap-2">
             {mapMode === 'mark_patrol' ? (
               <ClipboardCheck className="w-4 h-4 shrink-0" />
-            ) : mapMode === 'create_unit' ? (
+            ) : mapMode === 'create_unit' ||
+              mapMode === 'create_cuadrante' ||
+              mapMode === 'create_friendly' ||
+              mapMode === 'create_gang' ? (
               <Plus className="w-4 h-4 shrink-0" />
             ) : (
               <Crosshair className="w-4 h-4 shrink-0" />
@@ -1618,9 +1689,15 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   ? 'Toca cualquier punto del mapa para registrar un sector patrullado, lo observado y adjuntar foto del sitio.'
                   : mapMode === 'create_unit'
                     ? 'Toca el punto exacto del mapa donde deseas crear la nueva Estación Policial o PAC de Polifalcón / SSC Falcón.'
-                    : mapMode === 'relocate_unit'
-                      ? `Reubicando ${relocatingUnit ? `${relocatingUnit.codigo} (${relocatingUnit.nombre})` : 'unidad seleccionada'}: toca la nueva posición exacta en el mapa.`
-                      : 'Toca la nueva posición sobre el mapa para actualizar en tiempo real las coordenadas de la comisión seleccionada.'}
+                    : mapMode === 'create_cuadrante'
+                      ? 'Toca el centro geográfico en el mapa donde deseas crear el nuevo Cuadrante de Paz del Estado Falcón.'
+                      : mapMode === 'create_friendly'
+                        ? 'Toca en el mapa la ubicación exacta del nuevo Organismo de Seguridad Ciudadana (OSC / Sede).'
+                        : mapMode === 'create_gang'
+                          ? 'Toca en el mapa el foco de influencia donde deseas registrar la nueva Zona de Banda / GEDO.'
+                          : mapMode === 'relocate_unit'
+                            ? `Reubicando ${relocatingUnit ? `${relocatingUnit.codigo} (${relocatingUnit.nombre})` : 'unidad seleccionada'}: toca la nueva posición exacta en el mapa.`
+                            : 'Toca la nueva posición sobre el mapa para actualizar en tiempo real las coordenadas de la comisión seleccionada.'}
           </span>
           <button
             type="button"
@@ -1639,28 +1716,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           mapMode !== 'inspect' ? 'cursor-crosshair' : ''
         }`}
       >
-        {GOOGLE_MAPS_API_KEY ? (
-        <GoogleMap
-          mapId={GOOGLE_MAPS_MAP_ID}
-          internalUsageAttributionIds={GOOGLE_MAPS_ATTRIBUTION_IDS}
+        <LeafletMap
           defaultCenter={DEFAULT_CENTER}
           defaultZoom={DEFAULT_ZOOM}
-          mapTypeId={mapTypeId}
-          gestureHandling="greedy"
-          mapTypeControl={false}
-          fullscreenControl={false}
-          streetViewControl={true}
-          zoomControl={true}
-          colorScheme="DARK"
-          style={{ width: '100%', height: '100%' }}
-          onClick={(e: MapMouseEvent) => {
-            if (e.detail.latLng) {
-              handleMapClick({
-                lat: e.detail.latLng.lat,
-                lng: e.detail.latLng.lng,
-              });
-            }
-          }}
+          mapStyle={mapTypeId}
+          onClick={(coords) => handleMapClick(coords)}
         >
             <CameraController
               focusTarget={effectiveFocus}
@@ -1686,7 +1746,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               TRUJILLO_MUNICIPALITY_BOUNDARIES.map((muni) => {
                 const ovsVal = ovsChoroplethActive ? (ovsValuesByMuniId.get(muni.id) ?? 0) : null;
                 return (
-                  <AdvancedMarker
+                  <LeafletMarker
                     key={`muni_lbl_${muni.id}`}
                     position={muni.center}
                     zIndex={5}
@@ -1705,7 +1765,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         <span className="font-mono font-bold text-amber-300">{ovsVal}</span>
                       )}
                     </div>
-                  </AdvancedMarker>
+                  </LeafletMarker>
                 );
               })}
 
@@ -1721,6 +1781,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               gangZones={gangZones}
               liveLocations={activeLiveLocations}
               deviations={commissionDeviations}
+              cuadrantes={cuadrantes}
               selectedCommissionId={selectedCommissionId}
               showCrimeZones={layers.crimeZones}
               showGangZones={layers.gangZones}
@@ -1745,7 +1806,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
             {/* Searched Place Marker */}
             {searchedPlace && (
-              <AdvancedMarker
+              <LeafletMarker
                 position={{ lat: searchedPlace.lat, lng: searchedPlace.lng }}
                 zIndex={96}
                 onClick={() => setActivePopup({ kind: 'search_place', item: searchedPlace })}
@@ -1757,12 +1818,12 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     {searchedPlace.label}
                   </span>
                 </div>
-              </AdvancedMarker>
+              </LeafletMarker>
             )}
 
             {/* Route Origin (A) & Destination (B) Markers */}
             {routeOrigin && (
-              <AdvancedMarker
+              <LeafletMarker
                 position={{ lat: routeOrigin.lat, lng: routeOrigin.lng }}
                 zIndex={97}
                 title={`Origen: ${routeOrigin.label}`}
@@ -1773,11 +1834,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     {routeOrigin.label}
                   </span>
                 </div>
-              </AdvancedMarker>
+              </LeafletMarker>
             )}
 
             {routeDestination && (
-              <AdvancedMarker
+              <LeafletMarker
                 position={{ lat: routeDestination.lat, lng: routeDestination.lng }}
                 zIndex={98}
                 title={`Destino: ${routeDestination.label}`}
@@ -1788,7 +1849,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     {routeDestination.label}
                   </span>
                 </div>
-              </AdvancedMarker>
+              </LeafletMarker>
             )}
 
             {/* SSC Falcón & Polifalcón Organic Units (Ente Rector, Regiones CCP, Estaciones, PACs) */}
@@ -1804,7 +1865,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 const isRelocatingThis =
                   mapMode === 'relocate_unit' && relocatingUnit?.id === unit.id;
                 return (
-                  <AdvancedMarker
+                  <LeafletMarker
                     key={unit.id}
                     position={{ lat: unit.lat, lng: unit.lng }}
                     zIndex={
@@ -1860,18 +1921,18 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                             : `${unit.codigo.split('-').slice(-1)[0]} · ${shortName}`}
                       </span>
                     </div>
-                  </AdvancedMarker>
+                  </LeafletMarker>
                 );
               })}
 
-            {/* Institutional & Friendly Forces Markers (Differentiated by Category Icon & Institutional Color) */}
-            {layers.friendlyForces &&
+            {/* OSC & FANB Institutional Markers (Differentiated by Category Icon & Institutional Color) */}
+            {(layers.friendlyForces || layers.fanbForces) &&
               visibleFriendlyForces.map((force) => {
                 const style = AGENCY_STYLES[force.organismo];
                 const grp = getFriendlyAgencyGroup(force.organismo);
-                const zIdx = grp === 'fanb' ? 23 : grp === 'salud' || grp === 'emergencias' ? 21 : 20;
+                const zIdx = grp === 'fanb' ? 24 : grp === 'salud' || grp === 'emergencias' ? 22 : 21;
                 return (
-                  <AdvancedMarker
+                  <LeafletMarker
                     key={force.id}
                     position={{ lat: force.lat, lng: force.lng }}
                     zIndex={zIdx}
@@ -1888,7 +1949,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         {AGENCY_SHORT_LABELS[force.organismo]}
                       </span>
                     </div>
-                  </AdvancedMarker>
+                  </LeafletMarker>
                 );
               })}
 
@@ -1897,7 +1958,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               gangZones
                 .filter((z) => z.activa)
                 .map((zone) => (
-                  <AdvancedMarker
+                  <LeafletMarker
                     key={zone.id}
                     position={{ lat: zone.lat, lng: zone.lng }}
                     zIndex={15}
@@ -1913,7 +1974,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     >
                       GEDO · {zone.alias || zone.nombre}
                     </div>
-                  </AdvancedMarker>
+                  </LeafletMarker>
                 ))}
 
             {/* Patrolled Checkpoints Markers */}
@@ -1929,7 +1990,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       : 'bg-teal-950/95 border-teal-400 text-teal-100';
 
                 return (
-                  <AdvancedMarker
+                  <LeafletMarker
                     key={pt.id}
                     position={{ lat: pt.lat, lng: pt.lng }}
                     zIndex={30}
@@ -1945,17 +2006,17 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       </span>
                       {pt.fotoDataUrl && <Camera className="w-2.5 h-2.5 shrink-0 opacity-90" />}
                     </div>
-                  </AdvancedMarker>
+                  </LeafletMarker>
                 );
               })}
 
             {/* Cuadrantes de Paz del Estado Falcón */}
             {layers.cuadrantesPaz &&
-              TRUJILLO_CUADRANTES_PAZ.map((q) => {
+              cuadrantes.map((q) => {
                 const st = CUADRANTE_TYPE_STYLES[q.tipo];
                 const patrolsInQ = patrolPoints.filter((p) => p.cuadrantePaz === q.codigo).length;
                 return (
-                  <AdvancedMarker
+                  <LeafletMarker
                     key={q.codigo}
                     position={{ lat: q.lat, lng: q.lng }}
                     zIndex={12}
@@ -1972,7 +2033,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         </span>
                       )}
                     </div>
-                  </AdvancedMarker>
+                  </LeafletMarker>
                 );
               })}
 
@@ -1990,7 +2051,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 const isRelocatingThis =
                   mapMode === 'relocate_incident' && relocatingIncident?.id === inc.id;
                 return (
-                  <AdvancedMarker
+                  <LeafletMarker
                     key={inc.id}
                     position={{ lat: inc.lat, lng: inc.lng }}
                     zIndex={isRelocatingThis ? 90 : isViolent || isPublicOrder ? 40 : isCrit ? 35 : 25}
@@ -2034,7 +2095,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       </span>
                       {inc.fotoDataUrl && <Camera className="w-2.5 h-2.5 shrink-0 opacity-90" />}
                     </div>
-                  </AdvancedMarker>
+                  </LeafletMarker>
                 );
               })}
 
@@ -2043,7 +2104,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               commissionDeviations
                 .filter((d) => d.isDeviated || d.commission.id === selectedCommissionId)
                 .map((dev) => (
-                  <AdvancedMarker
+                  <LeafletMarker
                     key={`sector_anchor_${dev.commission.id}`}
                     position={{ lat: dev.sectorAnchor.lat, lng: dev.sectorAnchor.lng }}
                     zIndex={42}
@@ -2067,7 +2128,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     >
                       Sector {dev.commission.codigo} (R {dev.maxRadiusKm} km)
                     </div>
-                  </AdvancedMarker>
+                  </LeafletMarker>
                 ))}
 
             {/* Simultaneous Active Military/Police Commissions */}
@@ -2091,7 +2152,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         : 'bg-emerald-600 border-emerald-100 text-white';
 
                 return (
-                  <AdvancedMarker
+                  <LeafletMarker
                     key={comm.id}
                     position={{ lat: comm.lat, lng: comm.lng }}
                     zIndex={isSos ? 90 : isDeviated ? 82 : isSelected ? 70 : 50}
@@ -2134,7 +2195,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         </div>
                       </div>
                     </div>
-                  </AdvancedMarker>
+                  </LeafletMarker>
                 );
               })}
 
@@ -2143,7 +2204,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               activeLiveLocations.map((loc) => {
                 const isMe = loc.uid === currentUserUid;
                 return (
-                  <AdvancedMarker
+                  <LeafletMarker
                     key={loc.id}
                     position={{ lat: loc.lat, lng: loc.lng }}
                     zIndex={isMe ? 95 : 85}
@@ -2163,13 +2224,13 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         </span>
                       </div>
                     </div>
-                  </AdvancedMarker>
+                  </LeafletMarker>
                 );
               })}
 
             {/* Interactive Popup for Selected Map Entity */}
             {activePopup && (
-              <InfoWindow
+              <LeafletPopup
                 position={{
                   lat: activePopup.item.lat,
                   lng: activePopup.item.lng,
@@ -2468,7 +2529,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   )}
 
                   {activePopup.kind === 'cuadrante' && (() => {
-                    const q = activePopup.item;
+                    const q =
+                      cuadrantes.find((item) => item.codigo === activePopup.item.codigo) ??
+                      activePopup.item;
                     const patrolsCount = patrolPoints.filter((p) => p.cuadrantePaz === q.codigo).length;
                     const assignedComms = commissions.filter(
                       (c) => c.cuadrantePaz === q.codigo && c.estado !== 'finalizada'
@@ -2570,60 +2633,90 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                             <RouteIcon className="w-3 h-3" />
                             Ruta
                           </button>
+                          {(isCommandAdmin || canModerateIntelligence) && onEditCuadrante && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActivePopup(null);
+                                onEditCuadrante(q);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 bg-amber-600 text-white font-semibold rounded hover:bg-amber-700 cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              Editar
+                            </button>
+                          )}
                         </div>
                       </>
                     );
                   })()}
 
-                  {activePopup.kind === 'patrol' && (
-                    <>
-                      <div className="font-bold text-sm text-teal-950">
-                        {activePopup.item.titulo}
-                      </div>
-                      <div className="text-teal-800 font-semibold">
-                        {PATROL_CONDITION_LABELS[activePopup.item.condicionSector]}
-                        {activePopup.item.cuadrantePaz ? ` · ${activePopup.item.cuadrantePaz}` : ''}
-                      </div>
-                      <div className="text-slate-700">
-                        {activePopup.item.caracteristicasVistas}
-                      </div>
-                      <div className="text-[11px] text-slate-600">
-                        Flujo: {TRAFFIC_FLOW_LABELS[activePopup.item.flujoVehicular]} · Luz:{' '}
-                        {LIGHTING_CONDITION_LABELS[activePopup.item.iluminacion]}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        {activePopup.item.sector} · {activePopup.item.municipio} ·{' '}
-                        {activePopup.item.patrulladoPor}
-                      </div>
-                      <div className="font-mono text-[10px] text-slate-600">
-                        {formatCoords(activePopup.item.lat, activePopup.item.lng)}
-                      </div>
-                      {activePopup.item.fotoDataUrl && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setLightboxPhoto({
-                              src: activePopup.item.fotoDataUrl,
-                              title: `Punto Patrullado: ${activePopup.item.titulo}`,
-                              coords:
-                                activePopup.item.fotoCoordenadas ||
-                                formatCoords(activePopup.item.lat, activePopup.item.lng),
-                            })
-                          }
-                          className="block w-full pt-1 cursor-pointer group"
-                        >
-                          <img
-                            src={activePopup.item.fotoDataUrl}
-                            alt={activePopup.item.titulo}
-                            className="w-full h-32 object-cover rounded border border-slate-300 group-hover:opacity-90"
-                          />
-                          <span className="text-[10px] text-teal-700 font-semibold">
-                            Toca para ampliar fotografía georreferenciada
-                          </span>
-                        </button>
-                      )}
-                    </>
-                  )}
+                  {activePopup.kind === 'patrol' && (() => {
+                    const pt =
+                      patrolPoints.find((item) => item.id === activePopup.item.id) ??
+                      activePopup.item;
+                    const canEditThisPatrol =
+                      isCommandAdmin ||
+                      canModerateIntelligence ||
+                      (canOperate && pt.ownerId === currentUserUid);
+                    return (
+                      <>
+                        <div className="font-bold text-sm text-teal-950">{pt.titulo}</div>
+                        <div className="text-teal-800 font-semibold">
+                          {PATROL_CONDITION_LABELS[pt.condicionSector]}
+                          {pt.cuadrantePaz ? ` · ${pt.cuadrantePaz}` : ''}
+                        </div>
+                        <div className="text-slate-700">{pt.caracteristicasVistas}</div>
+                        <div className="text-[11px] text-slate-600">
+                          Flujo: {TRAFFIC_FLOW_LABELS[pt.flujoVehicular]} · Luz:{' '}
+                          {LIGHTING_CONDITION_LABELS[pt.iluminacion]}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {pt.sector} · {pt.municipio} · {pt.patrulladoPor}
+                        </div>
+                        <div className="font-mono text-[10px] text-slate-600">
+                          {formatCoords(pt.lat, pt.lng)}
+                        </div>
+                        {canEditThisPatrol && onEditPatrolPoint && (
+                          <div className="pt-1 flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActivePopup(null);
+                                onEditPatrolPoint(pt);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] bg-teal-700 text-white font-semibold rounded hover:bg-teal-800 cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              Editar Patrullaje
+                            </button>
+                          </div>
+                        )}
+                        {pt.fotoDataUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLightboxPhoto({
+                                src: pt.fotoDataUrl,
+                                title: `Punto Patrullado: ${pt.titulo}`,
+                                coords: pt.fotoCoordenadas || formatCoords(pt.lat, pt.lng),
+                              })
+                            }
+                            className="block w-full pt-1 cursor-pointer group"
+                          >
+                            <img
+                              src={pt.fotoDataUrl}
+                              alt={pt.titulo}
+                              className="w-full h-32 object-cover rounded border border-slate-300 group-hover:opacity-90"
+                            />
+                            <span className="text-[10px] text-teal-700 font-semibold">
+                              Toca para ampliar fotografía georreferenciada
+                            </span>
+                          </button>
+                        )}
+                      </>
+                    );
+                  })()}
 
                   {activePopup.kind === 'incident' && (() => {
                     const inc =
@@ -2632,7 +2725,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     const isViolent = isViolentIncidentType(inc.tipo);
                     const isEnv = isEnvironmentalIncidentType(inc.tipo);
                     const isPublicOrder = isPublicOrderIncidentType(inc.tipo);
-                    const qObj = getCuadranteByCode(inc.cuadrantePaz);
+                    const qObj = getCuadranteByCode(inc.cuadrantePaz, cuadrantes);
                     const canEditThisIncident =
                       isCommandAdmin ||
                       (canOperate &&
@@ -3150,7 +3243,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     </div>
                   )}
                 </div>
-              </InfoWindow>
+              </LeafletPopup>
             )}
 
           <MapSearchAndRoutePanel
@@ -3183,17 +3276,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             onMarkIncidentAtPlace={onMapClickForIncident}
             onMarkPatrolAtPlace={onMapClickForPatrol}
           />
-        </GoogleMap>
-        ) : (
-          <div className="w-full h-full flex items-center justify-center bg-[#0B1117] text-slate-300 p-6 text-center text-xs">
-            <div className="max-w-sm space-y-2 border border-slate-800 rounded-lg p-4 bg-[#111822]">
-              <div className="font-semibold text-white">Google Maps no configurado</div>
-              <p className="text-slate-400">
-                Configure la clave <code className="font-mono text-emerald-300">VITE_GOOGLE_MAPS_API_KEY</code> para cargar el mapa táctico.
-              </p>
-            </div>
-          </div>
-        )}
+        </LeafletMap>
 
         {/* Live 24h Incidents Window Indicator + Jump to Historical Archive */}
         {liveIncidentsWindowHours &&
@@ -3460,7 +3543,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             )}
             {layers.friendlyForces && (
               <div className="pt-1 border-t border-slate-800 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] text-slate-300">
-                <span className="text-slate-400 font-semibold">OSC Falcón:</span>
+                <span className="text-sky-300 font-semibold">OSC Falcón:</span>
                 <span className="inline-flex items-center gap-1">
                   <span className={`w-2.5 h-2.5 rounded-sm inline-block ${AGENCY_STYLES.SSC.dot}`} />
                   SSC
@@ -3482,10 +3565,6 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   CICPC
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className={`w-2.5 h-2.5 rounded-sm inline-block ${AGENCY_STYLES.GNB.dot}`} />
-                  GNB CZ-13
-                </span>
-                <span className="inline-flex items-center gap-1">
                   <span className={`w-2.5 h-2.5 rounded-sm inline-block ${AGENCY_STYLES.POLICIA_MUNICIPAL.dot}`} />
                   Pol.Mun
                 </span>
@@ -3494,16 +3573,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   SIIP
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className={`w-2.5 h-2.5 rounded-sm inline-block ${AGENCY_STYLES.CONAS.dot}`} />
-                  CONAS
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className={`w-2.5 h-2.5 rounded-sm inline-block ${AGENCY_STYLES.GUARDACOSTAS.dot}`} />
-                  Guardacostas
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className={`w-2.5 h-2.5 rounded-sm inline-block ${AGENCY_STYLES.ZODI.dot}`} />
-                  ZODI-12
+                  <span className={`w-2.5 h-2.5 rounded-sm inline-block ${AGENCY_STYLES.SEBIN.dot}`} />
+                  SEBIN
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <span className={`w-2.5 h-2.5 rounded-sm inline-block ${AGENCY_STYLES.PROTECCION_CIVIL.dot}`} />
@@ -3524,6 +3595,39 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 <span className="inline-flex items-center gap-1">
                   <span className={`w-2.5 h-2.5 rounded-sm inline-block ${AGENCY_STYLES.ALCALDIA.dot}`} />
                   Alcaldías
+                </span>
+              </div>
+            )}
+            {layers.fanbForces && (
+              <div className="pt-1 border-t border-slate-800 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] text-slate-300">
+                <span className="text-amber-300 font-semibold">FANB Falcón:</span>
+                <span className="inline-flex items-center gap-1">
+                  <span className={`w-2.5 h-2.5 rounded-sm inline-block ${AGENCY_STYLES.ZODI.dot}`} />
+                  ZODI-12
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className={`w-2.5 h-2.5 rounded-sm inline-block ${AGENCY_STYLES.EJERCITO.dot}`} />
+                  Base Naval / FANB
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className={`w-2.5 h-2.5 rounded-sm inline-block ${AGENCY_STYLES.GNB.dot}`} />
+                  GNB CZ-13
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className={`w-2.5 h-2.5 rounded-sm inline-block ${AGENCY_STYLES.CONAS.dot}`} />
+                  CONAS
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className={`w-2.5 h-2.5 rounded-sm inline-block ${AGENCY_STYLES.GUARDACOSTAS.dot}`} />
+                  Guardacostas
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className={`w-2.5 h-2.5 rounded-sm inline-block ${AGENCY_STYLES.DGCIM.dot}`} />
+                  DGCIM
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className={`w-2.5 h-2.5 rounded-sm inline-block ${AGENCY_STYLES.MILICIA.dot}`} />
+                  Milicia (ADI)
                 </span>
               </div>
             )}
@@ -3663,6 +3767,50 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         <Landmark className="w-4 h-4 text-indigo-400 shrink-0" />
                         <span>Estación / PAC</span>
                       </button>
+
+                      {(isCommandAdmin || canModerateIntelligence) && (
+                        <>
+                          {onMapClickForCreateCuadrante && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMobileFabOpen(false);
+                                onMapModeChange('create_cuadrante');
+                              }}
+                              className="min-h-[44px] inline-flex items-center gap-2.5 pl-3.5 pr-4 py-2 rounded-2xl bg-[#101824]/95 border border-emerald-500/60 text-emerald-100 text-xs font-semibold shadow-xl active:scale-[0.97] transition-transform cursor-pointer"
+                            >
+                              <Shield className="w-4 h-4 text-emerald-400 shrink-0" />
+                              <span>Cuadrante de Paz</span>
+                            </button>
+                          )}
+                          {onMapClickForCreateFriendly && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMobileFabOpen(false);
+                                onMapModeChange('create_friendly');
+                              }}
+                              className="min-h-[44px] inline-flex items-center gap-2.5 pl-3.5 pr-4 py-2 rounded-2xl bg-[#101824]/95 border border-sky-500/60 text-sky-100 text-xs font-semibold shadow-xl active:scale-[0.97] transition-transform cursor-pointer"
+                            >
+                              <Plus className="w-4 h-4 text-sky-400 shrink-0" />
+                              <span>Nuevo OSC / Organismo</span>
+                            </button>
+                          )}
+                          {onMapClickForCreateGang && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMobileFabOpen(false);
+                                onMapModeChange('create_gang');
+                              }}
+                              className="min-h-[44px] inline-flex items-center gap-2.5 pl-3.5 pr-4 py-2 rounded-2xl bg-[#101824]/95 border border-red-500/60 text-red-100 text-xs font-semibold shadow-xl active:scale-[0.97] transition-transform cursor-pointer"
+                            >
+                              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                              <span>Zona Banda / GEDO</span>
+                            </button>
+                          )}
+                        </>
+                      )}
                     </div>
                   </>
                 )}
@@ -3741,9 +3889,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
-                      { id: 'hybrid', label: 'Satélite' },
+                      { id: 'roadmap', label: 'OSM Vial' },
                       { id: 'terrain', label: 'Relieve' },
-                      { id: 'roadmap', label: 'Vial' },
+                      { id: 'hybrid', label: 'Satélite' },
                     ] as const
                   ).map((mt) => {
                     const active = mapTypeId === mt.id;
@@ -3789,7 +3937,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     ],
                   },
                   {
-                    group: 'Novedades y OSC',
+                    group: 'Novedades, OSC y FANB',
                     items: [
                       {
                         key: 'incidents',
@@ -3799,7 +3947,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         accent: 'bg-red-400',
                       },
                       { key: 'gangZones', label: 'Zonas Bandas', accent: 'bg-red-500' },
-                      { key: 'friendlyForces', label: 'OSC y Organismos', accent: 'bg-sky-300' },
+                      { key: 'friendlyForces', label: 'OSC (Seguridad / Salud)', accent: 'bg-sky-400' },
+                      { key: 'fanbForces', label: 'FANB (ZODI / GNB / Milicia)', accent: 'bg-amber-400' },
                     ],
                   },
                 ] as const

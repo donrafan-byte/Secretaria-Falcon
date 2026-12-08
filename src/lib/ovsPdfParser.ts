@@ -208,18 +208,29 @@ function parseNationalRankingPage(rows: VisualRow[]): OvsNationalRank | null {
 
   for (const row of rows) {
     const norm = normalizeUpper(row.text);
-    if (norm.includes('TOTAL GENERAL')) {
-      const m = row.text.match(/TOTAL\s+GENERAL\s+([\d.]+)/i);
+    if (norm.includes('TOTAL GENERAL') || norm.includes('TOTAL NACIONAL')) {
+      const m = row.text.match(/TOTAL\s+(?:GENERAL|NACIONAL)\s+([\d.,]+)/i);
       if (m) nationalTotal = parseEsInt(m[1]);
       continue;
     }
     if (/\bFALCON\b/.test(norm) && !norm.includes('INCIDENCIA') && !norm.includes('HOMICIDIO')) {
-      // Expected: "11 FALCÓN 892 3,0%"
-      const m = row.text.match(/(\d{1,2})\s+FALC[OÓ]N\s+([\d.]+)\s+([\d.,]+)\s*%/i);
+      // Expected: "11 FALCÓN 892 3,0%" (also supports "11. ESTADO FALCÓN 1234 3,0 %")
+      const m = row.text.match(
+        /(\d{1,2})[°º.\-\s]+(?:ESTADO\s+)?FALC[OÓ]N\s+([\d.,]+)\s+([\d.,]+)\s*%?/i
+      );
       if (m) {
         rank = parseEsInt(m[1]);
         count = parseEsInt(m[2]);
         pct = parseEsFloat(m[3]);
+      } else {
+        const rev = row.text.match(
+          /(?:ESTADO\s+)?FALC[OÓ]N\s+(\d{1,2})\s+([\d.,]+)\s+([\d.,]+)\s*%?/i
+        );
+        if (rev) {
+          rank = parseEsInt(rev[1]);
+          count = parseEsInt(rev[2]);
+          pct = parseEsFloat(rev[3]);
+        }
       }
     }
   }
@@ -257,9 +268,9 @@ function parseMultiYearPage(
 
   for (const row of rows) {
     const norm = normalizeUpper(row.text);
-    // Match 3 integers + 2 percentages at the end of the row
+    // Match 3 integers + 2 percentages (with optional +/- and %) at the end of the row
     const numMatch = row.text.match(
-      /([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+(-?[\d.,]+)\s*%\s+(-?[\d.,]+)\s*%\s*$/
+      /([\d.,]+)\s+([\d.,]+)\s+([\d.,]+)\s+([+-]?[\d.,]+)\s*%?\s+([+-]?[\d.,]+)\s*%?\s*$/
     );
     if (!numMatch) continue;
 
@@ -320,8 +331,39 @@ function parseMultiYearPage(
   return { years, indicators, total };
 }
 
+function expandCompositeRowTokens(rowTokens: PdfTextToken[]): PdfTextToken[] {
+  const expanded: PdfTextToken[] = [];
+  for (const tok of rowTokens) {
+    const parts = tok.str.split(/\s+/).filter(Boolean);
+    const hasNumPart = parts.some((p) => /^(?:\d{1,3}(?:[.,]\d{3})+|\d{1,6}|-)$/.test(p));
+    if (parts.length > 1 && hasNumPart) {
+      const totalChars = tok.str.length || 1;
+      let cursor = 0;
+      for (const part of parts) {
+        const idx = tok.str.indexOf(part, cursor);
+        const rel = idx >= 0 ? idx / totalChars : cursor / totalChars;
+        const partWidth = (part.length / totalChars) * tok.width;
+        expanded.push({
+          str: part,
+          x: tok.x + rel * tok.width,
+          y: tok.y,
+          width: partWidth,
+        });
+        cursor = (idx >= 0 ? idx : cursor) + part.length;
+      }
+    } else {
+      expanded.push(tok);
+    }
+  }
+  return expanded;
+}
+
+function isIntCellToken(str: string): boolean {
+  return /^(?:\d{1,3}(?:[.,]\d{3})+|\d{1,6})$/.test(str.trim());
+}
+
 function parseMunicipalitiesPage(tokens: PdfTextToken[], rows: VisualRow[]): OvsMunicipalityRow[] {
-  // Find numeric rows that have 12 integer tokens (11 crimes + total)
+  // Find numeric rows that have >= 12 integer tokens (11 crimes + total, optionally preceded by a rank #)
   const numericRows: Array<{
     y: number;
     firstNumX: number;
@@ -333,19 +375,21 @@ function parseMunicipalitiesPage(tokens: PdfTextToken[], rows: VisualRow[]): Ovs
     const norm = normalizeUpper(row.text);
     if (norm.includes('TOTAL GENERAL')) continue;
 
-    // Extract tokens that are pure integers (possibly with dot thousands)
-    const intTokens = row.tokens.filter((t) => /^\d{1,3}(?:\.\d{3})*$/.test(t.str));
-    if (intTokens.length === 12) {
-      const firstNumX = intTokens[0].x;
-      const inlinePrefix = row.tokens
-        .filter((t) => t.x < firstNumX - 4)
+    const expandedTokens = expandCompositeRowTokens(row.tokens);
+    const intTokens = expandedTokens.filter((t) => isIntCellToken(t.str));
+    if (intTokens.length >= 12) {
+      // Take the last 12 numeric cells in case column 0 is a row rank (1..25)
+      const dataTokens = intTokens.slice(-12);
+      const firstNumX = dataTokens[0].x;
+      const inlinePrefix = expandedTokens
+        .filter((t) => t.x < firstNumX - 4 && !/^\d{1,2}[°º.]?$/.test(t.str.trim()))
         .map((t) => t.str)
         .join(' ')
         .trim();
       numericRows.push({
         y: row.y,
         firstNumX,
-        nums: intTokens.map((t) => parseEsInt(t.str)),
+        nums: dataTokens.map((t) => parseEsInt(t.str)),
         inlinePrefix,
       });
     }
@@ -356,10 +400,10 @@ function parseMunicipalitiesPage(tokens: PdfTextToken[], rows: VisualRow[]): Ovs
   // Sort numeric rows top to bottom (y descending)
   numericRows.sort((a, b) => b.y - a.y);
 
-  // Left-column text tokens (to recover 2-line wrapped municipality names like SAN RAFAEL DE / CARVAJAL)
+  // Left-column text tokens (to recover 2-line wrapped municipality names)
   const minFirstNumX = Math.min(...numericRows.map((r) => r.firstNumX));
   const leftTokens = tokens
-    .filter((t) => t.x < minFirstNumX - 6 && !/^\d+$/.test(t.str.trim()))
+    .filter((t) => t.x < minFirstNumX - 6 && !/^\d+[°º.]?$/.test(t.str.trim()))
     .filter((t) => {
       const u = normalizeUpper(t.str);
       return (
@@ -436,18 +480,21 @@ function parseWeeklyComparisonPage(rows: VisualRow[]): {
   block: OvsWeeklyComparisonBlock;
 } | null {
   const fullText = getPageFullText(rows);
-  const semMatches = Array.from(fullText.matchAll(/SEM_(\d{1,2})_(\d{4})/gi));
+  const semMatches = Array.from(fullText.matchAll(/SEM(?:ANA)?[_\-\s.]+(\d{1,2})[_\-\s./]+(20\d{2})/gi));
   if (semMatches.length < 2) return null;
 
   // Deduplicate keeping order
   const uniqueSems: Array<{ label: string; week: number; year: number }> = [];
   for (const m of semMatches) {
-    const label = m[0].toUpperCase();
+    const wk = Number.parseInt(m[1], 10);
+    const yr = Number.parseInt(m[2], 10);
+    if (wk < 1 || wk > 53) continue;
+    const label = `SEM_${String(wk).padStart(2, '0')}_${yr}`;
     if (!uniqueSems.some((s) => s.label === label)) {
       uniqueSems.push({
         label,
-        week: Number.parseInt(m[1], 10),
-        year: Number.parseInt(m[2], 10),
+        week: wk,
+        year: yr,
       });
     }
   }
@@ -458,7 +505,11 @@ function parseWeeklyComparisonPage(rows: VisualRow[]): {
   const prevSem = uniqueSems[0];
   const currSem = uniqueSems[uniqueSems.length - 1];
 
-  const captionRow = rows.find((r) => /SEM_\d{1,2}_\d{4}.*VS\.?\s*SEM_\d{1,2}_\d{4}/i.test(r.text));
+  const captionRow = rows.find((r) =>
+    /SEM(?:ANA)?[_\-\s.]+\d{1,2}[_\-\s./]+20\d{2}.*VS\.?\s*SEM(?:ANA)?[_\-\s.]+\d{1,2}[_\-\s./]+20\d{2}/i.test(
+      r.text
+    )
+  );
   const caption = captionRow ? captionRow.text.trim() : `${prevSem.label} VS. ${currSem.label}`;
 
   // YoY when same week number in previous year (e.g. SEM_47_2025 vs SEM_47_2026)
@@ -470,13 +521,17 @@ function parseWeeklyComparisonPage(rows: VisualRow[]): {
 
   for (const row of rows) {
     const norm = normalizeUpper(row.text);
-    const m = row.text.match(/([\d.]+)\s+([\d.]+)\s+(-?[\d.,]+)\s*%\s+(-?[\d.]+)\s*$/);
+    const m = row.text.match(
+      /([\d.,]+)\s+([\d.,]+)\s+([+-]?[\d.,]+)(\s*%?)\s+([+-]?[\d.,]+)(\s*%?)\s*$/
+    );
     if (!m) continue;
 
     const prev = parseEsInt(m[1]);
     const curr = parseEsInt(m[2]);
-    const varPct = parseEsFloat(m[3]);
-    const diffAbs = parseEsInt(m[4]);
+    // Support either (varPct%, diffAbs) or (diffAbs, varPct%)
+    const fourthIsPct = m[6].includes('%') && !m[4].includes('%');
+    const varPct = parseEsFloat(fourthIsPct ? m[5] : m[3]);
+    const diffAbs = parseEsInt(fourthIsPct ? m[3] : m[5]);
 
     if (norm.includes('TOTAL GENERAL')) {
       total = { prev, curr, varPct, diffAbs };
@@ -806,6 +861,7 @@ export function parseOvsExtractedPages(
   let multiYearIndicators: OvsMultiYearRow[] = [];
   let multiYearTotal: OvsMultiYearTotal | null = null;
   let municipalities: OvsMunicipalityRow[] = [];
+  const municipalitiesMap = new Map<string, OvsMunicipalityRow>();
   let weeklyYoY: OvsWeeklyComparisonBlock | null = null;
   let weeklyWoW: OvsWeeklyComparisonBlock | null = null;
   const characterization: OvsCharacterizationGroup[] = [];
@@ -823,11 +879,15 @@ export function parseOvsExtractedPages(
   for (const p of pageRowsList) {
     const text = getPageFullText(p.rows);
     if (!weekLabel) {
-      const semMatch = text.match(/SEM_(\d{1,2})_(\d{4})/i);
+      const semMatch = text.match(/SEM(?:ANA)?[_\-\s.]+(\d{1,2})[_\-\s./]+(20\d{2})/i);
       if (semMatch) {
-        weekNumber = Number.parseInt(semMatch[1], 10);
-        year = Number.parseInt(semMatch[2], 10);
-        weekLabel = `SEM_${String(weekNumber).padStart(2, '0')}_${year}`;
+        const wk = Number.parseInt(semMatch[1], 10);
+        const yr = Number.parseInt(semMatch[2], 10);
+        if (wk >= 1 && wk <= 53) {
+          weekNumber = wk;
+          year = yr;
+          weekLabel = `SEM_${String(weekNumber).padStart(2, '0')}_${year}`;
+        }
       }
     }
     if (!dateRange) {
@@ -846,19 +906,36 @@ export function parseOvsExtractedPages(
     }
   }
 
-  // Fallback from file name if cover text didn't match
+  // Fallback from file name or cover "SEMANA XX" text if cover SEM_XX_YYYY didn't match
   if (!weekLabel) {
-    const fnMatch = sourceFileName.match(/SEM[_\-\s]?(\d{1,2})[_\-\s]?(\d{4})/i);
+    const fnMatch = sourceFileName.match(/SEM(?:ANA)?[_\-\s.]*(\d{1,2})[_\-\s./]*(20\d{2})?/i);
     if (fnMatch) {
-      weekNumber = Number.parseInt(fnMatch[1], 10);
-      year = Number.parseInt(fnMatch[2], 10);
-      weekLabel = `SEM_${String(weekNumber).padStart(2, '0')}_${year}`;
-    } else {
-      warnings.push(
-        'No se detectó automáticamente el código SEM_XX_YYYY en la portada; verifica el año y número de semana antes de guardar.'
-      );
-      weekLabel = `SEM_${String(weekNumber).padStart(2, '0')}_${year}`;
+      const wk = Number.parseInt(fnMatch[1], 10);
+      if (wk >= 1 && wk <= 53) {
+        weekNumber = wk;
+        if (fnMatch[2]) year = Number.parseInt(fnMatch[2], 10);
+        weekLabel = `SEM_${String(weekNumber).padStart(2, '0')}_${year}`;
+      }
     }
+  }
+  if (!weekLabel && pageRowsList.length > 0) {
+    const coverText = getPageFullText(pageRowsList[0].rows);
+    const covSem = coverText.match(/SEMANA\s*(?:N[°º.]?\s*)?(\d{1,2})\b/i);
+    const covYr = coverText.match(/\b(20\d{2})\b/);
+    if (covSem) {
+      const wk = Number.parseInt(covSem[1], 10);
+      if (wk >= 1 && wk <= 53) {
+        weekNumber = wk;
+        if (covYr) year = Number.parseInt(covYr[1], 10);
+        weekLabel = `SEM_${String(weekNumber).padStart(2, '0')}_${year}`;
+      }
+    }
+  }
+  if (!weekLabel) {
+    warnings.push(
+      'No se detectó automáticamente el código SEM_XX_YYYY en la portada; verifica el año y número de semana antes de guardar.'
+    );
+    weekLabel = `SEM_${String(weekNumber).padStart(2, '0')}_${year}`;
   }
 
   comparisonYears = [year - 2, year - 1, year];
@@ -873,18 +950,26 @@ export function parseOvsExtractedPages(
     // 1. National General Ranking
     if (
       !nationalGeneral &&
-      norm.includes('POSICION DE ENTIDADES POR INCIDENCIA DELICTIVA')
+      (norm.includes('POSICION DE ENTIDADES POR INCIDENCIA DELICTIVA') ||
+        (norm.includes('ENTIDADES') && norm.includes('INCIDENCIA DELICTIVA')))
     ) {
       nationalGeneral = parseNationalRankingPage(p.rows);
+      if (!nationalGeneral) {
+        nationalGeneral = parseNationalRankingPage(groupTokensIntoRows(p.tokens, 6.5));
+      }
       continue;
     }
 
     // 2. National Homicide Ranking
     if (
       !nationalHomicide &&
-      norm.includes('POSICION DE ENTIDADES POR EL DELITO DE HOMICIDIO')
+      (norm.includes('POSICION DE ENTIDADES POR EL DELITO DE HOMICIDIO') ||
+        (norm.includes('ENTIDADES') && norm.includes('HOMICIDIO')))
     ) {
       nationalHomicide = parseNationalRankingPage(p.rows);
+      if (!nationalHomicide) {
+        nationalHomicide = parseNationalRankingPage(groupTokensIntoRows(p.tokens, 6.5));
+      }
       continue;
     }
 
@@ -892,7 +977,7 @@ export function parseOvsExtractedPages(
     if (
       multiYearIndicators.length === 0 &&
       norm.includes('INDICADORES DE SEGURIDAD') &&
-      norm.includes('VAR%') &&
+      (norm.includes('VAR%') || norm.includes('VARIACION')) &&
       !norm.includes('DIFERENCIA EN PUNTOS')
     ) {
       const parsed = parseMultiYearPage(p.rows, year);
@@ -904,25 +989,29 @@ export function parseOvsExtractedPages(
       }
     }
 
-    // 4. 20 Municipalities × 11 Crimes Matrix
+    // 4. 25 Municipalities × 11 Crimes Matrix (supports multi-page tables)
     if (
-      municipalities.length === 0 &&
-      norm.includes('ACUMULADO POR MUNICIPIOS') &&
-      norm.includes('DELITOS') &&
-      norm.includes('HOMICIDIO')
+      (norm.includes('ACUMULADO POR MUNICIPIO') ||
+        norm.includes('INCIDENCIA DELICTIVA POR MUNICIPIO') ||
+        norm.includes('DELITOS POR MUNICIPIO') ||
+        norm.includes('MUNICIPIOS')) &&
+      norm.includes('HOMICIDIO') &&
+      (norm.includes('DELITOS') || norm.includes('LESIONES') || norm.includes('HURTO'))
     ) {
       const parsedMunis = parseMunicipalitiesPage(p.tokens, p.rows);
-      if (parsedMunis.length >= 10) {
-        municipalities = parsedMunis;
+      if (parsedMunis.length > 0) {
+        for (const m of parsedMunis) {
+          municipalitiesMap.set(m.municipioId, m);
+        }
         continue;
       }
     }
 
     // 5. Weekly Comparisons (YoY and WoW)
     if (
-      norm.includes('INDICADORES DE SEGURIDAD') &&
-      (norm.includes('DIFERENCIA') || norm.includes('VARIACION %')) &&
-      /SEM_\d{1,2}_\d{4}/i.test(fullText)
+      (norm.includes('INDICADORES DE SEGURIDAD') || norm.includes('COMPARATIVO') || norm.includes('COMPARACION')) &&
+      (norm.includes('DIFERENCIA') || norm.includes('VARIACION') || norm.includes('VAR%')) &&
+      /SEM(?:ANA)?[_\-\s.]+\d{1,2}[_\-\s./]+20\d{2}/i.test(fullText)
     ) {
       const parsedComp = parseWeeklyComparisonPage(p.rows);
       if (parsedComp) {
@@ -958,6 +1047,8 @@ export function parseOvsExtractedPages(
       }
     }
   }
+
+  municipalities = Array.from(municipalitiesMap.values()).sort((a, b) => b.total - a.total);
 
   // Build safe defaults & consistency warnings
   if (!nationalGeneral) {

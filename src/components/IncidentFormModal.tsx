@@ -60,6 +60,7 @@ import {
   TRUJILLO_CUADRANTES_PAZ,
   findNearestCuadrante,
   getCuadranteByCode,
+  type CuadrantePaz,
 } from '../data/trujilloCuadrantes';
 import {
   findTrujilloMunicipalityAtCoords,
@@ -77,6 +78,7 @@ export type IncidentFormPayload = Omit<
 interface IncidentFormModalProps {
   initialCoords: { lat: number; lng: number };
   commissions: Commission[];
+  cuadrantes?: CuadrantePaz[];
   existingIncident?: Incident | null;
   defaultCommissionId?: string;
   defaultTipo?: IncidentType;
@@ -160,6 +162,7 @@ function getGoodsFieldMeta(tipo: IncidentType): { label: string; placeholder: st
 export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
   initialCoords,
   commissions,
+  cuadrantes = TRUJILLO_CUADRANTES_PAZ,
   existingIncident = null,
   defaultCommissionId = '',
   defaultTipo,
@@ -180,11 +183,12 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
     [effectiveInitialCoords.lat, effectiveInitialCoords.lng]
   );
   const nearest = useMemo(
-    () => findNearestCuadrante(effectiveInitialCoords.lat, effectiveInitialCoords.lng),
-    [effectiveInitialCoords.lat, effectiveInitialCoords.lng]
+    () => findNearestCuadrante(effectiveInitialCoords.lat, effectiveInitialCoords.lng, cuadrantes),
+    [effectiveInitialCoords.lat, effectiveInitialCoords.lng, cuadrantes]
   );
   const initialCuadrante =
-    getCuadranteByCode(existingIncident?.cuadrantePaz ?? defaultCuadrantePaz) ?? nearest.cuadrante;
+    getCuadranteByCode(existingIncident?.cuadrantePaz ?? defaultCuadrantePaz, cuadrantes) ??
+    nearest.cuadrante;
   const inferredMode = inferOperationModeFromCoords(
     effectiveInitialCoords.lat,
     effectiveInitialCoords.lng
@@ -425,7 +429,7 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
 
   const handleCuadranteChange = (code: string) => {
     setCuadrantePaz(code);
-    const q = getCuadranteByCode(code);
+    const q = getCuadranteByCode(code, cuadrantes);
     if (q) {
       setMunicipio(q.municipio);
       if (q.modalidad === 'lacustre' && !isTraffic && !isPublicOrder) {
@@ -448,7 +452,7 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
         setLat(nextLat.toFixed(6));
         setLng(nextLng.toFixed(6));
         const munObj = findTrujilloMunicipalityAtCoords(nextLat, nextLng);
-        const closest = findNearestCuadrante(nextLat, nextLng);
+        const closest = findNearestCuadrante(nextLat, nextLng, cuadrantes);
         if (munObj) {
           setMunicipio(munObj.nombre);
         } else if (closest?.cuadrante) {
@@ -1625,7 +1629,7 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
                   className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-2 py-2 text-xs text-white focus:outline-none focus:border-teal-500"
                 >
                   <option value="">Sin asignar</option>
-                  {TRUJILLO_CUADRANTES_PAZ.map((q) => (
+                  {cuadrantes.map((q) => (
                     <option key={q.codigo} value={q.codigo}>
                       {q.codigo} · {q.municipio} ({CUADRANTE_TYPE_LABELS[q.tipo]})
                     </option>

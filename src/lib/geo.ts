@@ -7,7 +7,7 @@ import {
   type Incident,
   type OperationMode,
 } from '../types/operations';
-import { getCuadranteByCode } from '../data/trujilloCuadrantes';
+import { getCuadranteByCode, type CuadrantePaz } from '../data/trujilloCuadrantes';
 import {
   TRUJILLO_MUNICIPALITY_BOUNDARIES,
   type LatLngPoint,
@@ -35,7 +35,8 @@ export function findTrujilloMunicipalityAtCoords(
   lng: number
 ): MunicipalityBoundary | null {
   for (const mun of TRUJILLO_MUNICIPALITY_BOUNDARIES) {
-    if (pointInPolygon(lat, lng, mun.polygon)) {
+    const rings = mun.polygons ?? [mun.polygon];
+    if (rings.some((ring) => pointInPolygon(lat, lng, ring))) {
       return mun;
     }
   }
@@ -348,10 +349,11 @@ const SECTOR_KEYWORD_ANCHORS: Array<{ keywords: string[]; anchor: AssignedSector
 
 export function resolveAssignedSectorPoint(
   sectorText: string,
-  cuadrantePaz?: string
+  cuadrantePaz?: string,
+  cuadrantesList?: CuadrantePaz[]
 ): AssignedSectorAnchor | null {
   // 0. If commission has an explicit Cuadrante de Paz assigned, anchor to it
-  const cuadrante = getCuadranteByCode(cuadrantePaz);
+  const cuadrante = getCuadranteByCode(cuadrantePaz, cuadrantesList);
   if (cuadrante) {
     return {
       label: `${cuadrante.codigo} — ${cuadrante.nombre}`,
@@ -382,10 +384,15 @@ export function resolveAssignedSectorPoint(
 
 export function evaluateCommissionDeviation(
   commission: Commission,
-  maxRadiusKm: number
+  maxRadiusKm: number,
+  cuadrantesList?: CuadrantePaz[]
 ): CommissionDeviationInfo | null {
   if (commission.estado === 'finalizada') return null;
-  const anchor = resolveAssignedSectorPoint(commission.sector, commission.cuadrantePaz);
+  const anchor = resolveAssignedSectorPoint(
+    commission.sector,
+    commission.cuadrantePaz,
+    cuadrantesList
+  );
   if (!anchor) return null;
 
   const dist = distanceKm(

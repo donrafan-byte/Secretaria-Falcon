@@ -148,6 +148,14 @@ export const OvsUploadModal: React.FC<OvsUploadModalProps> = ({
       year: safeYear,
       weekNumber: safeWeek,
       weekLabel: canonicalWeekLabel,
+      weeklyWoW: {
+        ...parsedReport.weeklyWoW,
+        currLabel: canonicalWeekLabel,
+      },
+      weeklyYoY: {
+        ...parsedReport.weeklyYoY,
+        currLabel: canonicalWeekLabel,
+      },
       dateRange: (editDateRange.trim() || parsedReport.dateRange || `SEM ${safeWeek} ${safeYear}`).slice(0, 80),
       accumulatedRange: (
         editAccRange.trim() ||

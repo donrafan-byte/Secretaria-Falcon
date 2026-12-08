@@ -25,6 +25,7 @@ import {
   TRUJILLO_CUADRANTES_PAZ,
   findNearestCuadrante,
   getCuadranteByCode,
+  type CuadrantePaz,
 } from '../data/trujilloCuadrantes';
 import {
   findTrujilloMunicipalityAtCoords,
@@ -42,6 +43,8 @@ export type PatrolPointFormPayload = Omit<
 interface PatrolPointFormModalProps {
   initialCoords: { lat: number; lng: number };
   commissions: Commission[];
+  cuadrantes?: CuadrantePaz[];
+  existingPatrol?: PatrolPoint | null;
   defaultCommissionId?: string;
   defaultOfficerName?: string;
   defaultCuadrantePaz?: string;
@@ -49,12 +52,14 @@ interface PatrolPointFormModalProps {
   defaultSector?: string;
   defaultModalidad?: OperationMode;
   onClose: () => void;
-  onSave: (payload: PatrolPointFormPayload) => Promise<void>;
+  onSave: (payload: PatrolPointFormPayload, existingId?: string) => Promise<void>;
 }
 
 export const PatrolPointFormModal: React.FC<PatrolPointFormModalProps> = ({
   initialCoords,
   commissions,
+  cuadrantes = TRUJILLO_CUADRANTES_PAZ,
+  existingPatrol = null,
   defaultCommissionId = '',
   defaultOfficerName = 'Funcionario de Guardia SSC Falcón',
   defaultCuadrantePaz,
@@ -64,55 +69,85 @@ export const PatrolPointFormModal: React.FC<PatrolPointFormModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const isEditing = Boolean(existingPatrol);
+  const effectiveCoords = existingPatrol
+    ? { lat: existingPatrol.lat, lng: existingPatrol.lng }
+    : initialCoords;
   const detectedMun = useMemo(
-    () => findTrujilloMunicipalityAtCoords(initialCoords.lat, initialCoords.lng),
-    [initialCoords.lat, initialCoords.lng]
+    () => findTrujilloMunicipalityAtCoords(effectiveCoords.lat, effectiveCoords.lng),
+    [effectiveCoords.lat, effectiveCoords.lng]
   );
   const nearest = useMemo(
-    () => findNearestCuadrante(initialCoords.lat, initialCoords.lng),
-    [initialCoords.lat, initialCoords.lng]
+    () => findNearestCuadrante(effectiveCoords.lat, effectiveCoords.lng, cuadrantes),
+    [effectiveCoords.lat, effectiveCoords.lng, cuadrantes]
   );
-  const inferredMode = inferOperationModeFromCoords(initialCoords.lat, initialCoords.lng);
-  const initialComm = commissions.find((c) => c.id === defaultCommissionId);
+  const inferredMode = inferOperationModeFromCoords(effectiveCoords.lat, effectiveCoords.lng);
+  const initialComm = commissions.find(
+    (c) => c.id === (existingPatrol?.commissionId ?? defaultCommissionId)
+  );
   const initialCuadrante =
-    getCuadranteByCode(defaultCuadrantePaz) ??
-    getCuadranteByCode(initialComm?.cuadrantePaz) ??
+    getCuadranteByCode(existingPatrol?.cuadrantePaz ?? defaultCuadrantePaz, cuadrantes) ??
+    getCuadranteByCode(initialComm?.cuadrantePaz, cuadrantes) ??
     nearest.cuadrante;
 
-  const [cuadrantePaz, setCuadrantePaz] = useState(initialCuadrante?.codigo ?? '');
+  const [cuadrantePaz, setCuadrantePaz] = useState(
+    existingPatrol ? existingPatrol.cuadrantePaz ?? '' : initialCuadrante?.codigo ?? ''
+  );
   const [sector, setSector] = useState(
-    defaultSector ?? initialComm?.sector ?? initialCuadrante?.sectores.split(',')[0]?.trim() ?? ''
+    existingPatrol?.sector ??
+      defaultSector ??
+      initialComm?.sector ??
+      initialCuadrante?.sectores.split(',')[0]?.trim() ??
+      ''
   );
   const [municipio, setMunicipio] = useState(
-    defaultMunicipio ?? detectedMun?.nombre ?? initialCuadrante?.municipio ?? 'Miranda'
+    existingPatrol?.municipio ??
+      defaultMunicipio ??
+      detectedMun?.nombre ??
+      initialCuadrante?.municipio ??
+      'Miranda'
   );
   const [modalidad, setModalidad] = useState<OperationMode>(
-    defaultModalidad ?? initialComm?.modalidad ?? initialCuadrante?.modalidad ?? inferredMode
+    existingPatrol?.modalidad ??
+      defaultModalidad ??
+      initialComm?.modalidad ??
+      initialCuadrante?.modalidad ??
+      inferredMode
   );
-  const [commissionId, setCommissionId] = useState(defaultCommissionId);
+  const [commissionId, setCommissionId] = useState(
+    existingPatrol?.commissionId ?? defaultCommissionId
+  );
   const [patrulladoPor, setPatrulladoPor] = useState(
-    initialComm ? `${initialComm.jefeGrado} ${initialComm.jefeNombre}` : defaultOfficerName
+    existingPatrol?.patrulladoPor ??
+      (initialComm ? `${initialComm.jefeGrado} ${initialComm.jefeNombre}` : defaultOfficerName)
   );
   const [condicionSector, setCondicionSector] = useState<PatrolCondition>(
-    initialCuadrante?.tipo === 'vial' ? 'control_vial' : 'sin_novedad'
+    existingPatrol?.condicionSector ??
+      (initialCuadrante?.tipo === 'vial' ? 'control_vial' : 'sin_novedad')
   );
-  const [flujoVehicular, setFlujoVehicular] = useState<TrafficFlow>('bajo');
-  const [iluminacion, setIluminacion] = useState<LightingCondition>('diurno');
-  const [caracteristicasVistas, setCaracteristicasVistas] = useState('');
-  const [lat, setLat] = useState(initialCoords.lat.toFixed(6));
-  const [lng, setLng] = useState(initialCoords.lng.toFixed(6));
-  const [fotoDataUrl, setFotoDataUrl] = useState('');
-  const [fotoCoordenadas, setFotoCoordenadas] = useState('');
-  const [showAdvancedMeta, setShowAdvancedMeta] = useState(false);
+  const [flujoVehicular, setFlujoVehicular] = useState<TrafficFlow>(
+    existingPatrol?.flujoVehicular ?? 'bajo'
+  );
+  const [iluminacion, setIluminacion] = useState<LightingCondition>(
+    existingPatrol?.iluminacion ?? 'diurno'
+  );
+  const [caracteristicasVistas, setCaracteristicasVistas] = useState(
+    existingPatrol?.caracteristicasVistas ?? ''
+  );
+  const [lat, setLat] = useState(effectiveCoords.lat.toFixed(6));
+  const [lng, setLng] = useState(effectiveCoords.lng.toFixed(6));
+  const [fotoDataUrl, setFotoDataUrl] = useState(existingPatrol?.fotoDataUrl ?? '');
+  const [fotoCoordenadas, setFotoCoordenadas] = useState(existingPatrol?.fotoCoordenadas ?? '');
+  const [showAdvancedMeta, setShowAdvancedMeta] = useState(isEditing);
   const [locatingGps, setLocatingGps] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const selectedCuadranteObj = getCuadranteByCode(cuadrantePaz);
+  const selectedCuadranteObj = getCuadranteByCode(cuadrantePaz, cuadrantes);
 
   const handleCuadranteChange = (code: string) => {
     setCuadrantePaz(code);
-    const q = getCuadranteByCode(code);
+    const q = getCuadranteByCode(code, cuadrantes);
     if (q) {
       setMunicipio(q.municipio);
       setModalidad(q.modalidad);
@@ -139,7 +174,7 @@ export const PatrolPointFormModal: React.FC<PatrolPointFormModalProps> = ({
         setLat(nextLat.toFixed(6));
         setLng(nextLng.toFixed(6));
         const munObj = findTrujilloMunicipalityAtCoords(nextLat, nextLng);
-        const closest = findNearestCuadrante(nextLat, nextLng);
+        const closest = findNearestCuadrante(nextLat, nextLng, cuadrantes);
         if (munObj) {
           setMunicipio(munObj.nombre);
         } else if (closest?.cuadrante) {
@@ -185,26 +220,35 @@ export const PatrolPointFormModal: React.FC<PatrolPointFormModalProps> = ({
 
     setSaving(true);
     try {
-      await onSave({
-        titulo: autoTitulo,
-        sector: cleanSector,
-        municipio: municipio.trim().slice(0, 80),
-        cuadrantePaz: cuadrantePaz.trim().slice(0, 40),
-        modalidad,
-        commissionId: commissionId.trim().slice(0, 128),
-        patrulladoPor: (patrulladoPor.trim() || defaultOfficerName).slice(0, 100),
-        condicionSector,
-        flujoVehicular,
-        iluminacion,
-        caracteristicasVistas: caracteristicasVistas.trim().slice(0, 700),
-        lat: Number(parsedLat.toFixed(6)),
-        lng: Number(parsedLng.toFixed(6)),
-        fotoDataUrl,
-        fotoCoordenadas: fotoCoordenadas.slice(0, 140),
-      });
+      await onSave(
+        {
+          titulo: autoTitulo,
+          sector: cleanSector,
+          municipio: municipio.trim().slice(0, 80),
+          cuadrantePaz: cuadrantePaz.trim().slice(0, 40),
+          modalidad,
+          commissionId: commissionId.trim().slice(0, 128),
+          patrulladoPor: (patrulladoPor.trim() || defaultOfficerName).slice(0, 100),
+          condicionSector,
+          flujoVehicular,
+          iluminacion,
+          caracteristicasVistas: caracteristicasVistas.trim().slice(0, 700),
+          lat: Number(parsedLat.toFixed(6)),
+          lng: Number(parsedLng.toFixed(6)),
+          fotoDataUrl,
+          fotoCoordenadas: fotoCoordenadas.slice(0, 140),
+        },
+        existingPatrol?.id
+      );
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo registrar el punto patrullado.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEditing
+            ? 'No se pudo actualizar el punto patrullado.'
+            : 'No se pudo registrar el punto patrullado.'
+      );
     } finally {
       setSaving(false);
     }
@@ -221,7 +265,7 @@ export const PatrolPointFormModal: React.FC<PatrolPointFormModalProps> = ({
             <ClipboardCheck className="w-5 h-5 text-teal-400 shrink-0" />
             <div className="min-w-0">
               <h2 className="font-display text-lg font-bold text-white truncate">
-                Registrar Punto Patrullado
+                {isEditing ? 'Editar Punto Patrullado' : 'Registrar Punto Patrullado'}
               </h2>
               <p className="text-[11px] text-slate-400 truncate">
                 {municipio}
@@ -260,7 +304,7 @@ export const PatrolPointFormModal: React.FC<PatrolPointFormModalProps> = ({
                 className="w-full bg-[#0B1117] border border-teal-700/60 rounded-md px-2 py-2 text-xs text-white focus:outline-none focus:border-teal-400"
               >
                 <option value="">Fuera de cuadrante</option>
-                {TRUJILLO_CUADRANTES_PAZ.map((q) => (
+                {cuadrantes.map((q) => (
                   <option key={q.codigo} value={q.codigo}>
                     {q.codigo} · {q.municipio} ({CUADRANTE_TYPE_LABELS[q.tipo]})
                   </option>
@@ -507,7 +551,11 @@ export const PatrolPointFormModal: React.FC<PatrolPointFormModalProps> = ({
               disabled={saving}
               className="min-h-[38px] px-5 py-2 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-500 disabled:opacity-50 rounded-md cursor-pointer"
             >
-              {saving ? 'Guardando...' : 'Registrar Patrullaje'}
+              {saving
+                ? 'Guardando...'
+                : isEditing
+                  ? 'Guardar Cambios'
+                  : 'Registrar Patrullaje'}
             </button>
           </div>
         </form>

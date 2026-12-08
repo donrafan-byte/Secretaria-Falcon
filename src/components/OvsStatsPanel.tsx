@@ -242,11 +242,16 @@ export const OvsStatsPanel: React.FC<OvsStatsPanelProps> = ({
     );
   }, [activeCuadranteTable]);
 
+  const effectiveCuadranteMuniFilter =
+    cuadranteMuniFilter === 'todos' || cuadranteMunicipalities.includes(cuadranteMuniFilter)
+      ? cuadranteMuniFilter
+      : 'todos';
+
   const filteredCuadranteRows = useMemo(() => {
     if (!activeCuadranteTable) return [];
-    if (cuadranteMuniFilter === 'todos') return activeCuadranteTable.rows;
-    return activeCuadranteTable.rows.filter((r) => r.municipio === cuadranteMuniFilter);
-  }, [activeCuadranteTable, cuadranteMuniFilter]);
+    if (effectiveCuadranteMuniFilter === 'todos') return activeCuadranteTable.rows;
+    return activeCuadranteTable.rows.filter((r) => r.municipio === effectiveCuadranteMuniFilter);
+  }, [activeCuadranteTable, effectiveCuadranteMuniFilter]);
 
   const handleConfirmDelete = async () => {
     if (!activeReport || !onDeleteReport || deleting) return;
@@ -858,7 +863,7 @@ export const OvsStatsPanel: React.FC<OvsStatsPanelProps> = ({
 
             {cuadranteMunicipalities.length > 1 && (
               <select
-                value={cuadranteMuniFilter}
+                value={effectiveCuadranteMuniFilter}
                 onChange={(e) => setCuadranteMuniFilter(e.target.value)}
                 aria-label="Filtrar cuadrantes por municipio"
                 className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"

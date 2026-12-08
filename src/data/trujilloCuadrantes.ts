@@ -3,6 +3,8 @@ import type { OperationMode } from '../types/operations';
 export type CuadranteType = 'rural' | 'urbano' | 'vial' | 'lacustre';
 
 export interface CuadrantePaz {
+  id?: string;
+  ownerId?: string;
   codigo: string;
   nombre: string;
   tipo: CuadranteType;
@@ -14,7 +16,15 @@ export interface CuadrantePaz {
   lat: number;
   lng: number;
   radioKm: number;
+  activa?: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
+
+export type CuadrantePazFormPayload = Omit<
+  CuadrantePaz,
+  'id' | 'ownerId' | 'createdAt' | 'updatedAt'
+>;
 
 export const CUADRANTE_TYPE_LABELS: Record<CuadranteType, string> = {
   rural: 'Rural',
@@ -552,10 +562,13 @@ export const TRUJILLO_CUADRANTES_PAZ: CuadrantePaz[] = [
 
 export const FALCON_CUADRANTES_PAZ = TRUJILLO_CUADRANTES_PAZ;
 
-export function getCuadranteByCode(codigo?: string | null): CuadrantePaz | undefined {
+export function getCuadranteByCode(
+  codigo?: string | null,
+  cuadrantesList: CuadrantePaz[] = TRUJILLO_CUADRANTES_PAZ
+): CuadrantePaz | undefined {
   if (!codigo) return undefined;
   const clean = codigo.trim().toUpperCase();
-  return TRUJILLO_CUADRANTES_PAZ.find((c) => c.codigo === clean);
+  return cuadrantesList.find((c) => c.codigo.trim().toUpperCase() === clean);
 }
 
 function quickDistKm(
@@ -575,11 +588,13 @@ function quickDistKm(
 
 export function findNearestCuadrante(
   lat: number,
-  lng: number
+  lng: number,
+  cuadrantesList: CuadrantePaz[] = TRUJILLO_CUADRANTES_PAZ
 ): { cuadrante: CuadrantePaz; distanceKm: number } {
-  let best = TRUJILLO_CUADRANTES_PAZ[0];
+  const source = cuadrantesList.length > 0 ? cuadrantesList : TRUJILLO_CUADRANTES_PAZ;
+  let best = source[0];
   let bestDist = Infinity;
-  for (const q of TRUJILLO_CUADRANTES_PAZ) {
+  for (const q of source) {
     const d = quickDistKm({ lat, lng }, { lat: q.lat, lng: q.lng });
     if (d < bestDist) {
       bestDist = d;

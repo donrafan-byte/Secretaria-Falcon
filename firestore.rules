@@ -632,7 +632,7 @@ service cloud.firestore {
         && data.entidad in [
           'sesion', 'perfil', 'commission', 'incident', 'patrolPoint',
           'gangZone', 'friendlyForce', 'zoneUnit', 'wantedRecord', 'verificationLog',
-          'shiftHandover', 'ovsWeeklyReport', 'acceso', 'codigo_secreto'
+          'shiftHandover', 'ovsWeeklyReport', 'cuadrantePaz', 'acceso', 'codigo_secreto'
         ]
         && data.entidadId is string && data.entidadId.size() <= 128
         && data.resumen is string && data.resumen.size() >= 2 && data.resumen.size() <= 300
@@ -724,6 +724,33 @@ service cloud.firestore {
         && data.cuadrantePrevYear is number && data.cuadrantePrevYear >= 2019 && data.cuadrantePrevYear <= 2100
         && data.cuadranteCurrYear is number && data.cuadranteCurrYear >= 2020 && data.cuadranteCurrYear <= 2100
         && data.cuadranteTables is list && data.cuadranteTables.size() <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCuadrantePaz(data) {
+      return data.keys().hasAll([
+          'ownerId', 'codigo', 'nombre', 'tipo', 'municipio', 'sectores',
+          'organismo', 'telefonoVen911', 'modalidad', 'lat', 'lng', 'radioKm',
+          'activa', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'codigo', 'nombre', 'tipo', 'municipio', 'sectores',
+          'organismo', 'telefonoVen911', 'modalidad', 'lat', 'lng', 'radioKm',
+          'activa', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.codigo is string && data.codigo.size() >= 2 && data.codigo.size() <= 32
+        && data.nombre is string && data.nombre.size() >= 2 && data.nombre.size() <= 120
+        && data.tipo in ['rural', 'urbano', 'vial', 'lacustre']
+        && data.municipio is string && data.municipio.size() >= 2 && data.municipio.size() <= 80
+        && data.sectores is string && data.sectores.size() >= 2 && data.sectores.size() <= 300
+        && data.organismo is string && data.organismo.size() >= 2 && data.organismo.size() <= 120
+        && isValidPhone(data.telefonoVen911)
+        && data.modalidad in ['terrestre', 'lacustre']
+        && isValidTrujilloCoords(data.lat, data.lng)
+        && data.radioKm is number && data.radioKm >= 0.5 && data.radioKm <= 50
+        && data.activa is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1409,6 +1436,36 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && canEditCatalogs();
       allow delete: if isVerified() && isValidOvsReportId(reportId) && isAdmin();
+    }
+
+    // Dynamic Cuadrantes de Paz Catalog (Read: Authorized Officers | Create/Update: Admin/Supervisor | Delete: Admin or creator Supervisor)
+    match /cuadrantesPaz/{cuadranteId} {
+      allow get: if isVerified() && isValidId(cuadranteId) && isAuthorizedOfficer();
+      allow list: if isVerified() && isAuthorizedOfficer();
+      allow create: if isVerified()
+        && isValidId(cuadranteId)
+        && isValidCuadrantePaz(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && canEditCatalogs();
+      allow update: if isVerified()
+        && isValidId(cuadranteId)
+        && isValidCuadrantePaz(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && canEditCatalogs()
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'codigo', 'nombre', 'tipo', 'municipio', 'sectores', 'organismo',
+            'telefonoVen911', 'modalidad', 'lat', 'lng', 'radioKm', 'activa', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerified()
+        && isValidId(cuadranteId)
+        && (isAdmin() || (canEditCatalogs() && isOwner(existing().ownerId)));
     }
   }
 }

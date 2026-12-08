@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useMap, useMapsLibrary } from '@vis.gl/react-google-maps';
+import L from 'leaflet';
 import {
   Anchor,
   ArrowUpDown,
@@ -19,17 +19,14 @@ import {
 } from 'lucide-react';
 import { TRUJILLO_SECTORS, type Commission } from '../types/operations';
 import { distanceKm, formatCoords, parseGeographicCoords } from '../lib/geo';
-import {
-  dispatchGmpQuotaExceeded,
-  isGoogleMapsQuotaError,
-} from '../lib/googleMaps';
+import { useLeafletMap, type LatLngBoundsLiteral } from '../lib/leafletMap';
 
 export interface MapPlacePoint {
   label: string;
   address?: string;
   lat: number;
   lng: number;
-  viewport?: google.maps.LatLngBoundsLiteral | null;
+  viewport?: LatLngBoundsLiteral | null;
 }
 
 export type RouteTravelMode = 'DRIVING' | 'TWO_WHEELER' | 'WALKING' | 'LACUSTRE';
@@ -49,10 +46,6 @@ export interface ComputedRouteSummary {
   steps: ComputedRouteStep[];
 }
 
-type ComputeRoutesPromise = ReturnType<
-  typeof google.maps.routes.Route.computeRoutes
->;
-
 const HQ_POINT: MapPlacePoint = {
   label: 'Sede Secretaría de Seguridad Ciudadana Falcón (Coro)',
   address: 'Av. Independencia / Centro de Coro, Municipio Miranda, Estado Falcón',
@@ -60,13 +53,8 @@ const HQ_POINT: MapPlacePoint = {
   lng: -69.6734,
 };
 
-// Geographic bounding box covering Estado Falcón, Venezuela for Places (New) autocomplete bias
-const FALCON_PLACES_BIAS: google.maps.LatLngBoundsLiteral = {
-  north: 12.25,
-  south: 10.25,
-  east: -68.15,
-  west: -71.35,
-};
+// Geographic bounding box covering Estado Falcón, Venezuela for Nominatim search bias (west,north,east,south)
+const FALCON_NOMINATIM_VIEWBOX = '-71.35,12.3,-68.1,10.25';
 
 function formatDistanceMeters(meters: number): string {
   if (meters < 1000) return `${Math.round(meters)} m`;
@@ -85,12 +73,97 @@ function parseDirectCoordinates(input: string): { lat: number; lng: number } | n
   return parseGeographicCoords(input);
 }
 
+interface OsrmStep {
+  distance: number;
+  duration: number;
+  name?: string;
+  ref?: string;
+  maneuver?: {
+    type?: string;
+    modifier?: string;
+    exit?: number;
+  };
+}
+
+interface OsrmRouteResponse {
+  code?: string;
+  routes?: Array<{
+    distance: number;
+    duration: number;
+    geometry?: {
+      type: 'LineString';
+      coordinates: [number, number][];
+    };
+    legs?: Array<{
+      steps?: OsrmStep[];
+    }>;
+  }>;
+}
+
+function translateOsrmModifier(mod?: string): string {
+  switch (mod) {
+    case 'left':
+      return 'a la izquierda';
+    case 'right':
+      return 'a la derecha';
+    case 'slight left':
+      return 'ligeramente a la izquierda';
+    case 'slight right':
+      return 'ligeramente a la derecha';
+    case 'sharp left':
+      return 'cerrado a la izquierda';
+    case 'sharp right':
+      return 'cerrado a la derecha';
+    case 'uturn':
+      return 'en U';
+    case 'straight':
+      return 'recto';
+    default:
+      return '';
+  }
+}
+
+function formatOsrmStepInstruction(step: OsrmStep): string {
+  const type = step.maneuver?.type ?? '';
+  const modText = translateOsrmModifier(step.maneuver?.modifier);
+  const roadName = [step.name, step.ref].filter(Boolean).join(' / ').trim();
+  const onto = roadName ? ` por ${roadName}` : '';
+
+  switch (type) {
+    case 'depart':
+      return roadName ? `Inicia el recorrido por ${roadName}` : 'Inicia el recorrido';
+    case 'arrive':
+      return roadName ? `Llega a tu destino (${roadName})` : 'Llega a tu destino';
+    case 'roundabout':
+    case 'rotary': {
+      const exitNum = step.maneuver?.exit;
+      return `En la redoma, toma la ${exitNum ? `salida ${exitNum}` : 'salida'}${onto}`;
+    }
+    case 'merge':
+      return `Incorpórate ${modText}${onto}`.replace(/\s+/g, ' ').trim();
+    case 'on ramp':
+    case 'off ramp':
+      return `Toma el enlace ${modText}${onto}`.replace(/\s+/g, ' ').trim();
+    case 'fork':
+      return `En la bifurcación, mantente ${modText}${onto}`.replace(/\s+/g, ' ').trim();
+    case 'end of road':
+      return `Al final de la vía, gira ${modText}${onto}`.replace(/\s+/g, ' ').trim();
+    case 'continue':
+    case 'new name':
+      return roadName ? `Continúa por ${roadName}` : 'Continúa recto';
+    case 'turn':
+    default:
+      if (modText) {
+        return `Gira ${modText}${onto}`.replace(/\s+/g, ' ').trim();
+      }
+      return roadName ? `Sigue por ${roadName}` : 'Continúa por la vía';
+  }
+}
+
 /**
- * Renders the active route polyline on the Google Map using the modern Routes API
- * (`routesLib.Route.computeRoutes` + `primaryRoute.createPolylines()`), with a
- * direct geodesic maritime/lake navigation overlay for LACUSTRE mode.
- *
- * Ref: https://developers.google.com/maps/documentation/javascript/routes?utm_campaign=gmp_mcp_codeassist_v1_aistudio
+ * Renders the active route polyline on the OpenStreetMap / Leaflet canvas using
+ * OSRM (OpenStreetMap Routing Machine), with a direct geodesic coastal navigation
+ * overlay for LACUSTRE mode.
  */
 export const RoutePolylineOverlay: React.FC<{
   origin: MapPlacePoint | null;
@@ -107,15 +180,10 @@ export const RoutePolylineOverlay: React.FC<{
   onRouteLoading,
   onRouteError,
 }) => {
-  const map = useMap();
-  const routesLib = useMapsLibrary('routes');
+  const map = useLeafletMap();
 
-  const polylinesRef = useRef<google.maps.Polyline[]>([]);
+  const layersRef = useRef<L.Polyline[]>([]);
   const lastFetchedKeyRef = useRef<string | null>(null);
-  const inFlightRef = useRef<{
-    key: string;
-    promise: ComputeRoutesPromise;
-  } | null>(null);
 
   const originRef = useRef(origin);
   const destinationRef = useRef(destination);
@@ -131,7 +199,7 @@ export const RoutePolylineOverlay: React.FC<{
     onRouteErrorRef.current = onRouteError;
   });
 
-  // Serialize endpoints to primitives so object references never trigger duplicate API calls
+  // Serialize endpoints to primitives so object references never trigger duplicate fetches
   const originKey = origin ? `${origin.lat.toFixed(6)},${origin.lng.toFixed(6)}` : '';
   const destinationKey = destination
     ? `${destination.lat.toFixed(6)},${destination.lng.toFixed(6)}`
@@ -140,14 +208,13 @@ export const RoutePolylineOverlay: React.FC<{
 
   useEffect(() => {
     const clearPolylines = () => {
-      polylinesRef.current.forEach((p) => p.setMap(null));
-      polylinesRef.current = [];
+      layersRef.current.forEach((p) => p.remove());
+      layersRef.current = [];
     };
 
     if (!originKey || !destinationKey) {
       clearPolylines();
       lastFetchedKeyRef.current = null;
-      inFlightRef.current = null;
       onRouteComputedRef.current(null);
       onRouteErrorRef.current(null);
       onRouteLoadingRef.current(false);
@@ -168,7 +235,6 @@ export const RoutePolylineOverlay: React.FC<{
     if (travelMode === 'LACUSTRE') {
       clearPolylines();
       lastFetchedKeyRef.current = null;
-      inFlightRef.current = null;
 
       const km = distanceKm(currentOrigin, currentDest);
       const meters = km * 1000;
@@ -176,50 +242,30 @@ export const RoutePolylineOverlay: React.FC<{
       const speedKmh = 40;
       const durationMs = Math.max(60_000, (km / speedKmh) * 3_600_000);
 
-      const path: google.maps.LatLngLiteral[] = [
-        { lat: currentOrigin.lat, lng: currentOrigin.lng },
-        { lat: currentDest.lat, lng: currentDest.lng },
+      const latLngs: L.LatLngExpression[] = [
+        [currentOrigin.lat, currentOrigin.lng],
+        [currentDest.lat, currentDest.lng],
       ];
 
-      const casing = new google.maps.Polyline({
-        map,
-        path,
-        clickable: false,
-        strokeColor: '#0C4A6E',
-        strokeWeight: 7,
-        strokeOpacity: 0.55,
-        geodesic: true,
-        zIndex: 20,
-      });
+      const casing = L.polyline(latLngs, {
+        color: '#0C4A6E',
+        weight: 7,
+        opacity: 0.55,
+        interactive: false,
+      }).addTo(map);
 
-      const dashed = new google.maps.Polyline({
-        map,
-        path,
-        clickable: false,
-        strokeOpacity: 0,
-        geodesic: true,
-        icons: [
-          {
-            icon: {
-              path: 'M 0,-1 0,1',
-              strokeColor: '#38BDF8',
-              strokeOpacity: 0.96,
-              strokeWeight: 3.5,
-              scale: 4,
-            },
-            offset: '0',
-            repeat: '18px',
-          },
-        ],
-        zIndex: 21,
-      });
+      const dashed = L.polyline(latLngs, {
+        color: '#38BDF8',
+        weight: 3.5,
+        opacity: 0.96,
+        dashArray: '10 10',
+        interactive: false,
+      }).addTo(map);
 
-      polylinesRef.current = [casing, dashed];
+      layersRef.current = [casing, dashed];
 
-      const bounds = new google.maps.LatLngBounds();
-      bounds.extend({ lat: currentOrigin.lat, lng: currentOrigin.lng });
-      bounds.extend({ lat: currentDest.lat, lng: currentDest.lng });
-      map.fitBounds(bounds, { top: 76, bottom: 76, left: 76, right: 76 });
+      const bounds = L.latLngBounds(latLngs);
+      map.fitBounds(bounds, { padding: [76, 76], maxZoom: 15 });
 
       onRouteLoadingRef.current(false);
       onRouteErrorRef.current(null);
@@ -243,72 +289,46 @@ export const RoutePolylineOverlay: React.FC<{
       };
     }
 
-    if (!routesLib) {
-      clearPolylines();
-      onRouteLoadingRef.current(false);
-      return;
-    }
-
     const requestKey = `${originKey}->${destinationKey}:${travelMode}`;
-    if (lastFetchedKeyRef.current === requestKey) {
-      polylinesRef.current.forEach((p) => {
-        if (p.getMap() !== map) p.setMap(map);
-      });
+    if (lastFetchedKeyRef.current === requestKey && layersRef.current.length > 0) {
       onRouteLoadingRef.current(false);
       return;
     }
 
+    const controller = new AbortController();
     let cancelled = false;
-    const reusesInFlight = inFlightRef.current?.key === requestKey;
-    let activePromise: ComputeRoutesPromise;
 
-    if (reusesInFlight && inFlightRef.current) {
-      activePromise = inFlightRef.current.promise;
-    } else {
-      clearPolylines();
-      lastFetchedKeyRef.current = null;
-
-      const sdkTravelMode: google.maps.TravelModeString =
-        travelMode === 'WALKING'
-          ? 'WALKING'
-          : travelMode === 'TWO_WHEELER'
-            ? 'TWO_WHEELER'
-            : 'DRIVING';
-
-      const request: google.maps.routes.ComputeRoutesRequest = {
-        origin: { lat: currentOrigin.lat, lng: currentOrigin.lng },
-        destination: { lat: currentDest.lat, lng: currentDest.lng },
-        travelMode: sdkTravelMode,
-        language: 'es',
-        fields: ['path', 'distanceMeters', 'durationMillis', 'viewport', 'legs'],
-      };
-
-      // Modern Routes API SDK call (replaces legacy DirectionsService)
-      activePromise = routesLib.Route.computeRoutes(request);
-      inFlightRef.current = { key: requestKey, promise: activePromise };
-    }
-
+    clearPolylines();
+    lastFetchedKeyRef.current = null;
     onRouteErrorRef.current(null);
     onRouteLoadingRef.current(true);
 
-    activePromise
-      .then((response) => {
-        if (cancelled) return;
-        if (inFlightRef.current?.key === requestKey) {
-          inFlightRef.current = null;
+    const osrmProfile = travelMode === 'WALKING' ? 'foot' : 'driving';
+    const url = `https://router.project-osrm.org/route/v1/${osrmProfile}/${currentOrigin.lng.toFixed(6)},${currentOrigin.lat.toFixed(6)};${currentDest.lng.toFixed(6)},${currentDest.lat.toFixed(6)}?overview=full&geometries=geojson&steps=true`;
+
+    fetch(url, { signal: controller.signal })
+      .then((res) => {
+        if (!res.ok) {
+          throw new Error(`OSRM HTTP ${res.status}`);
         }
+        return res.json() as Promise<OsrmRouteResponse>;
+      })
+      .then((data) => {
+        if (cancelled) return;
         lastFetchedKeyRef.current = requestKey;
         onRouteLoadingRef.current(false);
 
-        const primaryRoute = response?.routes?.[0];
-        if (!primaryRoute) {
+        const primary = data.routes?.[0];
+        const coords = primary?.geometry?.coordinates;
+        if (!primary || !coords || coords.length < 2) {
           onRouteComputedRef.current(null);
           onRouteErrorRef.current(
-            'No se encontró una ruta vial entre ambos puntos. Usa el modo Marítimo / Línea Directa para zona rural, costera o Paraguaná/Morrocoy.'
+            'No se encontró una ruta vial en OpenStreetMap entre ambos puntos. Usa el modo Marítimo / Línea Directa para zona rural, costera o Paraguaná/Morrocoy.'
           );
           return;
         }
 
+        const latLngs: L.LatLngExpression[] = coords.map(([lng, lat]) => [lat, lng]);
         const routeColor =
           travelMode === 'TWO_WHEELER'
             ? '#F59E0B'
@@ -316,43 +336,41 @@ export const RoutePolylineOverlay: React.FC<{
               ? '#38BDF8'
               : '#10B981';
 
-        const createdPolylines = primaryRoute.createPolylines();
-        createdPolylines.forEach((polyline: google.maps.Polyline) => {
-          polyline.setOptions({
-            strokeColor: routeColor,
-            strokeWeight: 5.5,
-            strokeOpacity: 0.96,
-            clickable: false,
-            zIndex: 22,
-          });
-          polyline.setMap(map);
-        });
-        polylinesRef.current = createdPolylines;
+        const casing = L.polyline(latLngs, {
+          color: '#0B1117',
+          weight: 8,
+          opacity: 0.65,
+          interactive: false,
+        }).addTo(map);
 
-        if (primaryRoute.viewport) {
-          map.fitBounds(primaryRoute.viewport, {
-            top: 76,
-            bottom: 76,
-            left: 76,
-            right: 76,
-          });
-        }
+        const mainLine = L.polyline(latLngs, {
+          color: routeColor,
+          weight: 5,
+          opacity: 0.96,
+          dashArray: travelMode === 'WALKING' ? '6 8' : undefined,
+          interactive: false,
+        }).addTo(map);
 
-        const distanceMeters = primaryRoute.distanceMeters ?? 0;
-        const durationMillis = primaryRoute.durationMillis ?? 0;
+        layersRef.current = [casing, mainLine];
+
+        const bounds = L.latLngBounds(latLngs);
+        map.fitBounds(bounds, { padding: [76, 76], maxZoom: 16 });
+
+        const distanceMeters = primary.distance ?? 0;
+        const rawDurationMs = (primary.duration ?? 0) * 1000;
+        const durationMillis =
+          travelMode === 'TWO_WHEELER'
+            ? Math.max(60_000, Math.round(rawDurationMs * 0.88))
+            : Math.max(60_000, Math.round(rawDurationMs));
 
         const steps: ComputedRouteStep[] = [];
-        for (const leg of primaryRoute.legs ?? []) {
+        for (const leg of primary.legs ?? []) {
           for (const st of leg.steps ?? []) {
-            const instruction = st.instructions?.trim();
+            const instruction = formatOsrmStepInstruction(st);
             if (!instruction) continue;
             steps.push({
               instruction,
-              distanceText:
-                st.localizedValues?.distance ||
-                (typeof st.distanceMeters === 'number' && st.distanceMeters > 0
-                  ? formatDistanceMeters(st.distanceMeters)
-                  : ''),
+              distanceText: st.distance > 0 ? formatDistanceMeters(st.distance) : '',
             });
           }
         }
@@ -368,55 +386,48 @@ export const RoutePolylineOverlay: React.FC<{
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        // Latch lastFetchedKeyRef so failed requests never auto-retry
-        if (inFlightRef.current?.key === requestKey) {
-          inFlightRef.current = null;
-        }
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         lastFetchedKeyRef.current = requestKey;
         onRouteLoadingRef.current(false);
         onRouteComputedRef.current(null);
-
-        if (isGoogleMapsQuotaError(err)) {
-          dispatchGmpQuotaExceeded();
-        }
-        console.warn('Error calculando ruta con Google Maps Routes API:', err);
+        console.warn('Error calculando ruta con OpenStreetMap / OSRM:', err);
         onRouteErrorRef.current(
-          'No se pudo calcular la ruta vial en este momento. Puedes usar "Trazar Línea Directa / Marítima" para distancia y rumbo inmediatos.'
+          'No se pudo calcular la ruta vial en OpenStreetMap en este momento. Puedes usar "Trazar Línea Directa / Marítima" para distancia y rumbo inmediatos.'
         );
       });
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [map, routesLib, originKey, destinationKey, destinationLabel, travelMode]);
+  }, [map, originKey, destinationKey, destinationLabel, travelMode]);
 
   useEffect(() => {
     return () => {
-      polylinesRef.current.forEach((p) => p.setMap(null));
-      polylinesRef.current = [];
+      layersRef.current.forEach((p) => p.remove());
+      layersRef.current = [];
     };
   }, []);
 
   return null;
 };
 
-interface LocalSuggestionItem {
+interface NominatimResult {
+  place_id: number;
+  display_name: string;
+  name?: string;
+  lat: string;
+  lon: string;
+  boundingbox?: [string, string, string, string];
+}
+
+interface SuggestionItem {
   id: string;
-  source: 'coords' | 'commission' | 'sector';
+  source: 'coords' | 'commission' | 'sector' | 'osm';
   title: string;
   subtitle: string;
   point: MapPlacePoint;
 }
-
-interface PlaceSuggestionItem {
-  id: string;
-  source: 'places';
-  title: string;
-  subtitle: string;
-  suggestion: google.maps.places.AutocompleteSuggestion;
-}
-
-type SuggestionItem = LocalSuggestionItem | PlaceSuggestionItem;
 
 interface PlaceAutocompleteInputProps {
   value: string;
@@ -430,10 +441,8 @@ interface PlaceAutocompleteInputProps {
 }
 
 /**
- * Combines instant local matches (GPS coordinates, active commissions, Trujillo sectors)
- * with debounced Google Maps Places API (New) AutocompleteSuggestion + session tokens.
- *
- * Ref: https://developers.google.com/maps/documentation/javascript/place-autocomplete-data?utm_campaign=gmp_mcp_codeassist_v1_aistudio
+ * Combines instant local matches (GPS coordinates, active commissions, Falcón sectors)
+ * with debounced OpenStreetMap Nominatim search biased to Estado Falcón, Venezuela.
  */
 const PlaceAutocompleteInput: React.FC<PlaceAutocompleteInputProps> = ({
   value,
@@ -445,16 +454,11 @@ const PlaceAutocompleteInput: React.FC<PlaceAutocompleteInputProps> = ({
   ariaLabel,
   onClear,
 }) => {
-  const placesLib = useMapsLibrary('places');
   const [focused, setFocused] = useState(false);
-  const [placeSuggestions, setPlaceSuggestions] = useState<PlaceSuggestionItem[]>([]);
+  const [osmSuggestions, setOsmSuggestions] = useState<SuggestionItem[]>([]);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
-  const [fetchingPlaceDetails, setFetchingPlaceDetails] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
-  const sessionTokenRef = useRef<google.maps.places.AutocompleteSessionToken | null>(
-    null
-  );
   const lastFetchedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -467,22 +471,21 @@ const PlaceAutocompleteInput: React.FC<PlaceAutocompleteInputProps> = ({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
 
-  const resetSession = useCallback(() => {
-    sessionTokenRef.current = null;
+  const resetSearch = useCallback(() => {
     lastFetchedKeyRef.current = null;
-    setPlaceSuggestions([]);
+    setOsmSuggestions([]);
     setLoadingPlaces(false);
   }, []);
 
   const trimmedQuery = value.trim();
 
-  // Debounced Places API (New) AutocompleteSuggestion query biased to Estado Falcón, Venezuela
+  // Debounced OpenStreetMap Nominatim query biased to Estado Falcón, Venezuela
   useEffect(() => {
-    if (!placesLib || !focused || trimmedQuery.length < 3 || parseDirectCoordinates(trimmedQuery)) {
+    if (!focused || trimmedQuery.length < 3 || parseDirectCoordinates(trimmedQuery)) {
       if (trimmedQuery === '') {
         lastFetchedKeyRef.current = null;
       }
-      setPlaceSuggestions([]);
+      setOsmSuggestions([]);
       setLoadingPlaces(false);
       return;
     }
@@ -494,74 +497,106 @@ const PlaceAutocompleteInput: React.FC<PlaceAutocompleteInputProps> = ({
 
     let cancelled = false;
     let completed = false;
+    const controller = new AbortController();
 
     const timerId = window.setTimeout(() => {
       if (cancelled) return;
       lastFetchedKeyRef.current = requestKey;
-
-      const { AutocompleteSessionToken, AutocompleteSuggestion } = placesLib;
-      if (!sessionTokenRef.current) {
-        sessionTokenRef.current = new AutocompleteSessionToken();
-      }
-
-      const request: google.maps.places.AutocompleteRequest = {
-        input: trimmedQuery,
-        sessionToken: sessionTokenRef.current,
-        language: 'es',
-        region: 've',
-        includedRegionCodes: ['ve'],
-        locationBias: FALCON_PLACES_BIAS,
-      };
-
       setLoadingPlaces(true);
 
-      AutocompleteSuggestion.fetchAutocompleteSuggestions(request)
+      const params = new URLSearchParams({
+        format: 'jsonv2',
+        addressdetails: '1',
+        limit: '6',
+        countrycodes: 've',
+        viewbox: FALCON_NOMINATIM_VIEWBOX,
+        'accept-language': 'es',
+        q: trimmedQuery,
+      });
+
+      fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+        },
+      })
         .then((res) => {
+          if (!res.ok) throw new Error(`Nominatim HTTP ${res.status}`);
+          return res.json() as Promise<NominatimResult[]>;
+        })
+        .then((results) => {
           if (cancelled) return;
           completed = true;
-          const mapped: PlaceSuggestionItem[] = (res?.suggestions ?? [])
-            .filter((s) => Boolean(s.placePrediction))
-            .slice(0, 6)
-            .map((s, idx) => {
-              const pred = s.placePrediction!;
-              const main = pred.mainText?.text || pred.text?.text || trimmedQuery;
-              const secondary = pred.secondaryText?.text || 'Venezuela';
+          const mapped: SuggestionItem[] = (Array.isArray(results) ? results : [])
+            .map((item) => {
+              const lat = Number(item.lat);
+              const lng = Number(item.lon);
+              if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+
+              const parts = item.display_name.split(',').map((s) => s.trim()).filter(Boolean);
+              const mainTitle = item.name?.trim() || parts[0] || trimmedQuery;
+              const secondary = parts.slice(1, 4).join(', ') || 'Estado Falcón, Venezuela';
+
+              let viewport: LatLngBoundsLiteral | null = null;
+              if (item.boundingbox && item.boundingbox.length === 4) {
+                const south = Number(item.boundingbox[0]);
+                const north = Number(item.boundingbox[1]);
+                const west = Number(item.boundingbox[2]);
+                const east = Number(item.boundingbox[3]);
+                if (
+                  Number.isFinite(south) &&
+                  Number.isFinite(north) &&
+                  Number.isFinite(west) &&
+                  Number.isFinite(east) &&
+                  Math.abs(north - south) > 0.0005 &&
+                  Math.abs(east - west) > 0.0005
+                ) {
+                  viewport = { north, south, east, west };
+                }
+              }
+
               return {
-                id: `gmp_${pred.placeId || idx}`,
-                source: 'places' as const,
-                title: main,
+                id: `osm_${item.place_id}`,
+                source: 'osm' as const,
+                title: mainTitle,
                 subtitle: secondary,
-                suggestion: s,
+                point: {
+                  label: mainTitle,
+                  address: item.display_name,
+                  lat: Number(lat.toFixed(6)),
+                  lng: Number(lng.toFixed(6)),
+                  viewport,
+                },
               };
-            });
-          setPlaceSuggestions(mapped);
+            })
+            .filter((x): x is NonNullable<typeof x> => x !== null);
+
+          setOsmSuggestions(mapped);
           setLoadingPlaces(false);
         })
         .catch((err: unknown) => {
           if (cancelled) return;
-          // Latch lastFetchedKeyRef on errors so we never auto-retry
+          if (err instanceof DOMException && err.name === 'AbortError') return;
           completed = true;
-          setPlaceSuggestions([]);
+          setOsmSuggestions([]);
           setLoadingPlaces(false);
-          if (isGoogleMapsQuotaError(err)) {
-            dispatchGmpQuotaExceeded();
-          }
-          console.warn('Error en Places Autocomplete (New):', err);
+          console.warn('Error en búsqueda OpenStreetMap Nominatim:', err);
         });
-    }, 350);
+    }, 400);
 
     return () => {
       cancelled = true;
+      controller.abort();
       window.clearTimeout(timerId);
       if (!completed && lastFetchedKeyRef.current === requestKey) {
         lastFetchedKeyRef.current = null;
         setLoadingPlaces(false);
       }
     };
-  }, [placesLib, trimmedQuery, focused]);
+  }, [trimmedQuery, focused]);
 
-  // Build local instant matches (coordinates, active commissions, Trujillo sectors)
-  const localSuggestions: LocalSuggestionItem[] = [];
+  // Build local instant matches (coordinates, active commissions, Falcón sectors)
+  const localSuggestions: SuggestionItem[] = [];
   const q = trimmedQuery.toLowerCase();
 
   const directCoords = parseDirectCoordinates(value);
@@ -640,58 +675,18 @@ const PlaceAutocompleteInput: React.FC<PlaceAutocompleteInputProps> = ({
     });
   }
 
-  const allSuggestions: SuggestionItem[] = [...localSuggestions, ...placeSuggestions];
+  const allSuggestions: SuggestionItem[] = [...localSuggestions, ...osmSuggestions];
 
   const handlePickSuggestion = useCallback(
-    async (item: SuggestionItem) => {
+    (item: SuggestionItem) => {
       setFocused(false);
-      if (item.source !== 'places') {
-        onChangeText(item.point.label);
-        onSelectPoint(item.point);
-        return;
-      }
-
-      const pred = item.suggestion.placePrediction;
-      if (!pred) return;
-
-      setFetchingPlaceDetails(true);
-      try {
-        const place = pred.toPlace();
-        await place.fetchFields({
-          fields: ['displayName', 'formattedAddress', 'location', 'viewport'],
-        });
-
-        const loc = place.location;
-        if (!loc) {
-          setFetchingPlaceDetails(false);
-          return;
-        }
-
-        const lat = Number(loc.lat().toFixed(6));
-        const lng = Number(loc.lng().toFixed(6));
-        const label = place.displayName || item.title;
-        const address = place.formattedAddress || item.subtitle;
-        const viewport = place.viewport ? place.viewport.toJSON() : null;
-
-        onChangeText(label);
-        onSelectPoint({
-          label,
-          address,
-          lat,
-          lng,
-          viewport,
-        });
-        resetSession();
-      } catch (err: unknown) {
-        if (isGoogleMapsQuotaError(err)) {
-          dispatchGmpQuotaExceeded();
-        }
-        console.warn('Error obteniendo detalles del lugar:', err);
-      } finally {
-        setFetchingPlaceDetails(false);
+      onChangeText(item.point.label);
+      onSelectPoint(item.point);
+      if (item.source === 'osm') {
+        resetSearch();
       }
     },
-    [onChangeText, onSelectPoint, resetSession]
+    [onChangeText, onSelectPoint, resetSearch]
   );
 
   return (
@@ -709,20 +704,20 @@ const PlaceAutocompleteInput: React.FC<PlaceAutocompleteInputProps> = ({
           onKeyDown={(e) => {
             if (e.key === 'Enter' && allSuggestions.length > 0) {
               e.preventDefault();
-              void handlePickSuggestion(allSuggestions[0]);
+              handlePickSuggestion(allSuggestions[0]);
             }
           }}
           placeholder={placeholder}
           className="w-full bg-[#0B1117] border border-slate-700/90 focus:border-emerald-500 rounded-md pl-8 pr-7 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
         />
-        {loadingPlaces || fetchingPlaceDetails ? (
+        {loadingPlaces ? (
           <Loader2 className="w-3.5 h-3.5 text-emerald-400 animate-spin absolute right-2" />
         ) : value ? (
           <button
             type="button"
             onClick={() => {
               onChangeText('');
-              resetSession();
+              resetSearch();
               onClear?.();
             }}
             className="absolute right-2 text-slate-500 hover:text-slate-200 cursor-pointer"
@@ -741,7 +736,7 @@ const PlaceAutocompleteInput: React.FC<PlaceAutocompleteInputProps> = ({
               type="button"
               onMouseDown={(e) => {
                 e.preventDefault();
-                void handlePickSuggestion(item);
+                handlePickSuggestion(item);
               }}
               className="w-full px-2.5 py-2 text-left hover:bg-[#192434] transition-colors flex items-start gap-2 cursor-pointer"
             >
@@ -819,14 +814,14 @@ export const MapSearchAndRoutePanel: React.FC<MapSearchAndRoutePanelProps> = ({
   onMarkIncidentAtPlace,
   onMarkPatrolAtPlace,
 }) => {
-  const map = useMap();
+  const map = useLeafletMap();
   const [searchText, setSearchText] = useState('');
   const [originText, setOriginText] = useState('');
   const [destText, setDestText] = useState('');
   const [gpsLocating, setGpsLocating] = useState(false);
   const [stepsExpanded, setStepsExpanded] = useState(false);
 
-  // Keep text inputs synced when origin/destination are set externally (e.g. from map InfoWindow)
+  // Keep text inputs synced when origin/destination are set externally (e.g. from map popup)
   useEffect(() => {
     setOriginText(routeOrigin?.label ?? '');
   }, [routeOrigin]);
@@ -840,10 +835,13 @@ export const MapSearchAndRoutePanel: React.FC<MapSearchAndRoutePanelProps> = ({
       onSelectSearchedPlace(point);
       if (map) {
         if (point.viewport) {
-          map.fitBounds(point.viewport, { top: 48, bottom: 48, left: 48, right: 48 });
+          const bounds = L.latLngBounds(
+            [point.viewport.south, point.viewport.west],
+            [point.viewport.north, point.viewport.east]
+          );
+          map.fitBounds(bounds, { padding: [48, 48], maxZoom: 16 });
         } else {
-          map.panTo({ lat: point.lat, lng: point.lng });
-          map.setZoom(15);
+          map.setView([point.lat, point.lng], 15, { animate: true });
         }
       }
     },
@@ -916,11 +914,11 @@ export const MapSearchAndRoutePanel: React.FC<MapSearchAndRoutePanelProps> = ({
 
   if (!open) return null;
 
-  const googleMapsExternalUrl =
+  const osmExternalUrl =
     routeOrigin && routeDestination
-      ? `https://www.google.com/maps/dir/?api=1&origin=${routeOrigin.lat},${routeOrigin.lng}&destination=${routeDestination.lat},${routeDestination.lng}&travelmode=${
-          travelMode === 'WALKING' ? 'walking' : 'driving'
-        }`
+      ? `https://www.openstreetmap.org/directions?engine=${
+          travelMode === 'WALKING' ? 'fossgis_osrm_foot' : 'fossgis_osrm_car'
+        }&route=${routeOrigin.lat}%2C${routeOrigin.lng}%3B${routeDestination.lat}%2C${routeDestination.lng}`
       : null;
 
   return (
@@ -967,7 +965,7 @@ export const MapSearchAndRoutePanel: React.FC<MapSearchAndRoutePanelProps> = ({
             value={searchText}
             onChangeText={setSearchText}
             onSelectPoint={handleSearchPick}
-            placeholder="Buscar sitio, calle o coord. (11°24'16&quot;N 69°40'24&quot;O)..."
+            placeholder="Buscar sitio OSM, calle o coord. (11°24'16&quot;N 69°40'24&quot;O)..."
             commissions={commissions}
             onClear={() => onSelectSearchedPlace(null)}
           />
@@ -1108,7 +1106,7 @@ export const MapSearchAndRoutePanel: React.FC<MapSearchAndRoutePanelProps> = ({
               value={destText}
               onChangeText={setDestText}
               onSelectPoint={onChangeDestination}
-              placeholder="Buscar destino, sector o lat, lng..."
+              placeholder="Buscar destino OSM, sector o lat, lng..."
               commissions={commissions}
               icon={<span className="text-[10px] font-bold text-amber-400">B</span>}
               onClear={() => onChangeDestination(null)}
@@ -1147,7 +1145,7 @@ export const MapSearchAndRoutePanel: React.FC<MapSearchAndRoutePanelProps> = ({
           {routeLoading && (
             <div className="flex items-center gap-2 text-xs text-emerald-300 bg-[#0B1117] border border-slate-800 rounded-md p-2.5">
               <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-              Calculando ruta óptima (Google Maps)...
+              Calculando ruta óptima (OpenStreetMap / OSRM)...
             </div>
           )}
 
@@ -1218,15 +1216,15 @@ export const MapSearchAndRoutePanel: React.FC<MapSearchAndRoutePanelProps> = ({
                 </div>
               )}
 
-              {googleMapsExternalUrl && (
+              {osmExternalUrl && (
                 <a
-                  href={googleMapsExternalUrl}
+                  href={osmExternalUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 text-[11px] font-semibold bg-[#162332] hover:bg-[#1E3044] border border-slate-700 text-sky-200 rounded transition-colors"
                 >
                   <ExternalLink className="w-3 h-3" />
-                  Abrir Ruta en Google Maps
+                  Abrir Ruta en OpenStreetMap
                 </a>
               )}
             </div>

@@ -43,8 +43,10 @@ import {
 } from '../lib/geo';
 import {
   CUADRANTE_TYPE_LABELS,
+  TRUJILLO_CUADRANTES_PAZ,
   findNearestCuadrante,
   getCuadranteByCode,
+  type CuadrantePaz,
 } from '../data/trujilloCuadrantes';
 import {
   computeTrailDistanceKm,
@@ -57,6 +59,7 @@ interface CommissionDetailDrawerProps {
   gangZones: GangZone[];
   friendlyForces: FriendlyForce[];
   incidents: Incident[];
+  cuadrantes?: CuadrantePaz[];
   liveGpsCommissionId: string | null;
   patrolRadiusKm: number;
   canOperate?: boolean;
@@ -80,6 +83,7 @@ export const CommissionDetailDrawer: React.FC<CommissionDetailDrawerProps> = ({
   gangZones,
   friendlyForces,
   incidents,
+  cuadrantes = TRUJILLO_CUADRANTES_PAZ,
   liveGpsCommissionId,
   patrolRadiusKm,
   canOperate = true,
@@ -113,16 +117,16 @@ export const CommissionDetailDrawer: React.FC<CommissionDetailDrawerProps> = ({
 
   const deviation = useMemo(() => {
     if (!commission) return null;
-    return evaluateCommissionDeviation(commission, patrolRadiusKm);
-  }, [commission, patrolRadiusKm]);
+    return evaluateCommissionDeviation(commission, patrolRadiusKm, cuadrantes);
+  }, [commission, patrolRadiusKm, cuadrantes]);
 
   const cuadranteInfo = useMemo(() => {
     if (!commission) return null;
-    const assigned = getCuadranteByCode(commission.cuadrantePaz);
+    const assigned = getCuadranteByCode(commission.cuadrantePaz, cuadrantes);
     if (assigned) return { cuadrante: assigned, isAssigned: true };
-    const nearest = findNearestCuadrante(commission.lat, commission.lng);
+    const nearest = findNearestCuadrante(commission.lat, commission.lng, cuadrantes);
     return { cuadrante: nearest.cuadrante, isAssigned: false };
-  }, [commission]);
+  }, [commission, cuadrantes]);
 
   if (!commission || !intel) {
     return (

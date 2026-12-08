@@ -409,7 +409,7 @@ export const AGENCY_GROUP_ORDER: FriendlyAgencyGroup[] = [
 
 export const AGENCY_GROUP_LABELS: Record<FriendlyAgencyGroup, string> = {
   seguridad: 'Seguridad Ciudadana e Inteligencia',
-  fanb: 'FANB / ZODI / Ejército / Milicia',
+  fanb: 'FANB / ZODI / GNB / Armada / Milicia',
   emergencias: 'Protección Civil y Bomberos',
   salud: 'Hospitales y Centros de Salud',
   gobierno: 'Gobernación y Alcaldías',
@@ -428,6 +428,10 @@ export function getFriendlyAgencyGroup(agency: FriendlyAgency): FriendlyAgencyGr
     case 'ZODI':
     case 'EJERCITO':
     case 'MILICIA':
+    case 'GNB':
+    case 'CONAS':
+    case 'GUARDACOSTAS':
+    case 'DGCIM':
       return 'fanb';
     case 'PROTECCION_CIVIL':
     case 'BOMBEROS':
@@ -723,7 +727,7 @@ export const TRUJILLO_BOUNDS = {
   minLat: 10.25,
   maxLat: 12.3,
   minLng: -71.35,
-  maxLng: -68.15,
+  maxLng: -68.1,
 } as const;
 
 export const FALCON_BOUNDS = TRUJILLO_BOUNDS;
@@ -1661,6 +1665,7 @@ export type AuditEntity =
   | 'verificationLog'
   | 'shiftHandover'
   | 'ovsWeeklyReport'
+  | 'cuadrantePaz'
   | 'acceso'
   | 'codigo_secreto';
 
@@ -1760,6 +1765,7 @@ export const AUDIT_ENTITY_LABELS: Record<AuditEntity, string> = {
   verificationLog: 'Verificación',
   shiftHandover: 'Entrega de Guardia',
   ovsWeeklyReport: 'Boletín Semanal OVS',
+  cuadrantePaz: 'Cuadrante de Paz',
   acceso: 'Control de Acceso',
   codigo_secreto: 'Código Secreto',
 };

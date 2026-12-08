@@ -43,7 +43,7 @@ export function formatCommissionReportText(
   const modeLabel =
     commission.modalidad === 'lacustre' ? 'Vía Marítima / Costera' : 'Vía Terrestre';
   const statusLabel = COMMISSION_STATUS_LABELS[commission.estado];
-  const mapsLink = `https://maps.google.com/?q=${commission.lat.toFixed(6)},${commission.lng.toFixed(6)}`;
+  const mapsLink = `https://www.openstreetmap.org/?mlat=${commission.lat.toFixed(6)}&mlon=${commission.lng.toFixed(6)}#map=16/${commission.lat.toFixed(6)}/${commission.lng.toFixed(6)}`;
   const timestamp = formatReportTimestamp(generatedAt);
 
   const unitHierarchy = [

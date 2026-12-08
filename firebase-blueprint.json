@@ -601,6 +601,7 @@
             "verificationLog",
             "shiftHandover",
             "ovsWeeklyReport",
+            "cuadrantePaz",
             "acceso",
             "codigo_secreto"
           ]
@@ -723,6 +724,45 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CuadrantePaz": {
+      "title": "Cuadrante de Paz",
+      "description": "Territorial Cuadrante de Paz (urbano, rural, vial, marítimo/costero) managed by Command Admin and Supervisors across Estado Falcón.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "codigo": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "nombre": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "tipo": { "type": "string", "enum": ["rural", "urbano", "vial", "lacustre"] },
+        "municipio": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "sectores": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "organismo": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "telefonoVen911": { "type": "string", "minLength": 7, "maxLength": 24, "pattern": "^\\+?[0-9\\-\\s]{7,20}$" },
+        "modalidad": { "type": "string", "enum": ["terrestre", "lacustre"] },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "radioKm": { "type": "number", "minimum": 0.5, "maximum": 50 },
+        "activa": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "codigo",
+        "nombre",
+        "tipo",
+        "municipio",
+        "sectores",
+        "organismo",
+        "telefonoVen911",
+        "modalidad",
+        "lat",
+        "lng",
+        "radioKm",
+        "activa",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -781,6 +821,10 @@
     "/ovsWeeklyReports/{reportId}": {
       "schema": { "$ref": "#/entities/OvsWeeklyReport" },
       "description": "Official weekly Observatorio Venezolano de Seguridad Ciudadana (OVS) statistical reports for Estado Trujillo, partitioned strictly by year and week (YYYY_SEM_WW)."
+    },
+    "/cuadrantesPaz/{cuadranteId}": {
+      "schema": { "$ref": "#/entities/CuadrantePaz" },
+      "description": "Dynamic catalog of Cuadrantes de Paz across Estado Falcón editable by Command Admin and Supervisors."
     }
   }
 }

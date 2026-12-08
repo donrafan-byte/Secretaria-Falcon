@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useMap } from '@vis.gl/react-google-maps';
+import L from 'leaflet';
 import {
   getIncidentCategory,
   type Incident,
   type IncidentCategoryGroup,
 } from '../types/operations';
+import { useLeafletMap } from '../lib/leafletMap';
 
 export type HeatmapTimeRange = '24h' | '7d' | '30d' | '90d' | 'all';
 
@@ -191,8 +192,7 @@ interface WeightedWavePoint {
 
 /**
  * High-performance Dual-Canvas KDE Thermal Heatmap + Animated Concentric Wave ("Ondas")
- * rendered via a native Google Maps `OverlayView` (zero legacy `visualization.HeatmapLayer`,
- * pure 2D Canvas compatible with mobile and non-WebGL browsers).
+ * rendered directly inside Leaflet's overlayPane for OpenStreetMap.
  */
 export const IncidentHeatmapOverlay: React.FC<IncidentHeatmapOverlayProps> = ({
   incidents,
@@ -201,7 +201,7 @@ export const IncidentHeatmapOverlay: React.FC<IncidentHeatmapOverlayProps> = ({
   opacity = 0.82,
   recentBurst = null,
 }) => {
-  const map = useMap();
+  const map = useLeafletMap();
   const seenIncidentIdsRef = useRef<Set<string> | null>(null);
   const autoBurstExpiryRef = useRef<Map<string, number>>(new Map());
   const [autoBurstUntil, setAutoBurstUntil] = useState<number>(0);
@@ -286,6 +286,9 @@ export const IncidentHeatmapOverlay: React.FC<IncidentHeatmapOverlayProps> = ({
   useEffect(() => {
     if (!map || !shouldMountOverlay) return;
 
+    const overlayPane = map.getPanes().overlayPane;
+    if (!overlayPane) return;
+
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -294,9 +297,10 @@ export const IncidentHeatmapOverlay: React.FC<IncidentHeatmapOverlayProps> = ({
     const offscreen = document.createElement('canvas');
 
     const container = document.createElement('div');
+    container.className = 'leaflet-zoom-hide';
     container.style.position = 'absolute';
     container.style.pointerEvents = 'none';
-    container.style.zIndex = '248';
+    container.style.zIndex = '420';
 
     const kdeCanvas = document.createElement('canvas');
     kdeCanvas.style.position = 'absolute';
@@ -315,56 +319,20 @@ export const IncidentHeatmapOverlay: React.FC<IncidentHeatmapOverlayProps> = ({
       container.appendChild(kdeCanvas);
     }
     container.appendChild(waveCanvas);
+    overlayPane.appendChild(container);
 
     let kdeDirty = true;
     let rafId: number | null = null;
     let isMounted = true;
-    let overlayRef: google.maps.OverlayView | null = null;
 
-    class ThermalWaveOverlay extends google.maps.OverlayView {
-      onAdd() {
-        const panes = this.getPanes();
-        if (panes?.overlayLayer) {
-          panes.overlayLayer.appendChild(container);
-        }
-      }
-
-      draw() {
-        kdeDirty = true;
-        startLoop();
-      }
-
-      onRemove() {
-        if (container.parentNode) {
-          container.parentNode.removeChild(container);
-        }
-      }
-    }
-
-    const syncGeometry = (): {
-      width: number;
-      height: number;
-      originX: number;
-      originY: number;
-      projection: google.maps.MapCanvasProjection;
-    } | null => {
-      const projection = overlayRef?.getProjection();
-      const mapDiv = map.getDiv();
-      const center = map.getCenter();
-      if (!projection || !mapDiv || !center) return null;
-
-      const width = Math.max(1, Math.min(2048, Math.round(mapDiv.clientWidth)));
-      const height = Math.max(1, Math.min(2048, Math.round(mapDiv.clientHeight)));
+    const syncGeometry = (): { width: number; height: number } | null => {
+      const size = map.getSize();
+      const width = Math.max(1, Math.min(2048, Math.round(size.x)));
+      const height = Math.max(1, Math.min(2048, Math.round(size.y)));
       if (width <= 1 || height <= 1) return null;
 
-      const centerDivPx = projection.fromLatLngToDivPixel(center);
-      if (!centerDivPx) return null;
-
-      const originX = centerDivPx.x - width / 2;
-      const originY = centerDivPx.y - height / 2;
-
-      container.style.left = `${Math.round(originX)}px`;
-      container.style.top = `${Math.round(originY)}px`;
+      const topLeft = map.containerPointToLayerPoint([0, 0]);
+      L.DomUtil.setPosition(container, topLeft);
       container.style.width = `${width}px`;
       container.style.height = `${height}px`;
 
@@ -390,16 +358,10 @@ export const IncidentHeatmapOverlay: React.FC<IncidentHeatmapOverlayProps> = ({
         waveCanvas.height = height;
       }
 
-      return { width, height, originX, originY, projection };
+      return { width, height };
     };
 
-    const drawKdeBase = (
-      width: number,
-      height: number,
-      originX: number,
-      originY: number,
-      projection: google.maps.MapCanvasProjection
-    ) => {
+    const drawKdeBase = (width: number, height: number) => {
       const ctx = kdeCanvas.getContext('2d');
       const offCtx = offscreen.getContext('2d', { willReadFrequently: true });
       if (!ctx || !offCtx) return;
@@ -409,17 +371,14 @@ export const IncidentHeatmapOverlay: React.FC<IncidentHeatmapOverlayProps> = ({
 
       if (!visible || weightedPoints.length === 0) return;
 
-      const zoom = map.getZoom() ?? 10;
+      const zoom = map.getZoom();
       const baseRadius = Math.max(26, Math.min(76, (zoom - 6) * 7.5 + 24));
       const radius = Math.round(baseRadius * radiusScale);
 
       for (const pt of weightedPoints) {
-        const px = projection.fromLatLngToDivPixel(
-          new google.maps.LatLng(pt.lat, pt.lng)
-        );
-        if (!px) continue;
-        const x = px.x - originX;
-        const y = px.y - originY;
+        const px = map.latLngToContainerPoint([pt.lat, pt.lng]);
+        const x = px.x;
+        const y = px.y;
         if (x < -radius || x > width + radius || y < -radius || y > height + radius) {
           continue;
         }
@@ -451,20 +410,13 @@ export const IncidentHeatmapOverlay: React.FC<IncidentHeatmapOverlayProps> = ({
       ctx.putImageData(imgData, 0, 0);
     };
 
-    const drawWaves = (
-      width: number,
-      height: number,
-      originX: number,
-      originY: number,
-      projection: google.maps.MapCanvasProjection,
-      nowMs: number
-    ) => {
+    const drawWaves = (width: number, height: number, nowMs: number) => {
       const ctx = waveCanvas.getContext('2d');
       if (!ctx) return false;
 
       ctx.clearRect(0, 0, width, height);
 
-      const zoom = map.getZoom() ?? 10;
+      const zoom = map.getZoom();
       const baseRadius = Math.max(26, Math.min(76, (zoom - 6) * 7.5 + 24));
       const kernelRadius = baseRadius * radiusScale;
 
@@ -527,12 +479,9 @@ export const IncidentHeatmapOverlay: React.FC<IncidentHeatmapOverlayProps> = ({
       for (const pt of activePoints) {
         if (pt.isBurst) anyBurstActive = true;
 
-        const px = projection.fromLatLngToDivPixel(
-          new google.maps.LatLng(pt.lat, pt.lng)
-        );
-        if (!px) continue;
-        const x = px.x - originX;
-        const y = px.y - originY;
+        const px = map.latLngToContainerPoint([pt.lat, pt.lng]);
+        const x = px.x;
+        const y = px.y;
         const maxWaveRadius = kernelRadius * (pt.isBurst ? 2.55 : pt.isOpen ? 1.85 : 1.45);
 
         if (
@@ -625,18 +574,11 @@ export const IncidentHeatmapOverlay: React.FC<IncidentHeatmapOverlayProps> = ({
       if (!dims) return;
 
       if (visible && kdeDirty) {
-        drawKdeBase(dims.width, dims.height, dims.originX, dims.originY, dims.projection);
+        drawKdeBase(dims.width, dims.height);
         kdeDirty = false;
       }
 
-      const keepAnimating = drawWaves(
-        dims.width,
-        dims.height,
-        dims.originX,
-        dims.originY,
-        dims.projection,
-        Date.now()
-      );
+      const keepAnimating = drawWaves(dims.width, dims.height, Date.now());
 
       if (!prefersReducedMotion && keepAnimating && !document.hidden) {
         rafId = requestAnimationFrame(renderFrame);
@@ -663,24 +605,24 @@ export const IncidentHeatmapOverlay: React.FC<IncidentHeatmapOverlayProps> = ({
       }
     };
 
-    overlayRef = new ThermalWaveOverlay();
-    overlayRef.setMap(map);
-
-    const listeners: google.maps.MapsEventListener[] = [
-      map.addListener('bounds_changed', handleMapMove),
-      map.addListener('zoom_changed', handleMapMove),
-      map.addListener('idle', handleMapMove),
-    ];
+    map.on('move', handleMapMove);
+    map.on('moveend', handleMapMove);
+    map.on('zoomend', handleMapMove);
+    map.on('resize', handleMapMove);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    startLoop();
 
     return () => {
       isMounted = false;
       if (rafId !== null) cancelAnimationFrame(rafId);
-      listeners.forEach((l) => google.maps.event.removeListener(l));
+      map.off('move', handleMapMove);
+      map.off('moveend', handleMapMove);
+      map.off('zoomend', handleMapMove);
+      map.off('resize', handleMapMove);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (overlayRef) {
-        overlayRef.setMap(null);
-        overlayRef = null;
+      if (container.parentNode) {
+        container.parentNode.removeChild(container);
       }
     };
   }, [map, shouldMountOverlay, visible, weightedPoints, radiusScale, opacity, recentBurst]);

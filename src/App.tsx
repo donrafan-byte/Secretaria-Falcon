@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { APIProvider } from '@vis.gl/react-google-maps';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   collection,
@@ -17,6 +16,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -58,10 +58,6 @@ import {
 } from './lib/firebase';
 import { canAccessGeminiAi } from './lib/aiPermissions';
 import {
-  GOOGLE_MAPS_API_KEY,
-  GOOGLE_MAPS_LIBRARIES,
-} from './lib/googleMaps';
-import {
   INITIAL_ZONE_UNITS,
   UESV_DESTACAMENTO_UNIT,
 } from './data/czgnb23Structure';
@@ -81,6 +77,7 @@ import {
   ZONE_UNIT_LEVEL_LABELS,
   ZONE_UNIT_STATUS_LABELS,
   getDestacamentoMeta,
+  getFriendlyAgencyGroup,
   isEnvironmentalIncidentType,
   isPublicOrderIncidentType,
   isTrafficIncidentType,
@@ -114,7 +111,12 @@ import {
   type ZoneUnit,
   type ZoneUnitStatus,
 } from './types/operations';
-import { findNearestCuadrante, type CuadrantePaz } from './data/trujilloCuadrantes';
+import {
+  TRUJILLO_CUADRANTES_PAZ,
+  findNearestCuadrante,
+  type CuadrantePaz,
+  type CuadrantePazFormPayload,
+} from './data/trujilloCuadrantes';
 import { INITIAL_OVS_REPORTS } from './data/initialOvsReports';
 import { TRUJILLO_MUNICIPALITY_BOUNDARIES } from './data/trujilloBoundaries';
 import {
@@ -194,6 +196,7 @@ import {
   PatrolPointFormModal,
   type PatrolPointFormPayload,
 } from './components/PatrolPointFormModal';
+import { CuadrantePazFormModal } from './components/CuadrantePazFormModal';
 import {
   LiveAlertToastStack,
   NotificationBellMenu,
@@ -298,13 +301,6 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [idleSignedOutNotice, setIdleSignedOutNotice] = useState(false);
-  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
-
-  useEffect(() => {
-    const onQuotaExceeded = () => setGmpQuotaExceeded(true);
-    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
-    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
-  }, []);
 
   const [activeTab, setActiveTab] = useState<AppTab>('mapa');
   const [mobileMapPane, setMobileMapPane] = useState<MobileMapPane>('mapa');
@@ -315,12 +311,14 @@ export default function App() {
   const [gangZones, setGangZones] = useState<GangZone[]>([]);
   const [friendlyForces, setFriendlyForces] = useState<FriendlyForce[]>([]);
   const [zoneUnits, setZoneUnits] = useState<ZoneUnit[]>([]);
+  const [cuadrantesDocs, setCuadrantesDocs] = useState<CuadrantePaz[]>([]);
   const [wantedRecords, setWantedRecords] = useState<WantedRecord[]>([]);
   const [verificationLogs, setVerificationLogs] = useState<VerificationLog[]>([]);
   const [shiftHandovers, setShiftHandovers] = useState<ShiftHandover[]>([]);
   const [ovsReports, setOvsReports] = useState<OvsWeeklyReport[]>([]);
-  const [selectedOvsYear, setSelectedOvsYear] = useState<number>(2026);
-  const [selectedOvsReportId, setSelectedOvsReportId] = useState<string>('2026_SEM_47');
+  const [selectedOvsYear, setSelectedOvsYear] = useState<number>(() => new Date().getFullYear());
+  const [selectedOvsReportId, setSelectedOvsReportId] = useState<string>('');
+  const userSelectedOvsManuallyRef = useRef<boolean>(false);
   const [ovsUploadModalOpen, setOvsUploadModalOpen] = useState(false);
   const [ovsChoroplethMetric, setOvsChoroplethMetric] = useState<OvsMetricFilterKey>('total');
   const [officers, setOfficers] = useState<OfficerProfile[]>([]);
@@ -477,6 +475,7 @@ export default function App() {
       crimeZones: false,
       gangZones: false,
       friendlyForces: false,
+      fanbForces: false,
     }),
     []
   );
@@ -550,6 +549,7 @@ export default function App() {
     open: boolean;
     coords: { lat: number; lng: number };
     commissionId: string;
+    editing?: PatrolPoint | null;
     defaultCuadrantePaz?: string;
     defaultMunicipio?: string;
     defaultSector?: string;
@@ -566,11 +566,18 @@ export default function App() {
   const [gangModal, setGangModal] = useState<{
     open: boolean;
     editing: GangZone | null;
-  }>({ open: false, editing: null });
+    defaultCoords?: { lat: number; lng: number } | null;
+  }>({ open: false, editing: null, defaultCoords: null });
   const [friendlyModal, setFriendlyModal] = useState<{
     open: boolean;
     editing: FriendlyForce | null;
-  }>({ open: false, editing: null });
+    defaultCoords?: { lat: number; lng: number } | null;
+  }>({ open: false, editing: null, defaultCoords: null });
+  const [cuadranteModal, setCuadranteModal] = useState<{
+    open: boolean;
+    editing: CuadrantePaz | null;
+    defaultCoords?: { lat: number; lng: number } | null;
+  }>({ open: false, editing: null, defaultCoords: null });
 
   // Live GPS state
   const [liveGpsCommissionId, setLiveGpsCommissionId] = useState<string | null>(null);
@@ -732,12 +739,12 @@ export default function App() {
   }, [effectiveZoneUnits, selectedDestacamento]);
 
   const effectiveFriendlyForces = useMemo<FriendlyForce[]>(() => {
-    // Filter out legacy Trujillo institutional seeds so only Estado Falcón OSC display
+    // Filter out legacy Trujillo institutional seeds so only Estado Falcón OSC/FANB display
     const falconForces = friendlyForces.filter((f) => !f.id.startsWith('inst_trujillo_'));
-    const hasSeededInstitutions = falconForces.some((f) =>
+    const seededInstitutionsCount = falconForces.filter((f) =>
       f.id.startsWith('inst_falcon_')
-    );
-    if (hasSeededInstitutions) return falconForces;
+    ).length;
+    if (seededInstitutionsCount >= 50) return falconForces;
     const existingIds = new Set(falconForces.map((f) => f.id));
     const refInstitutions: FriendlyForce[] = INITIAL_TRUJILLO_INSTITUTIONS
       .filter((inst) => !existingIds.has(inst.id))
@@ -747,6 +754,27 @@ export default function App() {
       }));
     return [...falconForces, ...refInstitutions];
   }, [friendlyForces]);
+
+  const effectiveCuadrantes = useMemo<CuadrantePaz[]>(() => {
+    const merged = new Map<string, CuadrantePaz>();
+    TRUJILLO_CUADRANTES_PAZ.forEach((base) => {
+      merged.set(base.codigo.trim().toUpperCase(), base);
+    });
+    cuadrantesDocs.forEach((docItem) => {
+      const normCode = docItem.codigo.trim().toUpperCase();
+      if (docItem.activa === false) {
+        merged.delete(normCode);
+      } else {
+        merged.set(normCode, {
+          ...docItem,
+          codigo: normCode,
+        });
+      }
+    });
+    return Array.from(merged.values()).sort((a, b) =>
+      a.codigo.localeCompare(b.codigo, 'es', { numeric: true })
+    );
+  }, [cuadrantesDocs]);
 
   const effectiveWantedRecords = wantedRecords;
 
@@ -987,6 +1015,7 @@ export default function App() {
       setGangZones([]);
       setFriendlyForces([]);
       setZoneUnits([]);
+      setCuadrantesDocs([]);
       setWantedRecords([]);
       setVerificationLogs([]);
       setOfficers([]);
@@ -1130,10 +1159,13 @@ export default function App() {
         setGangZones([]);
         setFriendlyForces([]);
         setZoneUnits([]);
+        setCuadrantesDocs([]);
         setWantedRecords([]);
         setVerificationLogs([]);
         setShiftHandovers([]);
         setOvsReports([]);
+        userSelectedOvsManuallyRef.current = false;
+        setSelectedOvsReportId('');
         setOfficers([]);
         setAccessCodes([]);
         setAuditLogs([]);
@@ -1258,23 +1290,37 @@ export default function App() {
             logStepDiagnostic(OperationType.WRITE, 'zoneUnits', err);
           }
 
-          // 2b. Estado Falcón OSC & Institutional Network
+          // 2b. Estado Falcón OSC & FANB Institutional Network (seed missing baseline docs safely)
           try {
-            const firstInstSnap = await getServerDocSafe(
-              doc(db, 'friendlyForces', 'inst_falcon_01')
-            );
-            if (firstInstSnap && !firstInstSnap.exists() && !cancelled) {
-              const instBatch = writeBatch(db);
-              INITIAL_TRUJILLO_INSTITUTIONS.forEach((inst) => {
-                const { id, ...fields } = inst;
-                instBatch.set(doc(db, 'friendlyForces', id), {
-                  ...fields,
-                  ownerId: user.uid,
-                  createdAt: serverTimestamp(),
-                  updatedAt: serverTimestamp(),
-                });
-              });
-              await instBatch.commit();
+            let forcesSnap = null;
+            try {
+              forcesSnap = await getDocsFromServer(collection(db, 'friendlyForces'));
+            } catch {
+              forcesSnap = await getDocs(collection(db, 'friendlyForces')).catch(() => null);
+            }
+            if (forcesSnap && !cancelled) {
+              const existingIds = new Set(forcesSnap.docs.map((d) => d.id));
+              const seededCount = forcesSnap.docs.filter((d) =>
+                d.id.startsWith('inst_falcon_')
+              ).length;
+              if (seededCount < 50) {
+                const missingInstitutions = INITIAL_TRUJILLO_INSTITUTIONS.filter(
+                  (inst) => !existingIds.has(inst.id)
+                );
+                if (missingInstitutions.length > 0 && !cancelled) {
+                  const instBatch = writeBatch(db);
+                  missingInstitutions.forEach((inst) => {
+                    const { id, ...fields } = inst;
+                    instBatch.set(doc(db, 'friendlyForces', id), {
+                      ...fields,
+                      ownerId: user.uid,
+                      createdAt: serverTimestamp(),
+                      updatedAt: serverTimestamp(),
+                    });
+                  });
+                  await instBatch.commit();
+                }
+              }
             }
           } catch (err) {
             logStepDiagnostic(OperationType.WRITE, 'friendlyForces', err);
@@ -1580,6 +1626,20 @@ export default function App() {
       }
     );
 
+    const unsubCuadrantes = onSnapshot(
+      collection(db, 'cuadrantesPaz'),
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<CuadrantePaz, 'id'>),
+        }));
+        setCuadrantesDocs(list);
+      },
+      (err) => {
+        console.error('Snapshot cuadrantesPaz error:', err);
+      }
+    );
+
     const unsubPatrols = onSnapshot(
       query(collection(db, 'patrolPoints'), orderBy('createdAt', 'desc'), limit(300)),
       (snap) => {
@@ -1646,7 +1706,15 @@ export default function App() {
       collection(db, 'ovsWeeklyReports'),
       (snap) => {
         const list = snap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as Omit<OvsWeeklyReport, 'id'>) }))
+          .map((d) => {
+            const raw = d.data() as Omit<OvsWeeklyReport, 'id'>;
+            return {
+              id: d.id,
+              ...raw,
+              year: Number(raw.year) || new Date().getFullYear(),
+              weekNumber: Number(raw.weekNumber) || 1,
+            };
+          })
           .sort((a, b) => b.year - a.year || b.weekNumber - a.weekNumber);
         setOvsReports(list);
       },
@@ -1735,6 +1803,7 @@ export default function App() {
       unsubGang();
       unsubForces();
       unsubZoneUnits();
+      unsubCuadrantes();
       unsubPatrols();
       unsubLiveUsers();
       unsubWanted();
@@ -2965,7 +3034,7 @@ export default function App() {
     }
 
     const detectedMun = findTrujilloMunicipalityAtCoords(coords.lat, coords.lng);
-    const nearestQ = findNearestCuadrante(coords.lat, coords.lng);
+    const nearestQ = findNearestCuadrante(coords.lat, coords.lng, effectiveCuadrantes);
     const nextCuadrante =
       nearestQ?.cuadrante && nearestQ.distanceKm <= 30
         ? nearestQ.cuadrante.codigo
@@ -3084,8 +3153,41 @@ export default function App() {
     }
   };
 
-  const handleSavePatrolPoint = async (payload: PatrolPointFormPayload) => {
+  const handleSavePatrolPoint = async (
+    payload: PatrolPointFormPayload,
+    existingId?: string
+  ) => {
     if (!user || !canOperateField) return;
+    if (existingId) {
+      const target = patrolPoints.find((p) => p.id === existingId);
+      if (!target || (!canEditCatalogs && target.ownerId !== user.uid)) {
+        throw new Error(
+          'Solo el creador del registro o un Supervisor/Administrador puede editar este patrullaje.'
+        );
+      }
+      try {
+        await updateDoc(doc(db, 'patrolPoints', existingId), {
+          ...payload,
+          updatedAt: serverTimestamp(),
+        });
+        void writeAuditLog({
+          accion: 'editar',
+          entidad: 'patrolPoint',
+          entidadId: existingId,
+          resumen: `Editó punto patrullado "${payload.titulo}"${payload.cuadrantePaz ? ` (${payload.cuadrantePaz})` : ''} en ${payload.municipio} · ${payload.sector}.`,
+          severidad: 'normal',
+        });
+        setMapMode('inspect');
+        setLayers((prev) => ({ ...prev, patrolPoints: true }));
+        setFocusTarget({ lat: payload.lat, lng: payload.lng, zoom: 14, seq: Date.now() });
+        showNotice(`Punto patrullado "${payload.titulo}" actualizado correctamente.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `patrolPoints/${existingId}`);
+        throw err;
+      }
+      return;
+    }
+
     const id = makeSafeId('pat');
     try {
       await setDoc(doc(db, 'patrolPoints', id), {
@@ -3109,8 +3211,33 @@ export default function App() {
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `patrolPoints/${id}`);
+      throw err;
     }
   };
+
+  const handleStartEditPatrolPoint = useCallback(
+    (pt: PatrolPoint) => {
+      if (!user || !canOperateField) return;
+      const latest = patrolPoints.find((p) => p.id === pt.id) ?? pt;
+      if (!canEditCatalogs && latest.ownerId !== user.uid) {
+        showNotice(
+          'Solo el creador del registro o un Supervisor/Administrador puede editar este patrullaje.'
+        );
+        return;
+      }
+      setPatrolModal({
+        open: true,
+        coords: { lat: latest.lat, lng: latest.lng },
+        commissionId: latest.commissionId,
+        editing: latest,
+        defaultCuadrantePaz: latest.cuadrantePaz,
+        defaultMunicipio: latest.municipio,
+        defaultSector: latest.sector,
+        defaultModalidad: latest.modalidad,
+      });
+    },
+    [user, canOperateField, patrolPoints, canEditCatalogs, showNotice]
+  );
 
   const handleDeletePatrolPoint = async (pt: PatrolPoint) => {
     if (!canDeleteRecords) return;
@@ -3126,6 +3253,135 @@ export default function App() {
       showNotice('Punto patrullado eliminado.');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `patrolPoints/${pt.id}`);
+    }
+  };
+
+  const handleSaveCuadrante = async (
+    payload: CuadrantePazFormPayload,
+    existingCuadrante?: CuadrantePaz | null
+  ) => {
+    if (!user || !canEditCatalogs) return;
+    const normCode = payload.codigo.trim().toUpperCase();
+    const cleanPayload = {
+      ...payload,
+      codigo: normCode,
+      activa: true,
+    };
+    const existingDocId =
+      existingCuadrante?.id && cuadrantesDocs.some((d) => d.id === existingCuadrante.id)
+        ? existingCuadrante.id
+        : cuadrantesDocs.find((d) => d.codigo.trim().toUpperCase() === normCode)?.id;
+
+    if (existingCuadrante) {
+      const targetId =
+        existingDocId || `cuad_${normCode.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+      try {
+        if (existingDocId) {
+          await updateDoc(doc(db, 'cuadrantesPaz', targetId), {
+            ...cleanPayload,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(doc(db, 'cuadrantesPaz', targetId), {
+            ...cleanPayload,
+            ownerId: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        void writeAuditLog({
+          accion: 'editar',
+          entidad: 'cuadrantePaz',
+          entidadId: targetId,
+          resumen: `Editó Cuadrante de Paz ${normCode} (${cleanPayload.nombre}) en ${cleanPayload.municipio}.`,
+          severidad: 'sensible',
+        });
+        setLayers((prev) => ({ ...prev, cuadrantesPaz: true }));
+        setFocusTarget({ lat: cleanPayload.lat, lng: cleanPayload.lng, zoom: 13, seq: Date.now() });
+        showNotice(`Cuadrante ${normCode} actualizado en el catálogo.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `cuadrantesPaz/${targetId}`);
+        throw err;
+      }
+      return;
+    }
+
+    const id = makeSafeId('cuad');
+    try {
+      await setDoc(doc(db, 'cuadrantesPaz', id), {
+        ...cleanPayload,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'crear',
+        entidad: 'cuadrantePaz',
+        entidadId: id,
+        resumen: `Agregó Cuadrante de Paz ${normCode} (${cleanPayload.nombre}) en ${cleanPayload.municipio}.`,
+        severidad: 'sensible',
+      });
+      setLayers((prev) => ({ ...prev, cuadrantesPaz: true }));
+      setFocusTarget({ lat: cleanPayload.lat, lng: cleanPayload.lng, zoom: 13, seq: Date.now() });
+      showNotice(`Cuadrante ${normCode} agregado y visible para todos los usuarios.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `cuadrantesPaz/${id}`);
+      throw err;
+    }
+  };
+
+  const handleDeleteCuadrante = async (cuadrante: CuadrantePaz) => {
+    if (!user || !canEditCatalogs) return;
+    const normCode = cuadrante.codigo.trim().toUpperCase();
+    const isBaseline = TRUJILLO_CUADRANTES_PAZ.some(
+      (b) => b.codigo.trim().toUpperCase() === normCode
+    );
+    const persistedDoc =
+      (cuadrante.id ? cuadrantesDocs.find((d) => d.id === cuadrante.id) : undefined) ??
+      cuadrantesDocs.find((d) => d.codigo.trim().toUpperCase() === normCode);
+    const targetId =
+      persistedDoc?.id || `cuad_${normCode.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+
+    try {
+      if (isBaseline) {
+        if (persistedDoc?.id) {
+          await updateDoc(doc(db, 'cuadrantesPaz', persistedDoc.id), {
+            activa: false,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(doc(db, 'cuadrantesPaz', targetId), {
+            codigo: normCode,
+            nombre: cuadrante.nombre,
+            tipo: cuadrante.tipo,
+            municipio: cuadrante.municipio,
+            sectores: cuadrante.sectores,
+            organismo: cuadrante.organismo,
+            telefonoVen911: cuadrante.telefonoVen911,
+            modalidad: cuadrante.modalidad,
+            lat: cuadrante.lat,
+            lng: cuadrante.lng,
+            radioKm: cuadrante.radioKm,
+            activa: false,
+            ownerId: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } else if (persistedDoc?.id) {
+        await deleteDoc(doc(db, 'cuadrantesPaz', persistedDoc.id));
+      }
+      void writeAuditLog({
+        accion: 'eliminar',
+        entidad: 'cuadrantePaz',
+        entidadId: targetId,
+        resumen: `Eliminó Cuadrante de Paz ${normCode} (${cuadrante.nombre}) en ${cuadrante.municipio}.`,
+        severidad: 'alerta_mal_uso',
+      });
+      showNotice(`Cuadrante ${normCode} eliminado del despliegue activo.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `cuadrantesPaz/${targetId}`);
+      throw err;
     }
   };
 
@@ -3304,8 +3560,11 @@ export default function App() {
   const handleDeleteFriendlyForce = async (force: FriendlyForce) => {
     if (!user || !canEditCatalogs) return;
     if (!isCommandAdmin && force.ownerId !== user.uid) return;
+    const isPersisted = friendlyForces.some((f) => f.id === force.id);
     try {
-      await deleteDoc(doc(db, 'friendlyForces', force.id));
+      if (isPersisted) {
+        await deleteDoc(doc(db, 'friendlyForces', force.id));
+      }
       void writeAuditLog({
         accion: 'eliminar',
         entidad: 'friendlyForce',
@@ -3313,6 +3572,7 @@ export default function App() {
         resumen: `Eliminó fuerza amiga "${force.nombre}" (${force.organismo} · ${force.sector}).`,
         severidad: 'alerta_mal_uso',
       });
+      showNotice(`Organismo "${force.nombre}" eliminado.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `friendlyForces/${force.id}`);
     }
@@ -3390,8 +3650,32 @@ export default function App() {
     }
   };
 
-  const handleSaveWantedRecord = async (payload: WantedRecordFormPayload) => {
+  const handleSaveWantedRecord = async (
+    payload: WantedRecordFormPayload,
+    existingId?: string
+  ) => {
     if (!user || !canEditCatalogs) return;
+    if (existingId) {
+      try {
+        await updateDoc(doc(db, 'wantedRecords', existingId), {
+          ...payload,
+          updatedAt: serverTimestamp(),
+        });
+        void writeAuditLog({
+          accion: 'editar',
+          entidad: 'wantedRecord',
+          entidadId: existingId,
+          resumen: `Editó orden judicial de solicitado (${payload.tipo}) ${payload.identificador} — ${payload.nombreDescripcion} · Delito: ${payload.delito}.`,
+          severidad: 'sensible',
+        });
+        showNotice(`Registro judicial de ${payload.identificador} actualizado.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `wantedRecords/${existingId}`);
+        throw err;
+      }
+      return;
+    }
+
     const id = makeSafeId('wnt');
     try {
       await setDoc(doc(db, 'wantedRecords', id), {
@@ -3733,17 +4017,30 @@ export default function App() {
     })).sort((a, b) => b.year - a.year || b.weekNumber - a.weekNumber);
   }, [ovsReports]);
 
-  // Keep selectedOvsYear and selectedOvsReportId consistent and strictly partitioned by year
+  // Keep selectedOvsYear and selectedOvsReportId defaulted to the latest loaded week until user picks manually
   useEffect(() => {
     if (effectiveOvsReports.length === 0) return;
-    const years = Array.from(new Set(effectiveOvsReports.map((r) => r.year))).sort((a, b) => b - a);
+    const sortedAll = [...effectiveOvsReports].sort(
+      (a, b) => b.year - a.year || b.weekNumber - a.weekNumber
+    );
+
+    if (!userSelectedOvsManuallyRef.current) {
+      const latest = sortedAll[0];
+      if (latest.year !== selectedOvsYear) {
+        setSelectedOvsYear(latest.year);
+      }
+      if (latest.id !== selectedOvsReportId) {
+        setSelectedOvsReportId(latest.id);
+      }
+      return;
+    }
+
+    const years = Array.from(new Set(sortedAll.map((r) => r.year))).sort((a, b) => b - a);
     const validYear = years.includes(selectedOvsYear) ? selectedOvsYear : years[0];
     if (validYear !== selectedOvsYear) {
       setSelectedOvsYear(validYear);
     }
-    const forYear = effectiveOvsReports
-      .filter((r) => r.year === validYear)
-      .sort((a, b) => b.weekNumber - a.weekNumber);
+    const forYear = sortedAll.filter((r) => r.year === validYear);
     if (forYear.length > 0 && !forYear.some((r) => r.id === selectedOvsReportId)) {
       setSelectedOvsReportId(forYear[0].id);
     }
@@ -3759,6 +4056,7 @@ export default function App() {
 
   const handleSelectOvsYear = useCallback(
     (year: number) => {
+      userSelectedOvsManuallyRef.current = true;
       setSelectedOvsYear(year);
       const forYear = effectiveOvsReports
         .filter((r) => r.year === year)
@@ -3769,6 +4067,11 @@ export default function App() {
     },
     [effectiveOvsReports]
   );
+
+  const handleSelectOvsReportId = useCallback((reportId: string) => {
+    userSelectedOvsManuallyRef.current = true;
+    setSelectedOvsReportId(reportId);
+  }, []);
 
   const handleSaveOvsReport = async (payload: OvsWeeklyReportPayload) => {
     if (!user || !canEditCatalogs) return;
@@ -3816,6 +4119,25 @@ export default function App() {
         });
       }
 
+      // Immediately reflect saved week locally so state and UI switch without waiting for snapshot latency
+      setOvsReports((prev) => {
+        const existingIdx = prev.findIndex((r) => r.id === id);
+        const optimisticDoc: OvsWeeklyReport = {
+          ...(existingIdx >= 0 ? prev[existingIdx] : {}),
+          ...fields,
+          id,
+          ownerId: existingIdx >= 0 ? prev[existingIdx].ownerId : user.uid,
+          uploadedBy: uploadedByLabel,
+          updatedAt: Timestamp.now(),
+          createdAt: existingIdx >= 0 ? prev[existingIdx].createdAt : Timestamp.now(),
+        };
+        const next =
+          existingIdx >= 0
+            ? prev.map((r, i) => (i === existingIdx ? optimisticDoc : r))
+            : [...prev, optimisticDoc];
+        return next.sort((a, b) => b.year - a.year || b.weekNumber - a.weekNumber);
+      });
+
       void writeAuditLog({
         accion: existsOnServer ? 'editar' : 'crear',
         entidad: 'ovsWeeklyReport',
@@ -3824,6 +4146,7 @@ export default function App() {
         severidad: 'sensible',
       });
 
+      userSelectedOvsManuallyRef.current = true;
       setSelectedOvsYear(fields.year);
       setSelectedOvsReportId(id);
       showNotice(
@@ -3893,6 +4216,7 @@ export default function App() {
         commissions: commissions.length,
         incidents: incidents.length,
         zoneUnits: effectiveZoneUnits.length,
+        cuadrantesPaz: effectiveCuadrantes.length,
         gangZones: gangZones.length,
         friendlyForces: effectiveFriendlyForces.length,
         patrolPoints: patrolPoints.length,
@@ -3904,6 +4228,7 @@ export default function App() {
         commissions,
         incidents,
         zoneUnits: effectiveZoneUnits,
+        cuadrantesPaz: effectiveCuadrantes,
         gangZones,
         friendlyForces: effectiveFriendlyForces,
         patrolPoints,
@@ -3929,6 +4254,7 @@ export default function App() {
     commissions,
     incidents,
     effectiveZoneUnits,
+    effectiveCuadrantes,
     gangZones,
     effectiveFriendlyForces,
     patrolPoints,
@@ -4136,24 +4462,8 @@ export default function App() {
     );
   }
 
-  const appShell = (
+  return (
     <div className="min-h-[100dvh] h-[100dvh] flex flex-col bg-[#0B1117] text-[#F1F5F9] overflow-hidden relative">
-      {gmpQuotaExceeded && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm shrink-0">
-          <span>
-            Google Maps Platform quota reached. If you are the app owner, visit{' '}
-            <a
-              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline font-semibold text-amber-950 hover:text-amber-800"
-            >
-              maps developer site
-            </a>{' '}
-            for instructions to update your account.
-          </span>
-        </div>
-      )}
       {/* Floating Return-to-Windowed Control when using In-App Expanded Fullscreen */}
       {isExpandedFallback && (
         <button
@@ -4534,7 +4844,7 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 min-h-0 overflow-hidden flex flex-col">
-        {/* Keep Map workspace mounted across tab switches to avoid redundant Google Maps JS API loads */}
+        {/* Keep Map workspace mounted across tab switches to preserve OpenStreetMap camera and tile cache */}
         <div
           className={
             activeTab === 'mapa'
@@ -5046,6 +5356,7 @@ export default function App() {
                 gangZones={gangZones}
                 friendlyForces={effectiveFriendlyForces}
                 zoneUnits={filteredMapZoneUnits}
+                cuadrantes={effectiveCuadrantes}
                 currentUserUid={user.uid}
                 myLiveGpsActive={myLiveGpsActive}
                 selectedCommissionId={selectedCommissionId}
@@ -5099,6 +5410,7 @@ export default function App() {
                     open: true,
                     coords,
                     commissionId: myLiveCommissionId || selectedCommissionId || '',
+                    editing: null,
                     defaultCuadrantePaz: cuadrante?.codigo,
                     defaultMunicipio: cuadrante?.municipio,
                     defaultSector: cuadrante?.sectores.split(',')[0]?.trim(),
@@ -5132,14 +5444,63 @@ export default function App() {
                     defaultCoords: coords,
                   });
                 }}
+                onMapClickForCreateCuadrante={
+                  canEditCatalogs
+                    ? (coords) => {
+                        setMapMode('inspect');
+                        setCuadranteModal({
+                          open: true,
+                          editing: null,
+                          defaultCoords: coords,
+                        });
+                      }
+                    : undefined
+                }
+                onMapClickForCreateFriendly={
+                  canEditCatalogs
+                    ? (coords) => {
+                        setMapMode('inspect');
+                        setFriendlyModal({
+                          open: true,
+                          editing: null,
+                          defaultCoords: coords,
+                        });
+                      }
+                    : undefined
+                }
+                onMapClickForCreateGang={
+                  canEditCatalogs
+                    ? (coords) => {
+                        setMapMode('inspect');
+                        setGangModal({
+                          open: true,
+                          editing: null,
+                          defaultCoords: coords,
+                        });
+                      }
+                    : undefined
+                }
+                onEditCuadrante={
+                  canEditCatalogs
+                    ? (q) =>
+                        setCuadranteModal({
+                          open: true,
+                          editing: q,
+                          defaultCoords: null,
+                        })
+                    : undefined
+                }
+                onEditPatrolPoint={
+                  canOperateField ? handleStartEditPatrolPoint : undefined
+                }
                 onEditGangZone={
                   canOperateField
-                    ? (zone) => setGangModal({ open: true, editing: zone })
+                    ? (zone) => setGangModal({ open: true, editing: zone, defaultCoords: null })
                     : undefined
                 }
                 onEditFriendlyForce={
                   canOperateField
-                    ? (force) => setFriendlyModal({ open: true, editing: force })
+                    ? (force) => setFriendlyModal({ open: true, editing: force, defaultCoords: null })
                     : undefined
                 }
                 onEditZoneUnit={
@@ -5200,6 +5561,7 @@ export default function App() {
                 gangZones={gangZones}
                 friendlyForces={effectiveFriendlyForces}
                 incidents={incidents}
+                cuadrantes={effectiveCuadrantes}
                 liveGpsCommissionId={liveGpsCommissionId}
                 patrolRadiusKm={patrolRadiusKm}
                 canOperate={canOperateField}
@@ -5272,7 +5634,7 @@ export default function App() {
                 selectedOvsYear={selectedOvsYear}
                 selectedOvsReportId={selectedOvsReportId}
                 onSelectOvsYear={handleSelectOvsYear}
-                onSelectOvsReportId={setSelectedOvsReportId}
+                onSelectOvsReportId={handleSelectOvsReportId}
                 canUploadOvs={canEditCatalogs}
                 onOpenOvsUploadModal={() => setOvsUploadModalOpen(true)}
                 onDeleteOvsReport={isCommandAdmin ? handleDeleteOvsReport : undefined}
@@ -5382,11 +5744,13 @@ export default function App() {
                 gangZones={gangZones}
                 friendlyForces={effectiveFriendlyForces}
                 liveLocations={liveLocations}
+                cuadrantes={effectiveCuadrantes}
                 currentUserUid={user.uid}
                 canOperate={canOperateField}
                 canEditAll={canEditCatalogs}
                 isCommandAdmin={isCommandAdmin}
                 canDelete={canDeleteRecords}
+                canManageCuadrantes={canEditCatalogs}
                 requestedSection={crimeSectionRequest}
                 onOpenHeatmapInMainMap={(timeRange) => {
                   setMainHeatmapRange(timeRange);
@@ -5430,6 +5794,7 @@ export default function App() {
                     open: true,
                     coords: { lat: cuadrante.lat, lng: cuadrante.lng },
                     commissionId: myLiveCommissionId || selectedCommissionId || '',
+                    editing: null,
                     defaultCuadrantePaz: cuadrante.codigo,
                     defaultMunicipio: cuadrante.municipio,
                     defaultSector: cuadrante.sectores.split(',')[0]?.trim(),
@@ -5440,6 +5805,33 @@ export default function App() {
                   setLayers((prev) => ({ ...prev, cuadrantesPaz: true }));
                   focusOnCoords(cuadrante.lat, cuadrante.lng, 13);
                 }}
+                onAddCuadrante={
+                  canEditCatalogs
+                    ? () =>
+                        setCuadranteModal({
+                          open: true,
+                          editing: null,
+                          defaultCoords: myLivePos
+                            ? { lat: myLivePos.lat, lng: myLivePos.lng }
+                            : null,
+                        })
+                    : undefined
+                }
+                onEditCuadrante={
+                  canEditCatalogs
+                    ? (q) =>
+                        setCuadranteModal({
+                          open: true,
+                          editing: q,
+                          defaultCoords: null,
+                        })
+                    : undefined
+                }
+                onDeleteCuadrante={
+                  canEditCatalogs
+                    ? (q) => void handleDeleteCuadrante(q)
+                    : undefined
+                }
                 onLocateIncident={(inc) => {
                   setLayers((prev) => ({ ...prev, incidents: true }));
                   focusOnCoords(inc.lat, inc.lng, 14);
@@ -5450,6 +5842,9 @@ export default function App() {
                   setLayers((prev) => ({ ...prev, patrolPoints: true }));
                   focusOnCoords(pt.lat, pt.lng, 15);
                 }}
+                onEditPatrolPoint={
+                  canOperateField ? handleStartEditPatrolPoint : undefined
+                }
                 onOpenPublicOrderReport={(inc) =>
                   setPublicOrderReportModal({
                     incident: inc,
@@ -5463,7 +5858,7 @@ export default function App() {
                 selectedOvsYear={selectedOvsYear}
                 selectedOvsReportId={selectedOvsReportId}
                 onSelectOvsYear={handleSelectOvsYear}
-                onSelectOvsReportId={setSelectedOvsReportId}
+                onSelectOvsReportId={handleSelectOvsReportId}
                 canUploadOvs={canEditCatalogs}
                 canDeleteOvs={isCommandAdmin}
                 onOpenOvsUploadModal={() => setOvsUploadModalOpen(true)}
@@ -5482,15 +5877,31 @@ export default function App() {
                 canEditAll={canEditCatalogs}
                 canDeleteOwn={canEditCatalogs}
                 canDeleteAll={isCommandAdmin}
-                onAddGangZone={() => setGangModal({ open: true, editing: null })}
-                onEditGangZone={(z) => setGangModal({ open: true, editing: z })}
-                onAddFriendlyForce={() => setFriendlyModal({ open: true, editing: null })}
-                onEditFriendlyForce={(f) => setFriendlyModal({ open: true, editing: f })}
+                onAddGangZone={() =>
+                  setGangModal({ open: true, editing: null, defaultCoords: null })
+                }
+                onEditGangZone={(z) =>
+                  setGangModal({ open: true, editing: z, defaultCoords: null })
+                }
+                onAddFriendlyForce={() =>
+                  setFriendlyModal({ open: true, editing: null, defaultCoords: null })
+                }
+                onEditFriendlyForce={(f) =>
+                  setFriendlyModal({ open: true, editing: f, defaultCoords: null })
+                }
                 onToggleGangActive={handleToggleGangActive}
                 onToggleForceAvailable={handleToggleForceAvailable}
                 onDeleteGangZone={(z) => void handleDeleteGangZone(z)}
                 onDeleteFriendlyForce={(f) => void handleDeleteFriendlyForce(f)}
-                onLocateCoords={(lat, lng, zoom) => focusOnCoords(lat, lng, zoom)}
+                onLocateCoords={(lat, lng, zoom) => {
+                  setLayers((prev) => ({
+                    ...prev,
+                    gangZones: true,
+                    friendlyForces: true,
+                    fanbForces: true,
+                  }));
+                  focusOnCoords(lat, lng, zoom);
+                }}
               />
             )}
           </div>
@@ -5776,6 +6187,7 @@ export default function App() {
           initial={commissionModal.editing}
           nextCode={nextCommissionCode}
           zoneUnits={effectiveZoneUnits}
+          cuadrantes={effectiveCuadrantes}
           existingCommissions={commissions}
           prefillUnit={commissionModal.prefillUnit}
           defaultDestacamento={
@@ -5901,6 +6313,7 @@ export default function App() {
           key={incidentModal.editing?.id ?? 'new-incident'}
           initialCoords={incidentModal.coords}
           commissions={commissions}
+          cuadrantes={effectiveCuadrantes}
           existingIncident={incidentModal.editing ?? null}
           defaultCommissionId={incidentModal.commissionId}
           defaultTipo={incidentModal.defaultTipo}
@@ -5915,8 +6328,11 @@ export default function App() {
 
       {canOperateField && patrolModal?.open && (
         <PatrolPointFormModal
+          key={patrolModal.editing?.id ?? 'new-patrol'}
           initialCoords={patrolModal.coords}
           commissions={commissions}
+          cuadrantes={effectiveCuadrantes}
+          existingPatrol={patrolModal.editing ?? null}
           defaultCommissionId={patrolModal.commissionId}
           defaultOfficerName={myOfficerDisplayLabel}
           defaultCuadrantePaz={patrolModal.defaultCuadrantePaz}
@@ -5952,17 +6368,50 @@ export default function App() {
 
       {canOperateField && gangModal.open && (
         <GangZoneFormModal
+          key={gangModal.editing?.id ?? 'new-gang'}
           initial={gangModal.editing}
-          onClose={() => setGangModal({ open: false, editing: null })}
-          onSave={handleSaveGangZone}
+          defaultCoords={gangModal.defaultCoords ?? null}
+          onClose={() =>
+            setGangModal({ open: false, editing: null, defaultCoords: null })
+          }
+          onSave={async (payload, existingId) => {
+            await handleSaveGangZone(payload, existingId);
+            setLayers((prev) => ({ ...prev, gangZones: true }));
+          }}
         />
       )}
 
       {canOperateField && friendlyModal.open && (
         <FriendlyForceFormModal
+          key={friendlyModal.editing?.id ?? 'new-friendly'}
           initial={friendlyModal.editing}
-          onClose={() => setFriendlyModal({ open: false, editing: null })}
-          onSave={handleSaveFriendlyForce}
+          defaultCoords={friendlyModal.defaultCoords ?? null}
+          onClose={() =>
+            setFriendlyModal({ open: false, editing: null, defaultCoords: null })
+          }
+          onSave={async (payload, existingId) => {
+            await handleSaveFriendlyForce(payload, existingId);
+            const isFanb = getFriendlyAgencyGroup(payload.organismo) === 'fanb';
+            setLayers((prev) => ({
+              ...prev,
+              ...(isFanb ? { fanbForces: true } : { friendlyForces: true }),
+            }));
+          }}
+        />
+      )}
+
+      {canEditCatalogs && cuadranteModal.open && (
+        <CuadrantePazFormModal
+          key={cuadranteModal.editing?.codigo ?? 'new-cuadrante'}
+          existingCuadrante={cuadranteModal.editing}
+          defaultCoords={cuadranteModal.defaultCoords ?? null}
+          existingCodes={effectiveCuadrantes.map((q) => q.codigo)}
+          canDelete={canEditCatalogs && Boolean(cuadranteModal.editing)}
+          onClose={() =>
+            setCuadranteModal({ open: false, editing: null, defaultCoords: null })
+          }
+          onSave={handleSaveCuadrante}
+          onDelete={handleDeleteCuadrante}
         />
       )}
 
@@ -6120,20 +6569,5 @@ export default function App() {
           />
         )}
     </div>
-  );
-
-  if (!GOOGLE_MAPS_API_KEY) {
-    return appShell;
-  }
-
-  return (
-    <APIProvider
-      apiKey={GOOGLE_MAPS_API_KEY}
-      language="es"
-      region="VE"
-      libraries={GOOGLE_MAPS_LIBRARIES}
-    >
-      {appShell}
-    </APIProvider>
   );
 }

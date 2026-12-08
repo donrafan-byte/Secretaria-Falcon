@@ -12,21 +12,6 @@ import {
 
 import 'leaflet/dist/leaflet.css';
 
-import 'leaflet/dist/leaflet.css';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import L from 'leaflet';
-import {
-  MapContainer as LeafletMap,
-  Marker as RawLeafletMarker,
-  Popup as LeafletPopup,
-  useMap as useLeafletMap,
-  TileLayer,
-  useMapEvents,
-} from 'react-leaflet';
-
-import 'leaflet/dist/leaflet.css';
-
 function LeafletMarker({
   position,
   children,

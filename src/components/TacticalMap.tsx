@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import L from 'leaflet';
 import {
   MapContainer as LeafletMap,
-  Marker as LeafletMarker,
+  Marker as RawLeafletMarker,
   Popup as LeafletPopup,
   useMap as useLeafletMap,
   TileLayer,
@@ -11,6 +12,70 @@ import {
 
 import 'leaflet/dist/leaflet.css';
 
+import 'leaflet/dist/leaflet.css';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import L from 'leaflet';
+import {
+  MapContainer as LeafletMap,
+  Marker as RawLeafletMarker,
+  Popup as LeafletPopup,
+  useMap as useLeafletMap,
+  TileLayer,
+  useMapEvents,
+} from 'react-leaflet';
+
+import 'leaflet/dist/leaflet.css';
+
+function LeafletMarker({
+  position,
+  children,
+  onClick,
+  zIndex = 0,
+  title,
+  clickable = true,
+}: {
+  position: { lat: number; lng: number } | [number, number];
+  children?: React.ReactNode;
+  onClick?: () => void;
+  zIndex?: number;
+  title?: string;
+  clickable?: boolean;
+}) {
+  const icon = useMemo(() => {
+    const html = children
+      ? `<div style="display:inline-block;transform:translate(-50%,-50%);">${renderToStaticMarkup(
+          <>{children}</>
+        )}</div>`
+      : '';
+    return L.divIcon({
+      html,
+      className: 'bg-transparent border-0',
+      iconSize: [0, 0],
+      iconAnchor: [0, 0],
+    });
+  }, [children]);
+
+  return (
+    <RawLeafletMarker
+      position={position}
+      icon={icon}
+      zIndexOffset={zIndex * 10}
+      title={title}
+      interactive={clickable}
+      eventHandlers={
+        onClick
+          ? {
+              click: (e) => {
+                L.DomEvent.stopPropagation(e);
+                onClick();
+              },
+            }
+          : undefined
+      }
+    />
+  );
+}
 import {
   AlertTriangle,
   Anchor,

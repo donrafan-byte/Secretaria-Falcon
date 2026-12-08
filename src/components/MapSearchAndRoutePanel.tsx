@@ -19,7 +19,8 @@ import {
 } from 'lucide-react';
 import { TRUJILLO_SECTORS, type Commission } from '../types/operations';
 import { distanceKm, formatCoords, parseGeographicCoords } from '../lib/geo';
-import { useLeafletMap, type LatLngBoundsLiteral } from '../lib/leafletMap';
+import { useMap as useLeafletMap } from 'react-leaflet';
+import type { LatLngBoundsLiteral } from 'leaflet';
 
 export interface MapPlacePoint {
   label: string;

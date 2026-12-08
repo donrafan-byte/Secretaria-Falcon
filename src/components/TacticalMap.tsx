@@ -330,7 +330,19 @@ function CameraController({
   liveLocations: LiveLocation[];
 }) {
   const map = useLeafletMap();
-
+useEffect(() => {
+    if (!map) return;
+    const container = map.getContainer();
+    const timer = setTimeout(() => map.invalidateSize(), 200);
+    const observer = new ResizeObserver(() => {
+      map.invalidateSize();
+    });
+    observer.observe(container);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [map]);
   useEffect(() => {
     if (!map || !focusTarget) return;
     if (focusTarget.zoom) {

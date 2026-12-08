@@ -5,7 +5,7 @@ import {
   type Incident,
   type IncidentCategoryGroup,
 } from '../types/operations';
-import { useLeafletMap } from '../lib/leafletMap';
+import { useMap as useLeafletMap } from 'react-leaflet';
 
 export type HeatmapTimeRange = '24h' | '7d' | '30d' | '90d' | 'all';
 

@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
-import { useMap as useLeafletMap } from "react-leaflet";
+import {
+  MapContainer as LeafletMap,
+  Marker as LeafletMarker,
+  Popup as LeafletPopup,
+  useMap as useLeafletMap,
+} from 'react-leaflet';
+import 'leaflet/dist/leaflet.css';
+
 import {
   AlertTriangle,
   Anchor,

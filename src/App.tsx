@@ -1,0 +1,6139 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { APIProvider } from '@vis.gl/react-google-maps';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  deleteField,
+  doc,
+  getDoc,
+  getDocFromServer,
+  getDocs,
+  getDocsFromServer,
+  increment,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  AlertTriangle,
+  Anchor,
+  BarChart3,
+  Building2,
+  ClipboardCheck,
+  ClipboardList,
+  Clock,
+  FileText,
+  Flame,
+  HelpCircle,
+  LayoutGrid,
+  LogOut,
+  MapPin,
+  Maximize2,
+  Minimize2,
+  MoreVertical,
+  Navigation,
+  Phone,
+  Plus,
+  Radio,
+  Search,
+  Settings,
+  Shield,
+  Truck,
+  UserCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+} from './lib/firebase';
+import { canAccessGeminiAi } from './lib/aiPermissions';
+import {
+  GOOGLE_MAPS_API_KEY,
+  GOOGLE_MAPS_LIBRARIES,
+} from './lib/googleMaps';
+import {
+  INITIAL_ZONE_UNITS,
+  UESV_DESTACAMENTO_UNIT,
+} from './data/czgnb23Structure';
+import { INITIAL_TRUJILLO_INSTITUTIONS } from './data/trujilloInstitutions';
+import { sanitizeOvsReportPayload } from './lib/ovsPdfParser';
+import {
+  AGENCY_SHORT_LABELS,
+  COMMISSION_OUTCOME_LABELS,
+  COMMISSION_STATUS_LABELS,
+  EMERGENCY_CALL_CONTACTS,
+  INCIDENT_SEVERITY_LABELS,
+  INCIDENT_TYPE_LABELS,
+  OFFICER_PRIVILEGE_LABELS,
+  OPERATIONAL_DESTACAMENTOS,
+  ROAD_ACCESS_STATUS_LABELS,
+  TRUJILLO_BOUNDS,
+  ZONE_UNIT_LEVEL_LABELS,
+  ZONE_UNIT_STATUS_LABELS,
+  getDestacamentoMeta,
+  isEnvironmentalIncidentType,
+  isPublicOrderIncidentType,
+  isTrafficIncidentType,
+  isViolentIncidentType,
+  normalizeDestacamentoId,
+  normalizeFriendlyAgency,
+  type AccessCodeRecord,
+  type AuditAction,
+  type AuditEntity,
+  type AuditLog,
+  type AuditSeverity,
+  type Commission,
+  type DestacamentoId,
+  type FriendlyForce,
+  type GangZone,
+  type Incident,
+  type IncidentStatus,
+  type IncidentType,
+  type LiveLocation,
+  type OfficerPrivilege,
+  type OfficerProfile,
+  type OperationMode,
+  type OvsMetricFilterKey,
+  type OvsWeeklyReport,
+  type OvsWeeklyReportPayload,
+  type PatrolPoint,
+  type ShiftHandover,
+  type VerificationLog,
+  type VerificationResult,
+  type WantedRecord,
+  type ZoneUnit,
+  type ZoneUnitStatus,
+} from './types/operations';
+import { findNearestCuadrante, type CuadrantePaz } from './data/trujilloCuadrantes';
+import { INITIAL_OVS_REPORTS } from './data/initialOvsReports';
+import { TRUJILLO_MUNICIPALITY_BOUNDARIES } from './data/trujilloBoundaries';
+import {
+  clampTrujilloCoords,
+  evaluateCommissionDeviation,
+  findTrujilloMunicipalityAtCoords,
+  formatCoords,
+  playIncidentAlertTone,
+  playTacticalAlertTone,
+  sanitizePhoneForTel,
+} from './lib/geo';
+import {
+  dispatchSystemPushNotification,
+  getPushPermissionState,
+  loadPushPrefs,
+  requestPushPermission,
+  savePushPrefs,
+  type OperationalAlertItem,
+  type PushNotificationPrefs,
+  type PushPermissionState,
+} from './lib/pushNotifications';
+import { AuthGate } from './components/AuthGate';
+import { EmergencyBanner } from './components/EmergencyBanner';
+import { PublicOrderAlertBanner } from './components/PublicOrderAlertBanner';
+import { PublicOrderReportModal } from './components/PublicOrderReportModal';
+import type { PublicOrderReportPhase } from './lib/publicOrderReport';
+import {
+  TacticalMap,
+  type MapLayerVisibility,
+  type TacticalMapMode,
+} from './components/TacticalMap';
+import {
+  getIncidentTimestampMs,
+  type HeatmapTimeRange,
+  type IncidentWaveBurst,
+} from './components/IncidentHeatmapOverlay';
+import { CommissionDetailDrawer } from './components/CommissionDetailDrawer';
+import {
+  CommissionFormModal,
+  type CommissionFormPayload,
+} from './components/CommissionFormModal';
+import {
+  IncidentFormModal,
+  type IncidentFormPayload,
+} from './components/IncidentFormModal';
+import {
+  FriendlyForceFormModal,
+  GangZoneFormModal,
+  type FriendlyForceFormPayload,
+  type GangFormPayload,
+} from './components/IntelligenceModals';
+import { SupportAlertModal } from './components/SupportAlertModal';
+import {
+  FinalizeCommissionModal,
+  type FinalizeCommissionPayload,
+} from './components/FinalizeCommissionModal';
+import { CommissionsView } from './components/CommissionsView';
+import { CrimeMapView, type CrimeViewSection } from './components/CrimeMapView';
+import { IntelligenceView } from './components/IntelligenceView';
+import { ZoneUnitsView } from './components/ZoneUnitsView';
+import {
+  ZoneUnitFormModal,
+  type ZoneUnitFormValues,
+} from './components/ZoneUnitFormModal';
+import {
+  VerificationView,
+  type VerificationLogFormPayload,
+  type WantedRecordFormPayload,
+} from './components/VerificationView';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import {
+  ShareAppButton,
+  ShareModal,
+  formatCommissionShareText,
+} from './components/ShareModal';
+import {
+  PatrolPointFormModal,
+  type PatrolPointFormPayload,
+} from './components/PatrolPointFormModal';
+import {
+  LiveAlertToastStack,
+  NotificationBellMenu,
+} from './components/NotificationCenter';
+import {
+  OfficerRegistrationModal,
+  type OfficerRegistrationPayload,
+} from './components/OfficerRegistrationModal';
+import {
+  AuditRegistryModal,
+  type AuditModalTab,
+} from './components/AuditRegistryModal';
+import {
+  AccessGateScreen,
+  type AccessRequestPayload,
+} from './components/AccessGateScreen';
+import { PendingAccessBanner } from './components/PendingAccessBanner';
+import { HelpGuideModal } from './components/HelpGuideModal';
+import {
+  UserSettingsModal,
+  type UserSettingsTab,
+} from './components/UserSettingsModal';
+import { DailyCommandReportModal } from './components/DailyCommandReportModal';
+import { OvsUploadModal } from './components/OvsUploadModal';
+import {
+  CommandDashboardView,
+  type ShiftHandoverCreatePayload,
+} from './components/CommandDashboardView';
+import {
+  appendGpsTrailPoint,
+  useCommissionInactivity,
+} from './hooks/useCommissionInactivity';
+import { useIdleSessionTimeout } from './hooks/useIdleSessionTimeout';
+import { useOperationalMetrics } from './hooks/useOperationalMetrics';
+import {
+  hashSecretCode,
+  maskSecretCode,
+  normalizeSecretCode,
+} from './lib/accessCrypto';
+import {
+  runDataIntegrityAudit,
+  type DataAuditReport,
+  type OrphanLiveLocationFinding,
+} from './lib/dataAudit';
+import { DataAuditModal } from './components/DataAuditModal';
+
+type AppTab =
+  | 'mapa'
+  | 'comando'
+  | 'unidades'
+  | 'comisiones'
+  | 'verificacion'
+  | 'criminalidad'
+  | 'inteligencia';
+type MobileMapPane = 'mapa' | 'lista' | 'detalle';
+
+function toMillisSafe(ts?: { toMillis?: () => number } | null): number {
+  if (!ts || typeof ts.toMillis !== 'function') return 0;
+  try {
+    return ts.toMillis();
+  } catch {
+    return 0;
+  }
+}
+
+function makeSafeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 9);
+  return `${prefix}_${Date.now()}_${rand}`;
+}
+
+function getShortDeviceSummary(): string {
+  if (typeof navigator === 'undefined') return 'Web';
+  const ua = navigator.userAgent || '';
+  const os = /iPhone|iPad|iPod/i.test(ua)
+    ? 'iOS'
+    : /Android/i.test(ua)
+      ? 'Android'
+      : /Windows/i.test(ua)
+        ? 'Windows'
+        : /Mac OS X/i.test(ua)
+          ? 'macOS'
+          : /Linux/i.test(ua)
+            ? 'Linux'
+            : 'Dispositivo';
+  const browser = /Edg\//i.test(ua)
+    ? 'Edge'
+    : /Chrome\//i.test(ua) && !/Edg\//i.test(ua)
+      ? 'Chrome'
+      : /Safari\//i.test(ua) && !/Chrome\//i.test(ua)
+        ? 'Safari'
+        : /Firefox\//i.test(ua)
+          ? 'Firefox'
+          : 'Navegador';
+  const standalone =
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(display-mode: standalone)').matches ||
+      Boolean((navigator as Navigator & { standalone?: boolean }).standalone));
+  return `${os} · ${browser}${standalone ? ' (App Instalada)' : ''}`.slice(0, 120);
+}
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [idleSignedOutNotice, setIdleSignedOutNotice] = useState(false);
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
+
+  const [activeTab, setActiveTab] = useState<AppTab>('mapa');
+  const [mobileMapPane, setMobileMapPane] = useState<MobileMapPane>('mapa');
+  const [commissions, setCommissions] = useState<Commission[]>([]);
+  const [incidents, setIncidents] = useState<Incident[]>([]);
+  const [patrolPoints, setPatrolPoints] = useState<PatrolPoint[]>([]);
+  const [liveLocations, setLiveLocations] = useState<LiveLocation[]>([]);
+  const [gangZones, setGangZones] = useState<GangZone[]>([]);
+  const [friendlyForces, setFriendlyForces] = useState<FriendlyForce[]>([]);
+  const [zoneUnits, setZoneUnits] = useState<ZoneUnit[]>([]);
+  const [wantedRecords, setWantedRecords] = useState<WantedRecord[]>([]);
+  const [verificationLogs, setVerificationLogs] = useState<VerificationLog[]>([]);
+  const [shiftHandovers, setShiftHandovers] = useState<ShiftHandover[]>([]);
+  const [ovsReports, setOvsReports] = useState<OvsWeeklyReport[]>([]);
+  const [selectedOvsYear, setSelectedOvsYear] = useState<number>(2026);
+  const [selectedOvsReportId, setSelectedOvsReportId] = useState<string>('2026_SEM_47');
+  const [ovsUploadModalOpen, setOvsUploadModalOpen] = useState(false);
+  const [ovsChoroplethMetric, setOvsChoroplethMetric] = useState<OvsMetricFilterKey>('total');
+  const [officers, setOfficers] = useState<OfficerProfile[]>([]);
+  const [myOwnOfficerDoc, setMyOwnOfficerDoc] = useState<OfficerProfile | null>(null);
+  const [accessCodes, setAccessCodes] = useState<AccessCodeRecord[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [officerProfileLoaded, setOfficerProfileLoaded] = useState(false);
+  const [auditModalOpen, setAuditModalOpen] = useState(false);
+  const [auditModalInitialTab, setAuditModalInitialTab] = useState<AuditModalTab | undefined>(
+    undefined
+  );
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [settingsModal, setSettingsModal] = useState<{
+    open: boolean;
+    initialTab: UserSettingsTab;
+  }>({ open: false, initialTab: 'notificaciones' });
+  const [helpModalOpen, setHelpModalOpen] = useState(false);
+  const [dataAuditModalOpen, setDataAuditModalOpen] = useState(false);
+  const [dataAuditRunning, setDataAuditRunning] = useState(false);
+  const [dataAuditReport, setDataAuditReport] = useState<DataAuditReport | null>(null);
+  const [dataLoading, setDataLoading] = useState(true);
+  const sessionLoggedUidRef = useRef<string | null>(null);
+  const seededKeyRef = useRef<string | null>(null);
+  const officersHydratedRef = useRef(false);
+  const seenPendingOfficerUidsRef = useRef<Set<string>>(new Set());
+
+  const [selectedCommissionId, setSelectedCommissionId] = useState<string | null>(null);
+  const [selectedDestacamento, setSelectedDestacamento] = useState<DestacamentoId | 'ALL'>('ALL');
+  const [railSearch, setRailSearch] = useState('');
+  const [railModeFilter, setRailModeFilter] = useState<'all' | 'terrestre' | 'lacustre'>('all');
+  const [focusTarget, setFocusTarget] = useState<{
+    lat: number;
+    lng: number;
+    zoom?: number;
+    seq: number;
+  } | null>(null);
+
+  const [mapMode, setMapMode] = useState<TacticalMapMode>('inspect');
+  const [mobileHeaderMenuOpen, setMobileHeaderMenuOpen] = useState(false);
+  const [mobileMoreSheetOpen, setMobileMoreSheetOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<'windowed' | 'fullscreen'>('windowed');
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const isFullscreen = viewMode === 'fullscreen' || isNativeFullscreen;
+  const isExpandedFallback = viewMode === 'fullscreen' && !isNativeFullscreen;
+  const [showLeftPanel, setShowLeftPanel] = useState(true);
+  const [showRightPanel, setShowRightPanel] = useState(true);
+  const mapColSpanClass =
+    showLeftPanel && showRightPanel
+      ? 'lg:col-span-6 xl:col-span-6'
+      : showLeftPanel || showRightPanel
+        ? 'lg:col-span-9 xl:col-span-9'
+        : 'lg:col-span-12 xl:col-span-12';
+
+  useEffect(() => {
+    const readNativeFs = (): boolean => {
+      const docWithWebkit = document as Document & {
+        webkitFullscreenElement?: Element | null;
+      };
+      return Boolean(document.fullscreenElement || docWithWebkit.webkitFullscreenElement);
+    };
+
+    const handleFsChange = () => {
+      const active = readNativeFs();
+      setIsNativeFullscreen(active);
+      setViewMode(active ? 'fullscreen' : 'windowed');
+    };
+
+    document.addEventListener('fullscreenchange', handleFsChange);
+    document.addEventListener('webkitfullscreenchange', handleFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFsChange);
+      document.removeEventListener('webkitfullscreenchange', handleFsChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      window.dispatchEvent(new Event('resize'));
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [isFullscreen, isExpandedFallback]);
+
+  useEffect(() => {
+    if (!isExpandedFallback) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setViewMode('windowed');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isExpandedFallback]);
+
+  const handleToggleViewMode = useCallback(async () => {
+    const docWithWebkit = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const rootWithWebkit = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    const nativeActive = Boolean(
+      document.fullscreenElement || docWithWebkit.webkitFullscreenElement
+    );
+
+    if (isFullscreen) {
+      setViewMode('windowed');
+      if (nativeActive) {
+        try {
+          if (document.exitFullscreen) {
+            await document.exitFullscreen();
+          } else if (docWithWebkit.webkitExitFullscreen) {
+            await docWithWebkit.webkitExitFullscreen();
+          }
+        } catch {
+          setIsNativeFullscreen(false);
+        }
+      }
+      return;
+    }
+
+    setViewMode('fullscreen');
+    try {
+      if (rootWithWebkit.requestFullscreen) {
+        await rootWithWebkit.requestFullscreen();
+      } else if (rootWithWebkit.webkitRequestFullscreen) {
+        await rootWithWebkit.webkitRequestFullscreen();
+      }
+    } catch {
+      // Fallback gracefully to in-app expanded fullscreen mode when iframe or iOS blocks native Fullscreen API
+      setIsNativeFullscreen(false);
+    }
+  }, [isFullscreen]);
+  const [patrolRadiusKm, setPatrolRadiusKm] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('dcr231_patrol_radius_km'));
+      return Number.isFinite(saved) && saved >= 1 && saved <= 50 ? saved : 5;
+    } catch {
+      return 5;
+    }
+  });
+  const DEFAULT_MAP_LAYERS = useMemo<MapLayerVisibility>(
+    () => ({
+      boundaries: true,
+      ovsChoropleth: false,
+      commissions: false,
+      zoneUnits: false,
+      sectorGeofence: false,
+      cuadrantesPaz: false,
+      incidents: false,
+      heatmap: false,
+      patrolPoints: false,
+      liveUsers: false,
+      crimeZones: false,
+      gangZones: false,
+      friendlyForces: false,
+    }),
+    []
+  );
+  const [layers, setLayers] = useState<MapLayerVisibility>(() => ({
+    ...DEFAULT_MAP_LAYERS,
+  }));
+
+  // Reset map layers whenever a user signs in so the map opens clean with only the Estado Falcón boundary
+  useEffect(() => {
+    if (user?.uid) {
+      setLayers({ ...DEFAULT_MAP_LAYERS });
+    }
+  }, [user?.uid, DEFAULT_MAP_LAYERS]);
+  const [mainHeatmapRange, setMainHeatmapRange] = useState<HeatmapTimeRange>('24h');
+  const [recentHeatmapBurst, setRecentHeatmapBurst] = useState<IncidentWaveBurst | null>(null);
+  const [crimeSectionRequest, setCrimeSectionRequest] = useState<{
+    section: CrimeViewSection;
+    seq: number;
+  } | null>(null);
+  const [liveClockMs, setLiveClockMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setLiveClockMs(Date.now());
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Only incidents from the last 24 hours are reflected on the live tactical map
+  const liveIncidents24h = useMemo(() => {
+    const cutoff = liveClockMs - 24 * 60 * 60 * 1000;
+    return incidents.filter((inc) => getIncidentTimestampMs(inc) >= cutoff);
+  }, [incidents, liveClockMs]);
+
+  const archivedIncidentsCount = Math.max(0, incidents.length - liveIncidents24h.length);
+
+  const handleOpenIncidentHistory = useCallback(() => {
+    setActiveTab('criminalidad');
+    setCrimeSectionRequest({ section: 'historico', seq: Date.now() });
+  }, []);
+
+  // Modals state
+  const [commissionModal, setCommissionModal] = useState<{
+    open: boolean;
+    editing: Commission | null;
+    prefillUnit?: ZoneUnit | null;
+  }>({ open: false, editing: null, prefillUnit: null });
+  const [zoneUnitModal, setZoneUnitModal] = useState<{
+    open: boolean;
+    editing: ZoneUnit | null;
+    defaultDestacamento: DestacamentoId;
+    defaultNivel?: ZoneUnit['nivel'];
+    defaultCompania?: string;
+    defaultCoords?: { lat: number; lng: number } | null;
+  }>({ open: false, editing: null, defaultDestacamento: 'REG-CENTRAL' });
+  const [relocatingUnit, setRelocatingUnit] = useState<ZoneUnit | null>(null);
+  const [relocatingIncident, setRelocatingIncident] = useState<Incident | null>(null);
+  const [deleteUnitCandidate, setDeleteUnitCandidate] = useState<ZoneUnit | null>(null);
+  const [deletingUnitBusy, setDeletingUnitBusy] = useState(false);
+  const [incidentModal, setIncidentModal] = useState<{
+    open: boolean;
+    coords: { lat: number; lng: number };
+    commissionId: string;
+    editing?: Incident | null;
+    defaultTipo?: IncidentType;
+    defaultCuadrantePaz?: string;
+    defaultMunicipio?: string;
+    defaultSector?: string;
+  } | null>(null);
+  const [patrolModal, setPatrolModal] = useState<{
+    open: boolean;
+    coords: { lat: number; lng: number };
+    commissionId: string;
+    defaultCuadrantePaz?: string;
+    defaultMunicipio?: string;
+    defaultSector?: string;
+    defaultModalidad?: OperationMode;
+  } | null>(null);
+  const [supportModalCommission, setSupportModalCommission] = useState<Commission | null>(null);
+  const [finalizeModalCommission, setFinalizeModalCommission] = useState<Commission | null>(null);
+  const [shareCommission, setShareCommission] = useState<Commission | null>(null);
+  const [publicOrderReportModal, setPublicOrderReportModal] = useState<{
+    incident: Incident;
+    phase: PublicOrderReportPhase;
+  } | null>(null);
+  const [dailyReportOpen, setDailyReportOpen] = useState(false);
+  const [gangModal, setGangModal] = useState<{
+    open: boolean;
+    editing: GangZone | null;
+  }>({ open: false, editing: null });
+  const [friendlyModal, setFriendlyModal] = useState<{
+    open: boolean;
+    editing: FriendlyForce | null;
+  }>({ open: false, editing: null });
+
+  // Live GPS state
+  const [liveGpsCommissionId, setLiveGpsCommissionId] = useState<string | null>(null);
+  const gpsWatchIdRef = useRef<number | null>(null);
+
+  // Real-time User GPS Position while on Commission
+  const [myLiveGpsActive, setMyLiveGpsActive] = useState(false);
+  const [myLiveCommissionId, setMyLiveCommissionId] = useState('');
+  const [myLivePos, setMyLivePos] = useState<{
+    lat: number;
+    lng: number;
+    accuracyMeters: number;
+    speedKmh: number;
+  } | null>(null);
+  const myLiveWatchIdRef = useRef<number | null>(null);
+  const myLiveLastWriteRef = useRef<number>(0);
+  const myLiveDocExistsRef = useRef<boolean | null>(null);
+  const myLiveCenteredOnceRef = useRef<boolean>(false);
+
+  const [notice, setNotice] = useState<string | null>(null);
+  const [alertMuted, setAlertMuted] = useState(false);
+  const alertMutedRef = useRef(alertMuted);
+  alertMutedRef.current = alertMuted;
+
+  // Real-time Push Notifications state & idempotent snapshot trackers
+  const [pushPermission, setPushPermission] = useState<PushPermissionState>(() =>
+    getPushPermissionState()
+  );
+  const [pushPrefs, setPushPrefs] = useState<PushNotificationPrefs>(() => loadPushPrefs());
+  const pushPrefsRef = useRef(pushPrefs);
+  pushPrefsRef.current = pushPrefs;
+  const [alertHistory, setAlertHistory] = useState<OperationalAlertItem[]>([]);
+  const [liveToasts, setLiveToasts] = useState<OperationalAlertItem[]>([]);
+  const incidentsHydratedRef = useRef(false);
+  const seenIncidentIdsRef = useRef<Set<string>>(new Set());
+  const commissionsHydratedRef = useRef(false);
+  const activeSosIdsRef = useRef<Set<string>>(new Set());
+  const gangsHydratedRef = useRef(false);
+  const seenGangIdsRef = useRef<Set<string>>(new Set());
+  const forcesHydratedRef = useRef(false);
+  const seenForceIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    setPushPrefs(loadPushPrefs(user?.uid));
+  }, [user?.uid]);
+
+  const showNotice = useCallback((msg: string) => {
+    setNotice(msg);
+    setTimeout(() => {
+      setNotice((curr) => (curr === msg ? null : curr));
+    }, 4500);
+  }, []);
+
+  const isPrimaryAdmin = Boolean(
+    user && user.email === 'donrafan@gmail.com' && user.emailVerified
+  );
+
+  const myOfficerProfile = useMemo(() => {
+    if (!user) return null;
+    return officers.find((o) => o.uid === user.uid) ?? myOwnOfficerDoc;
+  }, [officers, myOwnOfficerDoc, user]);
+
+  const myAccessStatus = useMemo<'loading' | 'autorizado' | 'pendiente' | 'expulsado'>(() => {
+    if (!user) return 'loading';
+    if (isPrimaryAdmin) return 'autorizado';
+    if (!officerProfileLoaded) return 'loading';
+    if (myOwnOfficerDoc?.accessStatus === 'autorizado') return 'autorizado';
+    if (myOwnOfficerDoc?.accessStatus === 'expulsado') return 'expulsado';
+    return 'pendiente';
+  }, [user, isPrimaryAdmin, officerProfileLoaded, myOwnOfficerDoc?.accessStatus]);
+
+  const isAccessAuthorized = myAccessStatus === 'autorizado';
+
+  const myPrivilege = useMemo<OfficerPrivilege>(() => {
+    if (isPrimaryAdmin) return 'administrador';
+    const raw = myOwnOfficerDoc?.privilegio;
+    if (
+      raw === 'consulta' ||
+      raw === 'operador' ||
+      raw === 'supervisor' ||
+      raw === 'administrador'
+    ) {
+      return raw;
+    }
+    return 'operador';
+  }, [isPrimaryAdmin, myOwnOfficerDoc?.privilegio]);
+
+  const isCommandAdmin =
+    isPrimaryAdmin || (myAccessStatus === 'autorizado' && myPrivilege === 'administrador');
+  const canUseGeminiAi = canAccessGeminiAi({
+    isCommandAdmin,
+    accessStatus: myAccessStatus,
+    privilege: myPrivilege,
+  });
+  const canOperateField = myPrivilege !== 'consulta';
+  const canEditCatalogs = myPrivilege === 'supervisor' || myPrivilege === 'administrador';
+  const canDeleteRecords = myPrivilege === 'supervisor' || myPrivilege === 'administrador';
+
+  const handleChangePatrolRadiusKm = useCallback(
+    (km: number) => {
+      if (!isCommandAdmin) return;
+      setPatrolRadiusKm(km);
+      try {
+        window.localStorage.setItem('dcr231_patrol_radius_km', String(km));
+      } catch {
+        // Ignore storage quota errors
+      }
+    },
+    [isCommandAdmin]
+  );
+
+  useEffect(() => {
+    if (!canOperateField) {
+      setMapMode('inspect');
+      setLiveGpsCommissionId(null);
+      setMyLiveGpsActive(false);
+    }
+  }, [canOperateField]);
+
+  useEffect(() => {
+    if (!isCommandAdmin) {
+      setAuditModalOpen(false);
+      setDataAuditModalOpen(false);
+      setDataAuditReport(null);
+    }
+  }, [isCommandAdmin]);
+
+  const effectiveZoneUnits = useMemo<ZoneUnit[]>(() => {
+    // Filter out any legacy Trujillo seed documents so only Estado Falcón units display
+    const falconUnits = zoneUnits.filter((u) => !u.id.startsWith('seed_cz23_'));
+    if (falconUnits.length > 0) {
+      const hasVial = falconUnits.some(
+        (u) =>
+          u.destacamento === 'VIAL-FALCON' ||
+          u.codigo === UESV_DESTACAMENTO_UNIT.codigo
+      );
+      if (hasVial) return falconUnits;
+      return [
+        ...falconUnits,
+        {
+          ...UESV_DESTACAMENTO_UNIT,
+          id: 'ssc_falcon_ref_vial_hq',
+          ownerId: 'system_ref',
+        },
+      ];
+    }
+    return INITIAL_ZONE_UNITS.map((u, idx) => ({
+      ...u,
+      id: `ssc_falcon_ref_${idx + 1}`,
+      ownerId: 'system_ref',
+    }));
+  }, [zoneUnits]);
+
+  const filteredMapZoneUnits = useMemo<ZoneUnit[]>(() => {
+    if (selectedDestacamento === 'ALL') return effectiveZoneUnits;
+    return effectiveZoneUnits.filter(
+      (u) => u.nivel === 'comando_zona' || u.destacamento === selectedDestacamento
+    );
+  }, [effectiveZoneUnits, selectedDestacamento]);
+
+  const effectiveFriendlyForces = useMemo<FriendlyForce[]>(() => {
+    // Filter out legacy Trujillo institutional seeds so only Estado Falcón OSC display
+    const falconForces = friendlyForces.filter((f) => !f.id.startsWith('inst_trujillo_'));
+    const hasSeededInstitutions = falconForces.some((f) =>
+      f.id.startsWith('inst_falcon_')
+    );
+    if (hasSeededInstitutions) return falconForces;
+    const existingIds = new Set(falconForces.map((f) => f.id));
+    const refInstitutions: FriendlyForce[] = INITIAL_TRUJILLO_INSTITUTIONS
+      .filter((inst) => !existingIds.has(inst.id))
+      .map((inst) => ({
+        ...inst,
+        ownerId: 'system_ref',
+      }));
+    return [...falconForces, ...refInstitutions];
+  }, [friendlyForces]);
+
+  const effectiveWantedRecords = wantedRecords;
+
+  const pendingOfficers = useMemo(() => {
+    if (!isCommandAdmin) return [];
+    return officers.filter(
+      (o) =>
+        o.email !== 'donrafan@gmail.com' &&
+        o.accessStatus !== 'autorizado' &&
+        o.accessStatus !== 'expulsado'
+    );
+  }, [isCommandAdmin, officers]);
+
+  const myOfficerProfileRef = useRef<OfficerProfile | null>(null);
+  myOfficerProfileRef.current = myOfficerProfile;
+
+  const myOfficerDisplayLabel = useMemo(() => {
+    if (myOfficerProfile) {
+      const prefix = myOfficerProfile.grado ? `${myOfficerProfile.grado} ` : '';
+      return `${prefix}${myOfficerProfile.displayName}`.trim().slice(0, 100);
+    }
+    return (user?.displayName || 'Oficial de Guardia SSC Falcón').slice(0, 100);
+  }, [myOfficerProfile, user?.displayName]);
+
+  const writeAuditLog = useCallback(
+    async (params: {
+      accion: AuditAction;
+      entidad: AuditEntity;
+      entidadId?: string;
+      resumen: string;
+      severidad?: AuditSeverity;
+      actorOverride?: { nombre?: string; grado?: string; cedula?: string };
+    }) => {
+      if (!user || !user.email) return;
+      const prof = myOfficerProfileRef.current;
+      const actorNombre =
+        (
+          params.actorOverride?.nombre ||
+          prof?.displayName ||
+          user.displayName ||
+          'Oficial de Guardia'
+        )
+          .trim()
+          .slice(0, 100) || 'Oficial de Guardia';
+      const actorGrado = (params.actorOverride?.grado ?? prof?.grado ?? '')
+        .trim()
+        .slice(0, 40);
+      const actorCedula = (params.actorOverride?.cedula ?? prof?.cedula ?? '')
+        .trim()
+        .slice(0, 24);
+      const cleanResumen = params.resumen.trim().slice(0, 300);
+      if (cleanResumen.length < 2) return;
+
+      const id = makeSafeId('aud');
+      try {
+        await setDoc(doc(db, 'auditLogs', id), {
+          ownerId: user.uid,
+          actorUid: user.uid,
+          actorEmail: user.email.slice(0, 150),
+          actorNombre,
+          actorGrado,
+          actorCedula,
+          accion: params.accion,
+          entidad: params.entidad,
+          entidadId: (params.entidadId || '').slice(0, 128),
+          resumen: cleanResumen,
+          severidad: params.severidad ?? 'normal',
+          dispositivo: getShortDeviceSummary(),
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        // Never block operational workflow if audit write hits transient network error
+      }
+    },
+    [user]
+  );
+
+  const focusAlertOnMap = useCallback((item: OperationalAlertItem) => {
+    if (item.commissionId) {
+      setSelectedCommissionId(item.commissionId);
+    }
+    if (typeof item.lat === 'number' && typeof item.lng === 'number') {
+      setActiveTab('mapa');
+      setMobileMapPane('mapa');
+      setFocusTarget({ lat: item.lat, lng: item.lng, zoom: 14, seq: Date.now() });
+    }
+    setAlertHistory((prev) =>
+      prev.map((a) => (a.id === item.id ? { ...a, read: true } : a))
+    );
+  }, []);
+
+  const triggerOperationalAlert = useCallback(
+    (payload: Omit<OperationalAlertItem, 'timestampMs' | 'read'>) => {
+      const prefs = pushPrefsRef.current;
+      if (payload.kind === 'support' && !prefs.notifySupport) return;
+      if (
+        (payload.kind === 'incident' ||
+          payload.kind === 'environmental' ||
+          payload.kind === 'traffic' ||
+          payload.kind === 'homicide' ||
+          payload.kind === 'public_order') &&
+        !prefs.notifyIncidents
+      ) {
+        return;
+      }
+      if (payload.kind === 'intelligence' && !prefs.notifyIntelligence) return;
+
+      const item: OperationalAlertItem = {
+        ...payload,
+        timestampMs: Date.now(),
+        read: false,
+      };
+
+      setAlertHistory((prev) => {
+        if (prev.some((existing) => existing.id === item.id)) return prev;
+        return [item, ...prev].slice(0, 30);
+      });
+
+      setLiveToasts((prev) => {
+        if (prev.some((existing) => existing.id === item.id)) return prev;
+        return [item, ...prev].slice(0, 3);
+      });
+
+      const isHighPriority =
+        item.kind === 'support' ||
+        item.kind === 'access_request' ||
+        item.kind === 'homicide' ||
+        item.kind === 'public_order';
+      const autoDismissMs = isHighPriority ? 14000 : 9000;
+      window.setTimeout(() => {
+        setLiveToasts((curr) => curr.filter((t) => t.id !== item.id));
+      }, autoDismissMs);
+
+      if (prefs.soundEnabled && !alertMutedRef.current) {
+        if (isHighPriority) {
+          playTacticalAlertTone();
+        } else {
+          playIncidentAlertTone();
+        }
+      }
+
+      if (prefs.enabled && getPushPermissionState() === 'granted') {
+        void dispatchSystemPushNotification({
+          title: item.title,
+          body: `${item.body} (${item.sector})`,
+          tag: item.id,
+          urgent: isHighPriority,
+          onClick: () => {
+            if (item.kind === 'access_request') {
+              setAuditModalInitialTab('control_acceso');
+              setAuditModalOpen(true);
+              setAlertHistory((prev) =>
+                prev.map((a) => (a.id === item.id ? { ...a, read: true } : a))
+              );
+            } else {
+              focusAlertOnMap(item);
+            }
+          },
+        });
+      }
+    },
+    [focusAlertOnMap]
+  );
+
+  const handleRequestPushPermission = useCallback(async () => {
+    const result = await requestPushPermission();
+    setPushPermission(result);
+    if (result === 'granted') {
+      const next = { ...pushPrefsRef.current, enabled: true };
+      setPushPrefs(next);
+      savePushPrefs(next, user?.uid);
+      showNotice('Notificaciones push activadas según tus preferencias (S.O.S, Novedades e Inteligencia).');
+      void dispatchSystemPushNotification({
+        title: 'SSC Falcón — Push Activo',
+        body: 'Recibirás alertas en tiempo real de la Secretaría de Seguridad Ciudadana del Estado Falcón y Polifalcón.',
+        tag: 'ssc_falcon_push_enabled',
+      });
+    } else if (result === 'denied') {
+      showNotice('Permiso de notificaciones denegado. Puedes habilitarlo en los ajustes del navegador.');
+    }
+  }, [showNotice, user?.uid]);
+
+  const handleUpdatePushPrefs = useCallback(
+    (patch: Partial<PushNotificationPrefs>) => {
+      setPushPrefs((prev) => {
+        const next = { ...prev, ...patch };
+        savePushPrefs(next, user?.uid);
+        return next;
+      });
+    },
+    [user?.uid]
+  );
+
+  const handleSendTestPushAlert = useCallback(() => {
+    triggerOperationalAlert({
+      id: `test_${Date.now()}`,
+      kind: 'test',
+      title: 'Prueba de Alerta Push — SSC Falcón',
+      body: 'Canal de alertas en tiempo real operativo para Secretaría de Seguridad Ciudadana y Regiones Polifalcón.',
+      sector: 'Sede Secretaría de Seguridad Ciudadana (Santa Ana de Coro)',
+      lat: 11.4045,
+      lng: -69.6734,
+    });
+  }, [triggerOperationalAlert]);
+
+  // Firebase Auth Listener (with iOS WebView/ITP safety timeout so login screen never hangs)
+  useEffect(() => {
+    const fallbackTimer = setTimeout(() => {
+      setAuthReady(true);
+    }, 3500);
+    const unsub = onAuthStateChanged(
+      auth,
+      (u) => {
+        clearTimeout(fallbackTimer);
+        setUser(u);
+        setAuthReady(true);
+      },
+      () => {
+        clearTimeout(fallbackTimer);
+        setAuthReady(true);
+      }
+    );
+    return () => {
+      clearTimeout(fallbackTimer);
+      unsub();
+    };
+  }, []);
+
+  // Step 1: Real-time Zero-Trust Officer Gate Listener (runs immediately on auth)
+  useEffect(() => {
+    if (!user) {
+      setMyOwnOfficerDoc(null);
+      setOfficerProfileLoaded(false);
+      setCommissions([]);
+      setIncidents([]);
+      setPatrolPoints([]);
+      setLiveLocations([]);
+      setGangZones([]);
+      setFriendlyForces([]);
+      setZoneUnits([]);
+      setWantedRecords([]);
+      setVerificationLogs([]);
+      setOfficers([]);
+      setAccessCodes([]);
+      setAuditLogs([]);
+      setAuditModalOpen(false);
+      setProfileModalOpen(false);
+      setSettingsModal({ open: false, initialTab: 'notificaciones' });
+      sessionLoggedUidRef.current = null;
+      seededKeyRef.current = null;
+      officersHydratedRef.current = false;
+      seenPendingOfficerUidsRef.current = new Set();
+      gangsHydratedRef.current = false;
+      seenGangIdsRef.current = new Set();
+      forcesHydratedRef.current = false;
+      seenForceIdsRef.current = new Set();
+      setMyLiveGpsActive(false);
+      setMyLivePos(null);
+      setAlertHistory([]);
+      setLiveToasts([]);
+      myLiveDocExistsRef.current = null;
+      setDataLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    const officerRef = doc(db, 'officers', user.uid);
+    const adminUser = user.email === 'donrafan@gmail.com' && user.emailVerified;
+
+    const ensureOfficerDocument = async () => {
+      try {
+        let snap;
+        try {
+          snap = await getDocFromServer(officerRef);
+        } catch {
+          // Offline or transient network error — fall back to local cache without risking a conflicting create
+          snap = await getDoc(officerRef);
+          if (!snap.exists()) return;
+        }
+        if (cancelled) return;
+        if (!snap.exists()) {
+          await setDoc(officerRef, {
+            uid: user.uid,
+            displayName: (user.displayName || 'Oficial de Guardia').slice(0, 100),
+            email: (user.email || '').slice(0, 150),
+            unit: 'Secretaría de Seguridad Ciudadana — Estado Falcón',
+            destacamento: 'SSC-FALCON',
+            compania: '',
+            puesto: '',
+            grado: '',
+            cedula: '',
+            telefono: '',
+            cargo: 'Oficial de Guardia — SSC Falcón',
+            perfilCompleto: false,
+            accessStatus: adminUser ? 'autorizado' : 'pendiente',
+            privilegio: adminUser ? 'administrador' : 'operador',
+            authorizedBy: adminUser ? 'admin' : '',
+            authorizedCodeHash: '',
+            ...(adminUser
+              ? {
+                  privilegioActualizadoPor: 'donrafan@gmail.com',
+                  privilegioActualizadoAt: serverTimestamp(),
+                  authorizedAt: serverTimestamp(),
+                }
+              : {}),
+            expulsadoMotivo: '',
+            expulsadoPor: '',
+            solicitudNota: '',
+            lastLoginAt: serverTimestamp(),
+            loginCount: 1,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          const data = snap.data() as Partial<OfficerProfile>;
+          // Ensure Primary Admin always has explicit 'autorizado' status & 'administrador' privilege
+          if (
+            adminUser &&
+            (data.accessStatus !== 'autorizado' || data.privilegio !== 'administrador')
+          ) {
+            const patch: Record<string, unknown> = {
+              updatedAt: serverTimestamp(),
+            };
+            if (data.accessStatus !== 'autorizado') {
+              patch.accessStatus = 'autorizado';
+              patch.authorizedBy = 'admin';
+              patch.authorizedAt = serverTimestamp();
+              patch.expulsadoMotivo = '';
+              patch.expulsadoPor = '';
+            }
+            if (data.privilegio !== 'administrador') {
+              patch.privilegio = 'administrador';
+              patch.privilegioActualizadoPor = 'donrafan@gmail.com';
+              patch.privilegioActualizadoAt = serverTimestamp();
+            }
+            await updateDoc(officerRef, patch);
+          }
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `officers/${user.uid}`);
+      }
+    };
+
+    void ensureOfficerDocument();
+
+    const unsubSelfOfficer = onSnapshot(
+      officerRef,
+      (snap) => {
+        if (cancelled) return;
+        if (snap.exists()) {
+          setMyOwnOfficerDoc({
+            id: snap.id,
+            ...(snap.data() as Omit<OfficerProfile, 'id'>),
+          });
+          setOfficerProfileLoaded(true);
+        }
+      },
+      (err) => {
+        if (!cancelled) {
+          setOfficerProfileLoaded(true);
+        }
+        handleFirestoreError(err, OperationType.GET, `officers/${user.uid}`);
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsubSelfOfficer();
+    };
+  }, [user]);
+
+  // Step 2: Authorized Workspace Bootstrap + Real-Time Subscriptions
+  // Immediately tears down all listeners and clears operational data if user is pending or expelled
+  useEffect(() => {
+    if (!user || !isAccessAuthorized) {
+      if (user && !isAccessAuthorized) {
+        setCommissions([]);
+        setIncidents([]);
+        setPatrolPoints([]);
+        setLiveLocations([]);
+        setGangZones([]);
+        setFriendlyForces([]);
+        setZoneUnits([]);
+        setWantedRecords([]);
+        setVerificationLogs([]);
+        setShiftHandovers([]);
+        setOvsReports([]);
+        setOfficers([]);
+        setAccessCodes([]);
+        setAuditLogs([]);
+        setAuditModalOpen(false);
+        setProfileModalOpen(false);
+        setMyLiveGpsActive(false);
+        setMyLivePos(null);
+        setDataLoading(false);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    incidentsHydratedRef.current = false;
+    seenIncidentIdsRef.current = new Set();
+    commissionsHydratedRef.current = false;
+    activeSosIdsRef.current = new Set();
+    officersHydratedRef.current = false;
+    seenPendingOfficerUidsRef.current = new Set();
+
+    const adminUser = isCommandAdmin;
+    const seedScopeKey = `${user.uid}_${canOperateField ? 1 : 0}_${canEditCatalogs ? 1 : 0}`;
+
+    const bootstrapAuthorizedWorkspace = async () => {
+      setDataLoading(true);
+      const logStepDiagnostic = (op: OperationType, path: string, err: unknown) => {
+        if (cancelled) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('client is offline') || msg.includes('Failed to get document')) return;
+        console.warn(`[SSC Falcón Bootstrap] ${op} ${path}:`, msg);
+      };
+
+      const getServerDocSafe = async (ref: ReturnType<typeof doc>) => {
+        try {
+          return await getDocFromServer(ref);
+        } catch {
+          return null;
+        }
+      };
+
+      try {
+        const officerRef = doc(db, 'officers', user.uid);
+        let officerSnap = await getServerDocSafe(officerRef);
+        if (!officerSnap) {
+          try {
+            officerSnap = await getDoc(officerRef);
+          } catch {
+            officerSnap = null;
+          }
+        }
+        const snapProfile = officerSnap?.exists()
+          ? (officerSnap.data() as Partial<OfficerProfile>)
+          : null;
+
+        // 1. Atomic server-side login counter & audit entry (isolated so stale cache/legacy doc never blocks bootstrap)
+        if (sessionLoggedUidRef.current !== user.uid && !cancelled) {
+          sessionLoggedUidRef.current = user.uid;
+          if (officerSnap?.exists() && snapProfile?.accessStatus !== 'expulsado') {
+            try {
+              await updateDoc(officerRef, {
+                lastLoginAt: serverTimestamp(),
+                loginCount: increment(1),
+                updatedAt: serverTimestamp(),
+              });
+            } catch (err) {
+              logStepDiagnostic(OperationType.UPDATE, `officers/${user.uid}`, err);
+            }
+          }
+          void writeAuditLog({
+            accion: 'sesion_inicio',
+            entidad: 'sesion',
+            entidadId: user.uid,
+            resumen: `Ingreso autorizado al sistema SSC Falcón (${user.email || 'sin correo'}).`,
+            severidad: 'normal',
+            actorOverride: snapProfile
+              ? {
+                  nombre: snapProfile.displayName,
+                  grado: snapProfile.grado,
+                  cedula: snapProfile.cedula,
+                }
+              : undefined,
+          });
+        }
+
+        // 2. Catalog & OVS baseline seeding for Estado Falcón (strictly server-verified)
+        if (seededKeyRef.current !== seedScopeKey && !cancelled && canEditCatalogs) {
+          seededKeyRef.current = seedScopeKey;
+
+          // 2a. SSC Falcón & Polifalcón Organic Units
+          try {
+            const hqSeedSnap = await getServerDocSafe(
+              doc(db, 'zoneUnits', 'seed_ssc_falcon_01')
+            );
+            if (hqSeedSnap && !hqSeedSnap.exists() && adminUser && !cancelled) {
+              const unitsBatch = writeBatch(db);
+              INITIAL_ZONE_UNITS.forEach((unit, idx) => {
+                const id =
+                  unit.codigo === UESV_DESTACAMENTO_UNIT.codigo
+                    ? 'seed_ssc_falcon_vial_hq'
+                    : `seed_ssc_falcon_${String(idx + 1).padStart(2, '0')}`;
+                unitsBatch.set(doc(db, 'zoneUnits', id), {
+                  ...unit,
+                  ownerId: user.uid,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              });
+              await unitsBatch.commit();
+            } else if (hqSeedSnap?.exists() && !cancelled) {
+              const vialDocRef = doc(db, 'zoneUnits', 'seed_ssc_falcon_vial_hq');
+              const vialSnap = await getServerDocSafe(vialDocRef);
+              if (vialSnap && !vialSnap.exists() && !cancelled) {
+                await setDoc(vialDocRef, {
+                  ...UESV_DESTACAMENTO_UNIT,
+                  ownerId: user.uid,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              }
+            }
+          } catch (err) {
+            logStepDiagnostic(OperationType.WRITE, 'zoneUnits', err);
+          }
+
+          // 2b. Estado Falcón OSC & Institutional Network
+          try {
+            const firstInstSnap = await getServerDocSafe(
+              doc(db, 'friendlyForces', 'inst_falcon_01')
+            );
+            if (firstInstSnap && !firstInstSnap.exists() && !cancelled) {
+              const instBatch = writeBatch(db);
+              INITIAL_TRUJILLO_INSTITUTIONS.forEach((inst) => {
+                const { id, ...fields } = inst;
+                instBatch.set(doc(db, 'friendlyForces', id), {
+                  ...fields,
+                  ownerId: user.uid,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              });
+              await instBatch.commit();
+            }
+          } catch (err) {
+            logStepDiagnostic(OperationType.WRITE, 'friendlyForces', err);
+          }
+
+          // 2c. Estado Falcón OVS Weekly Baseline Report
+          try {
+            const latestOvsSeedSnap = await getServerDocSafe(
+              doc(db, 'ovsWeeklyReports', '2026_SEM_47')
+            );
+            const isLegacyTrujilloOvs = Boolean(
+              latestOvsSeedSnap?.exists() &&
+                String(latestOvsSeedSnap.data()?.sourceFileName || '')
+                  .toUpperCase()
+                  .startsWith('TRUJILLO')
+            );
+            if (latestOvsSeedSnap && (!latestOvsSeedSnap.exists() || isLegacyTrujilloOvs) && !cancelled) {
+              await Promise.all(
+                INITIAL_OVS_REPORTS.map(async (seedRep) => {
+                  const cleanSeed = sanitizeOvsReportPayload(seedRep);
+                  const { id, ...fields } = cleanSeed;
+                  const ref = doc(db, 'ovsWeeklyReports', id);
+                  const existingSnap = await getServerDocSafe(ref);
+                  if (existingSnap && !existingSnap.exists() && !cancelled) {
+                    try {
+                      await setDoc(ref, {
+                        ...fields,
+                        ownerId: user.uid,
+                        uploadedBy: 'OVS Oficial Falcón',
+                        createdAt: serverTimestamp(),
+                        updatedAt: serverTimestamp(),
+                      });
+                    } catch (err) {
+                      logStepDiagnostic(OperationType.CREATE, `ovsWeeklyReports/${id}`, err);
+                    }
+                  } else if (
+                    existingSnap?.exists() &&
+                    String(existingSnap.data()?.sourceFileName || '')
+                      .toUpperCase()
+                      .startsWith('TRUJILLO') &&
+                    !cancelled
+                  ) {
+                    try {
+                      const { year: _y, weekNumber: _w, ...updatable } = fields;
+                      void _y;
+                      void _w;
+                      await updateDoc(ref, {
+                        ...updatable,
+                        uploadedBy: 'OVS Oficial Falcón',
+                        updatedAt: serverTimestamp(),
+                      });
+                    } catch (err) {
+                      logStepDiagnostic(OperationType.UPDATE, `ovsWeeklyReports/${id}`, err);
+                    }
+                  }
+                })
+              );
+            }
+          } catch (err) {
+            logStepDiagnostic(OperationType.WRITE, 'ovsWeeklyReports', err);
+          }
+        }
+      } finally {
+        if (!cancelled) setDataLoading(false);
+      }
+    };
+
+    void bootstrapAuthorizedWorkspace();
+
+    // Shared Real-Time Operational Picture: ALL authorized CZGNB-23 officers see live updates
+    const unsubComm = onSnapshot(
+      collection(db, 'commissions'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => {
+            const raw = d.data() as Omit<Commission, 'id'>;
+            return {
+              id: d.id,
+              ...raw,
+              destacamento: normalizeDestacamentoId(raw.destacamento, 'REG-CENTRAL'),
+            };
+          })
+          .sort((a, b) => (a.codigo || '').localeCompare(b.codigo || ''));
+        setCommissions(list);
+        setSelectedCommissionId((curr) => {
+          if (curr && list.some((c) => c.id === curr)) return curr;
+          const preferred =
+            list.find(
+              (c) =>
+                (c.alertaApoyo || c.estado === 'apoyo_requerido') &&
+                c.estado !== 'finalizada'
+            ) ||
+            list.find((c) => c.estado !== 'finalizada') ||
+            list[0];
+          return preferred?.id ?? null;
+        });
+
+        const currentSos = list.filter(
+          (c) => (c.alertaApoyo || c.estado === 'apoyo_requerido') && c.estado !== 'finalizada'
+        );
+        const currentSosIds = new Set(currentSos.map((c) => c.id));
+
+        if (!commissionsHydratedRef.current) {
+          commissionsHydratedRef.current = true;
+          activeSosIdsRef.current = currentSosIds;
+        } else {
+          currentSos.forEach((comm) => {
+            if (!activeSosIdsRef.current.has(comm.id)) {
+              activeSosIdsRef.current.add(comm.id);
+              triggerOperationalAlert({
+                id: `sos_${comm.id}_${Date.now()}`,
+                kind: 'support',
+                title: `APOYO REQUERIDO · ${comm.codigo}`,
+                body: `${comm.jefeGrado} ${comm.jefeNombre}: ${comm.motivoAlerta || 'Solicita refuerzo táctico inmediato.'}`,
+                sector: comm.sector,
+                lat: comm.lat,
+                lng: comm.lng,
+                commissionId: comm.id,
+              });
+            }
+          });
+          activeSosIdsRef.current.forEach((id) => {
+            if (!currentSosIds.has(id)) {
+              activeSosIdsRef.current.delete(id);
+            }
+          });
+        }
+      },
+      (err) => console.error('Snapshot commissions error:', err)
+    );
+
+    const unsubInc = onSnapshot(
+      query(collection(db, 'incidents'), orderBy('createdAt', 'desc'), limit(300)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => {
+            const raw = d.data() as Omit<Incident, 'id'>;
+            return {
+              id: d.id,
+              ...raw,
+              destacamento: normalizeDestacamentoId(raw.destacamento, 'REG-CENTRAL'),
+            };
+          })
+          .sort((a, b) => toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt));
+        setIncidents(list);
+
+        if (!incidentsHydratedRef.current) {
+          incidentsHydratedRef.current = true;
+          seenIncidentIdsRef.current = new Set(snap.docs.map((d) => d.id));
+        } else {
+          snap.docChanges().forEach((change) => {
+            if (change.type !== 'added') return;
+            const docId = change.doc.id;
+            if (seenIncidentIdsRef.current.has(docId)) return;
+            seenIncidentIdsRef.current.add(docId);
+            if (docId.startsWith('seed_inc_')) return;
+
+            const inc = change.doc.data() as Omit<Incident, 'id'>;
+            const alertKind = isViolentIncidentType(inc.tipo)
+              ? 'homicide'
+              : isPublicOrderIncidentType(inc.tipo)
+                ? 'public_order'
+                : isTrafficIncidentType(inc.tipo)
+                  ? 'traffic'
+                  : isEnvironmentalIncidentType(inc.tipo)
+                    ? 'environmental'
+                    : 'incident';
+            const detailNote = isPublicOrderIncidentType(inc.tipo)
+              ? [
+                  inc.pasoHabilitado ? ROAD_ACCESS_STATUS_LABELS[inc.pasoHabilitado] : '',
+                  inc.servicioPublico || '',
+                  (inc.personasConcentradas ?? 0) > 0 ? `~${inc.personasConcentradas} pers.` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : (inc.fallecidos ?? 0) > 0 || (inc.lesionados ?? 0) > 0
+                ? `${inc.fallecidos ?? 0} fall., ${inc.lesionados ?? 0} les.`
+                : '';
+            triggerOperationalAlert({
+              id: `inc_${docId}`,
+              kind: alertKind,
+              title: `${INCIDENT_TYPE_LABELS[inc.tipo]} · ${INCIDENT_SEVERITY_LABELS[inc.severidad]}`,
+              body: `${inc.titulo}${detailNote ? ` [${detailNote}]` : ''} — ${inc.descripcion.slice(0, 120)}`,
+              sector: `${inc.cuadrantePaz ? `${inc.cuadrantePaz} · ` : ''}${inc.viaAfectada ? `${inc.viaAfectada} · ` : ''}${inc.municipio} · ${inc.sector}`,
+              lat: inc.lat,
+              lng: inc.lng,
+            });
+          });
+        }
+      },
+      (err) => console.error('Snapshot incidents error:', err)
+    );
+
+    // Shared Command Intelligence: ALL authorized users see all GEDOs (gangZones), OSC (friendlyForces), and SSC/Polifalcón Units (zoneUnits)
+    const unsubGang = onSnapshot(
+      collection(db, 'gangZones'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<GangZone, 'id'>),
+          }))
+          .sort(
+            (a, b) =>
+              toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt) ||
+              (a.nombre || '').localeCompare(b.nombre || '')
+          );
+        setGangZones(list);
+
+        if (!gangsHydratedRef.current) {
+          list.forEach((g) => seenGangIdsRef.current.add(g.id));
+          gangsHydratedRef.current = true;
+        } else {
+          list.forEach((g) => {
+            if (!seenGangIdsRef.current.has(g.id)) {
+              seenGangIdsRef.current.add(g.id);
+              if (g.activa) {
+                triggerOperationalAlert({
+                  id: `intel_gang_${g.id}`,
+                  kind: 'intelligence',
+                  title: `Nueva Zona GEDO: ${g.nombre}`,
+                  body: `Amenaza ${g.nivelAmenaza.toUpperCase()} · Radio ${g.radioKm} km${
+                    g.delitos?.length ? ` · ${g.delitos.slice(0, 2).join(', ')}` : ''
+                  }`,
+                  sector: g.sector || 'Estado Falcón',
+                  lat: g.lat,
+                  lng: g.lng,
+                });
+              }
+            }
+          });
+        }
+      },
+      (err) => {
+        console.error('Snapshot gangZones error:', err);
+        showNotice('Reintentando sincronización de zonas de bandas (GEDOs)...');
+      }
+    );
+
+    const unsubForces = onSnapshot(
+      collection(db, 'friendlyForces'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => {
+            const raw = d.data() as Omit<FriendlyForce, 'id'>;
+            return {
+              id: d.id,
+              ...raw,
+              organismo: normalizeFriendlyAgency(raw.organismo, raw.nombre),
+            };
+          })
+          .sort(
+            (a, b) =>
+              toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt) ||
+              (a.nombre || '').localeCompare(b.nombre || '')
+          );
+        setFriendlyForces(list);
+
+        if (!forcesHydratedRef.current) {
+          list.forEach((f) => seenForceIdsRef.current.add(f.id));
+          forcesHydratedRef.current = true;
+        } else {
+          list.forEach((f) => {
+            if (!seenForceIdsRef.current.has(f.id)) {
+              seenForceIdsRef.current.add(f.id);
+              if (f.id.startsWith('inst_trujillo_') || f.id.startsWith('inst_falcon_')) return;
+              triggerOperationalAlert({
+                id: `intel_force_${f.id}`,
+                kind: 'intelligence',
+                title: `Nuevo OSC (${AGENCY_SHORT_LABELS[f.organismo]}): ${f.nombre}`,
+                body: `${f.capacidad || 'Organismo registrado'}${f.telefono ? ` · Tel: ${f.telefono}` : ''}`,
+                sector: f.sector || 'Estado Falcón',
+                lat: f.lat,
+                lng: f.lng,
+              });
+            }
+          });
+        }
+      },
+      (err) => {
+        console.error('Snapshot friendlyForces error:', err);
+        showNotice('Reintentando sincronización de OSC y organismos...');
+      }
+    );
+
+    const unsubZoneUnits = onSnapshot(
+      collection(db, 'zoneUnits'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => {
+            const raw = d.data() as Omit<ZoneUnit, 'id'>;
+            return {
+              id: d.id,
+              ...raw,
+              destacamento: normalizeDestacamentoId(raw.destacamento, 'SSC-FALCON'),
+            };
+          })
+          .sort((a, b) => (a.codigo || '').localeCompare(b.codigo || ''));
+        setZoneUnits(list);
+      },
+      (err) => {
+        console.error('Snapshot zoneUnits error:', err);
+      }
+    );
+
+    const unsubPatrols = onSnapshot(
+      query(collection(db, 'patrolPoints'), orderBy('createdAt', 'desc'), limit(300)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<PatrolPoint, 'id'>) }))
+          .sort((a, b) => toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt));
+        setPatrolPoints(list);
+      },
+      (err) => console.error('Snapshot patrolPoints error:', err)
+    );
+
+    const unsubLiveUsers = onSnapshot(
+      collection(db, 'liveLocations'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<LiveLocation, 'id'>) }))
+          .sort((a, b) => toMillisSafe(b.updatedAt) - toMillisSafe(a.updatedAt));
+        setLiveLocations(list);
+      },
+      (err) => console.error('Snapshot liveLocations error:', err)
+    );
+
+    const unsubWanted = onSnapshot(
+      collection(db, 'wantedRecords'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<WantedRecord, 'id'>) }))
+          .sort((a, b) => toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt));
+        setWantedRecords(list);
+      },
+      (err) => console.error('Snapshot wantedRecords error:', err)
+    );
+
+    const unsubVerifications = onSnapshot(
+      query(collection(db, 'verificationLogs'), orderBy('createdAt', 'desc'), limit(300)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<VerificationLog, 'id'>) }))
+          .sort((a, b) => toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt));
+        setVerificationLogs(list);
+      },
+      (err) => console.error('Snapshot verificationLogs error:', err)
+    );
+
+    const unsubHandovers = onSnapshot(
+      query(collection(db, 'shiftHandovers'), orderBy('createdAt', 'desc'), limit(200)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => {
+            const raw = d.data() as Omit<ShiftHandover, 'id'>;
+            return {
+              id: d.id,
+              ...raw,
+              destacamento: normalizeDestacamentoId(raw.destacamento, 'SSC-FALCON'),
+            };
+          })
+          .sort((a, b) => toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt));
+        setShiftHandovers(list);
+      },
+      (err) => console.error('Snapshot shiftHandovers error:', err)
+    );
+
+    const unsubOvsReports = onSnapshot(
+      collection(db, 'ovsWeeklyReports'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<OvsWeeklyReport, 'id'>) }))
+          .sort((a, b) => b.year - a.year || b.weekNumber - a.weekNumber);
+        setOvsReports(list);
+      },
+      (err) => console.error('Snapshot ovsWeeklyReports error:', err)
+    );
+
+    const unsubOfficers = onSnapshot(
+      adminUser
+        ? collection(db, 'officers')
+        : query(collection(db, 'officers'), where('uid', '==', user.uid)),
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<OfficerProfile, 'id'>),
+        }));
+        setOfficers(list);
+
+        if (adminUser) {
+          const currentPending = list.filter(
+            (o) =>
+              o.email !== 'donrafan@gmail.com' &&
+              o.accessStatus !== 'autorizado' &&
+              o.accessStatus !== 'expulsado'
+          );
+          const pendingIds = new Set(currentPending.map((o) => o.uid));
+
+          if (!officersHydratedRef.current) {
+            officersHydratedRef.current = true;
+            seenPendingOfficerUidsRef.current = pendingIds;
+          } else {
+            currentPending.forEach((off) => {
+              if (!seenPendingOfficerUidsRef.current.has(off.uid)) {
+                seenPendingOfficerUidsRef.current.add(off.uid);
+                triggerOperationalAlert({
+                  id: `access_req_${off.uid}_${Date.now()}`,
+                  kind: 'access_request',
+                  title: `SOLICITUD DE ACCESO · ${off.grado ? `${off.grado} ` : ''}${off.displayName}`,
+                  body: `${off.email} solicita autorización para ingresar al sistema.${
+                    off.solicitudNota ? ` Nota: "${off.solicitudNota}"` : ''
+                  }`,
+                  sector: off.cargo || off.unit,
+                });
+              }
+            });
+            seenPendingOfficerUidsRef.current.forEach((uid) => {
+              if (!pendingIds.has(uid)) {
+                seenPendingOfficerUidsRef.current.delete(uid);
+              }
+            });
+          }
+        }
+      },
+      (err) => console.error('Snapshot officers error:', err)
+    );
+
+    const unsubAuditLogs = onSnapshot(
+      adminUser
+        ? collection(db, 'auditLogs')
+        : query(collection(db, 'auditLogs'), where('ownerId', '==', user.uid)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<AuditLog, 'id'>) }))
+          .sort((a, b) => toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt));
+        setAuditLogs(list);
+      },
+      (err) => console.error('Snapshot auditLogs error:', err)
+    );
+
+    const unsubAccessCodes = adminUser
+      ? onSnapshot(
+          collection(db, 'accessCodes'),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<AccessCodeRecord, 'id'>) }))
+              .sort((a, b) => toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt));
+            setAccessCodes(list);
+          },
+          (err) => console.error('Snapshot accessCodes error:', err)
+        )
+      : () => {};
+
+    return () => {
+      cancelled = true;
+      unsubComm();
+      unsubInc();
+      unsubGang();
+      unsubForces();
+      unsubZoneUnits();
+      unsubPatrols();
+      unsubLiveUsers();
+      unsubWanted();
+      unsubVerifications();
+      unsubHandovers();
+      unsubOvsReports();
+      unsubOfficers();
+      unsubAuditLogs();
+      unsubAccessCodes();
+    };
+  }, [
+    user,
+    isAccessAuthorized,
+    isCommandAdmin,
+    canOperateField,
+    canEditCatalogs,
+    triggerOperationalAlert,
+    writeAuditLog,
+    showNotice,
+  ]);
+
+  // Real-time User GPS Position Streaming while on Commission (liveLocations/{uid})
+  useEffect(() => {
+    if (!myLiveGpsActive || !user) {
+      if (myLiveWatchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(myLiveWatchIdRef.current);
+        myLiveWatchIdRef.current = null;
+      }
+      myLiveCenteredOnceRef.current = false;
+      return;
+    }
+
+    if (!navigator.geolocation) {
+      showNotice('Este dispositivo o navegador no soporta GPS en tiempo real.');
+      setMyLiveGpsActive(false);
+      return;
+    }
+
+    const syncLocationToFirestore = async (
+      lat: number,
+      lng: number,
+      accuracyMeters: number,
+      speedKmh: number
+    ) => {
+      const linkedComm = commissions.find((c) => c.id === myLiveCommissionId);
+      const docRef = doc(db, 'liveLocations', user.uid);
+      const displayName = myOfficerDisplayLabel.slice(0, 100);
+      const payload = {
+        displayName,
+        commissionId: linkedComm?.id || '',
+        commissionCodigo: linkedComm?.codigo || '',
+        lat: Number(lat.toFixed(6)),
+        lng: Number(lng.toFixed(6)),
+        accuracyMeters: Math.min(50000, Math.max(0, Math.round(accuracyMeters))),
+        speedKmh: Math.min(500, Math.max(0, Number(speedKmh.toFixed(1)))),
+        enComision: true,
+        updatedAt: serverTimestamp(),
+      };
+
+      try {
+        if (myLiveDocExistsRef.current === null) {
+          const snap = await getDoc(docRef);
+          myLiveDocExistsRef.current = snap.exists();
+        }
+        if (myLiveDocExistsRef.current) {
+          await updateDoc(docRef, payload);
+        } else {
+          await setDoc(docRef, {
+            uid: user.uid,
+            ownerId: user.uid,
+            ...payload,
+            createdAt: serverTimestamp(),
+          });
+          myLiveDocExistsRef.current = true;
+        }
+
+        // Also update linked commission marker if inside Trujillo bounds and officer has write rights
+        if (
+          linkedComm &&
+          (canEditCatalogs || linkedComm.ownerId === user.uid) &&
+          linkedComm.estado !== 'finalizada' &&
+          lat >= TRUJILLO_BOUNDS.minLat &&
+          lat <= TRUJILLO_BOUNDS.maxLat &&
+          lng >= TRUJILLO_BOUNDS.minLng &&
+          lng <= TRUJILLO_BOUNDS.maxLng
+        ) {
+          const clamped = clampTrujilloCoords(lat, lng);
+          const nextTrail = appendGpsTrailPoint(
+            linkedComm.gpsTrail,
+            clamped.lat,
+            clamped.lng
+          );
+          await updateDoc(doc(db, 'commissions', linkedComm.id), {
+            lat: clamped.lat,
+            lng: clamped.lng,
+            sector: linkedComm.sector,
+            gpsTrail: nextTrail,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `liveLocations/${user.uid}`);
+      }
+    };
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const accuracyMeters = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 25;
+        const speedKmh =
+          typeof pos.coords.speed === 'number' && pos.coords.speed > 0
+            ? pos.coords.speed * 3.6
+            : 0;
+
+        setMyLivePos({ lat, lng, accuracyMeters, speedKmh });
+
+        if (!myLiveCenteredOnceRef.current) {
+          myLiveCenteredOnceRef.current = true;
+          setFocusTarget({ lat, lng, zoom: 15, seq: Date.now() });
+          showNotice('GPS en tiempo real activo. Tu posición de comisión es visible en el mapa.');
+        }
+
+        const now = Date.now();
+        if (now - myLiveLastWriteRef.current >= 4000) {
+          myLiveLastWriteRef.current = now;
+          void syncLocationToFirestore(lat, lng, accuracyMeters, speedKmh);
+        }
+      },
+      () => {
+        showNotice('No se pudo activar tu GPS. Permite el acceso a la ubicación en tu navegador o teléfono.');
+        setMyLiveGpsActive(false);
+      },
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+    );
+
+    myLiveWatchIdRef.current = watchId;
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+      myLiveWatchIdRef.current = null;
+    };
+  }, [myLiveGpsActive, myLiveCommissionId, user, commissions, showNotice, myOfficerDisplayLabel, canEditCatalogs]);
+
+  const handleToggleMyLiveGps = useCallback(async () => {
+    if (!user || !canOperateField) return;
+    if (myLiveGpsActive) {
+      setMyLiveGpsActive(false);
+      try {
+        const docRef = doc(db, 'liveLocations', user.uid);
+        const snap = await getDoc(docRef);
+        if (snap.exists()) {
+          await updateDoc(docRef, {
+            enComision: false,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        // Ignore offline deactivation error
+      }
+      void writeAuditLog({
+        accion: 'gps_estado',
+        entidad: 'sesion',
+        entidadId: user.uid,
+        resumen: 'Detuvo la transmisión de ubicación GPS en tiempo real.',
+        severidad: 'normal',
+      });
+      showNotice('Transmisión de tu posición GPS en comisión detenida.');
+    } else {
+      myLiveLastWriteRef.current = 0;
+      setMyLiveGpsActive(true);
+      const linked = commissions.find((c) => c.id === myLiveCommissionId);
+      void writeAuditLog({
+        accion: 'gps_estado',
+        entidad: 'sesion',
+        entidadId: linked?.id || user.uid,
+        resumen: linked
+          ? `Activó GPS en tiempo real enlazado a comisión ${linked.codigo}.`
+          : 'Activó GPS en tiempo real (patrullaje independiente).',
+        severidad: 'normal',
+      });
+    }
+  }, [
+    myLiveGpsActive,
+    user,
+    canOperateField,
+    showNotice,
+    writeAuditLog,
+    commissions,
+    myLiveCommissionId,
+  ]);
+
+  // Real-time Device GPS Geolocation watcher (explicit user opt-in & revocable)
+  useEffect(() => {
+    if (!liveGpsCommissionId || !user) {
+      if (gpsWatchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(gpsWatchIdRef.current);
+        gpsWatchIdRef.current = null;
+      }
+      return;
+    }
+
+    if (!navigator.geolocation) {
+      showNotice('Este navegador no soporta geolocalización GPS en vivo.');
+      setLiveGpsCommissionId(null);
+      return;
+    }
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const rawLat = pos.coords.latitude;
+        const rawLng = pos.coords.longitude;
+        const inTrujillo =
+          rawLat >= TRUJILLO_BOUNDS.minLat &&
+          rawLat <= TRUJILLO_BOUNDS.maxLat &&
+          rawLng >= TRUJILLO_BOUNDS.minLng &&
+          rawLng <= TRUJILLO_BOUNDS.maxLng;
+
+        if (!inTrujillo) {
+          showNotice(
+            'Tu ubicación GPS actual está fuera del Estado Falcón. Usa "Mover en Mapa" para posicionar la comisión dentro del estado.'
+          );
+          setLiveGpsCommissionId(null);
+          return;
+        }
+
+        const clamped = clampTrujilloCoords(rawLat, rawLng);
+        const target = commissions.find((c) => c.id === liveGpsCommissionId);
+        if (!target || target.estado === 'finalizada') return;
+
+        const nextTrail = appendGpsTrailPoint(target.gpsTrail, clamped.lat, clamped.lng);
+
+        void updateDoc(doc(db, 'commissions', liveGpsCommissionId), {
+          lat: clamped.lat,
+          lng: clamped.lng,
+          sector: target.sector,
+          gpsTrail: nextTrail,
+          updatedAt: serverTimestamp(),
+        }).catch((err) =>
+          handleFirestoreError(err, OperationType.UPDATE, `commissions/${liveGpsCommissionId}`)
+        );
+      },
+      () => {
+        showNotice('Permiso de GPS denegado o señal no disponible.');
+        setLiveGpsCommissionId(null);
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 12000 }
+    );
+
+    gpsWatchIdRef.current = watchId;
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+      gpsWatchIdRef.current = null;
+    };
+  }, [liveGpsCommissionId, user, commissions, showNotice]);
+
+  // Officer Registration & Audited Sign-Out
+  const handleSaveOfficerProfile = async (payload: OfficerRegistrationPayload) => {
+    if (!user) return;
+    const officerRef = doc(db, 'officers', user.uid);
+    const wasComplete = Boolean(myOfficerProfile?.perfilCompleto);
+    await updateDoc(officerRef, {
+      displayName: payload.displayName.slice(0, 100),
+      grado: payload.grado.slice(0, 40),
+      cedula: payload.cedula.slice(0, 24),
+      telefono: payload.telefono.slice(0, 24),
+      cargo: payload.cargo.slice(0, 80),
+      ...(payload.destacamento ? { destacamento: payload.destacamento } : {}),
+      ...(payload.compania !== undefined ? { compania: payload.compania.slice(0, 80) } : {}),
+      ...(payload.puesto !== undefined ? { puesto: payload.puesto.slice(0, 80) } : {}),
+      perfilCompleto: true,
+      updatedAt: serverTimestamp(),
+    });
+    await writeAuditLog({
+      accion: 'perfil_registrado',
+      entidad: 'perfil',
+      entidadId: user.uid,
+      resumen: wasComplete
+        ? `Actualizó credenciales de usuario: ${payload.grado} ${payload.displayName} (C.I. ${payload.cedula}) · ${payload.destacamento || 'SSC-FALCON'} · ${payload.cargo}.`
+        : `Completó registro obligatorio de usuario: ${payload.grado} ${payload.displayName} (C.I. ${payload.cedula}) · ${payload.destacamento || 'SSC-FALCON'} · ${payload.cargo}.`,
+      severidad: 'normal',
+      actorOverride: {
+        nombre: payload.displayName,
+        grado: payload.grado,
+        cedula: payload.cedula,
+      },
+    });
+    showNotice(`Registro confirmado: ${payload.grado} ${payload.displayName}.`);
+  };
+
+  const handleSignOut = async () => {
+    setIdleSignedOutNotice(false);
+    if (user && isAccessAuthorized) {
+      await writeAuditLog({
+        accion: 'sesion_cierre',
+        entidad: 'sesion',
+        entidadId: user.uid,
+        resumen: `Cerró sesión de forma voluntaria (${user.email || 'usuario'}).`,
+        severidad: 'normal',
+      });
+    }
+    await signOut(auth);
+  };
+
+  const handleIdleSignOut = useCallback(async () => {
+    if (user && isAccessAuthorized) {
+      try {
+        await writeAuditLog({
+          accion: 'sesion_cierre',
+          entidad: 'sesion',
+          entidadId: user.uid,
+          resumen: `Cierre automático por inactividad tras 30 min (${user.email || 'usuario'}).`,
+          severidad: 'normal',
+        });
+      } catch {
+        // Proceed with sign-out even if audit write fails offline
+      }
+    }
+    setIdleSignedOutNotice(true);
+    await signOut(auth);
+  }, [user, isAccessAuthorized, writeAuditLog]);
+
+  const {
+    warningVisible: idleWarningVisible,
+    secondsRemaining: idleSecondsRemaining,
+    resetActivity: handleResetIdleActivity,
+  } = useIdleSessionTimeout({
+    enabled: Boolean(user),
+    paused: myLiveGpsActive,
+    timeoutMs: 30 * 60 * 1000,
+    warningMs: 2 * 60 * 1000,
+    onTimeout: handleIdleSignOut,
+  });
+
+  useEffect(() => {
+    if (user) {
+      setIdleSignedOutNotice(false);
+    }
+  }, [user]);
+
+  // Pending user: submit identification so Command Admin sees full details in live alert
+  const handleSubmitAccessRequest = async (payload: AccessRequestPayload) => {
+    if (!user) return;
+    const officerRef = doc(db, 'officers', user.uid);
+    await updateDoc(officerRef, {
+      displayName: payload.displayName.slice(0, 100),
+      grado: payload.grado.slice(0, 40),
+      cedula: payload.cedula.slice(0, 24),
+      telefono: payload.telefono.slice(0, 24),
+      cargo: payload.cargo.slice(0, 80),
+      ...(payload.destacamento ? { destacamento: payload.destacamento } : {}),
+      ...(payload.compania !== undefined ? { compania: payload.compania.slice(0, 80) } : {}),
+      ...(payload.puesto !== undefined ? { puesto: payload.puesto.slice(0, 80) } : {}),
+      solicitudNota: payload.solicitudNota.slice(0, 240),
+      perfilCompleto: true,
+      updatedAt: serverTimestamp(),
+    });
+  };
+
+  // Pending user: atomic SHA-256 secret code redemption verified server-side by Firestore Rules
+  const handleRedeemSecretCode = async (
+    rawCode: string
+  ): Promise<{ ok: boolean; message?: string }> => {
+    if (!user || !user.email) {
+      return { ok: false, message: 'Sesión no válida. Inicia sesión nuevamente.' };
+    }
+    try {
+      const clean = normalizeSecretCode(rawCode);
+      if (clean.length < 6) {
+        return { ok: false, message: 'Ingresa el código secreto completo.' };
+      }
+      const codeHash = await hashSecretCode(clean);
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'officers', user.uid), {
+        accessStatus: 'autorizado',
+        authorizedBy: 'codigo_secreto',
+        authorizedCodeHash: codeHash,
+        authorizedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'accessCodes', codeHash), {
+        usedCount: increment(1),
+        lastUsedByUid: user.uid,
+        lastUsedByEmail: user.email.slice(0, 150),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+
+      void writeAuditLog({
+        accion: 'acceso_por_codigo',
+        entidad: 'acceso',
+        entidadId: user.uid,
+        resumen: `Autorizó su ingreso mediante código secreto verificado (${user.email}).`,
+        severidad: 'sensible',
+      });
+      showNotice('Código secreto verificado. Bienvenido a la Secretaría de Seguridad Ciudadana del Estado Falcón.');
+      return { ok: true };
+    } catch {
+      return {
+        ok: false,
+        message:
+          'Código secreto inválido, revocado o sin usos disponibles. Solicita autorización al Administrador.',
+      };
+    }
+  };
+
+  // Command Admin: approve pending officer with assigned privilege (defaults to 'operador')
+  const handleApproveOfficer = async (
+    officer: OfficerProfile,
+    privilegio: OfficerPrivilege = 'operador'
+  ) => {
+    if (!user || !user.email || !isCommandAdmin) return;
+    const safePrivilege: OfficerPrivilege =
+      !isPrimaryAdmin && privilegio === 'administrador' ? 'operador' : privilegio;
+    try {
+      await updateDoc(doc(db, 'officers', officer.uid), {
+        accessStatus: 'autorizado',
+        privilegio: safePrivilege,
+        privilegioActualizadoPor: user.email.slice(0, 150),
+        privilegioActualizadoAt: serverTimestamp(),
+        authorizedBy: user.email.slice(0, 150),
+        authorizedAt: serverTimestamp(),
+        expulsadoMotivo: '',
+        expulsadoPor: '',
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'acceso_aprobado',
+        entidad: 'acceso',
+        entidadId: officer.uid,
+        resumen: `Aprobó el ingreso de ${officer.grado ? `${officer.grado} ` : ''}${officer.displayName} (${officer.email}) con privilegio "${OFFICER_PRIVILEGE_LABELS[safePrivilege]}".`,
+        severidad: 'sensible',
+      });
+      showNotice(
+        `Acceso aprobado para ${officer.displayName} (${OFFICER_PRIVILEGE_LABELS[safePrivilege]}).`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `officers/${officer.uid}`);
+    }
+  };
+
+  // Command Admin: change user privilege level (consulta / operador / supervisor / administrador)
+  const handleChangeOfficerPrivilege = async (
+    officer: OfficerProfile,
+    nextPrivilege: OfficerPrivilege
+  ) => {
+    if (!user || !user.email || !isCommandAdmin) return;
+    if (officer.uid === user.uid || officer.email === 'donrafan@gmail.com') return;
+    if (
+      !isPrimaryAdmin &&
+      (nextPrivilege === 'administrador' || officer.privilegio === 'administrador')
+    ) {
+      showNotice(
+        'Solo el Administrador Principal (donrafan@gmail.com) puede asignar o modificar privilegios de Administrador.'
+      );
+      return;
+    }
+    const prevPrivilege: OfficerPrivilege = officer.privilegio ?? 'operador';
+    if (prevPrivilege === nextPrivilege) return;
+
+    try {
+      await updateDoc(doc(db, 'officers', officer.uid), {
+        privilegio: nextPrivilege,
+        privilegioActualizadoPor: user.email.slice(0, 150),
+        privilegioActualizadoAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'cambio_privilegio',
+        entidad: 'acceso',
+        entidadId: officer.uid,
+        resumen: `Cambió privilegio de ${officer.grado ? `${officer.grado} ` : ''}${officer.displayName} (${officer.email}) de "${OFFICER_PRIVILEGE_LABELS[prevPrivilege]}" a "${OFFICER_PRIVILEGE_LABELS[nextPrivilege]}".`,
+        severidad: 'sensible',
+      });
+      showNotice(
+        `Privilegio de ${officer.displayName} actualizado a ${OFFICER_PRIVILEGE_LABELS[nextPrivilege]}.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `officers/${officer.uid}`);
+    }
+  };
+
+  // Command Admin: expel & immediately revoke access for any non-admin user
+  const handleExpelOfficer = async (officer: OfficerProfile, motivo: string) => {
+    if (!user || !isCommandAdmin) return;
+    if (officer.uid === user.uid || officer.email === 'donrafan@gmail.com') return;
+    if (!isPrimaryAdmin && officer.privilegio === 'administrador') return;
+    const cleanReason = (motivo.trim() || 'Acceso no autorizado').slice(0, 240);
+    try {
+      await updateDoc(doc(db, 'officers', officer.uid), {
+        accessStatus: 'expulsado',
+        expulsadoMotivo: cleanReason,
+        expulsadoPor: (user.email || 'admin').slice(0, 150),
+        expulsadoAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      // Immediately clear live GPS telemetry if the expelled user was broadcasting
+      try {
+        await deleteDoc(doc(db, 'liveLocations', officer.uid));
+      } catch {
+        // Ignore if user has no active liveLocation document
+      }
+      void writeAuditLog({
+        accion: 'acceso_expulsado',
+        entidad: 'acceso',
+        entidadId: officer.uid,
+        resumen: `Expulsó y restringió a ${officer.grado ? `${officer.grado} ` : ''}${officer.displayName} (${officer.email}) · Motivo: ${cleanReason}.`,
+        severidad: 'alerta_mal_uso',
+      });
+      showNotice(`Usuario ${officer.displayName} expulsado y bloqueado en tiempo real.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `officers/${officer.uid}`);
+    }
+  };
+
+  // Command Admin: rehabilitate previously expelled user
+  const handleRehabilitateOfficer = async (officer: OfficerProfile) => {
+    if (!user || !isCommandAdmin) return;
+    try {
+      await updateDoc(doc(db, 'officers', officer.uid), {
+        accessStatus: 'autorizado',
+        authorizedBy: (user.email || 'admin').slice(0, 150),
+        authorizedAt: serverTimestamp(),
+        expulsadoMotivo: '',
+        expulsadoPor: '',
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'acceso_rehabilitado',
+        entidad: 'acceso',
+        entidadId: officer.uid,
+        resumen: `Rehabilitó el acceso de ${officer.grado ? `${officer.grado} ` : ''}${officer.displayName} (${officer.email}).`,
+        severidad: 'sensible',
+      });
+      showNotice(`Acceso rehabilitado para ${officer.displayName}.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `officers/${officer.uid}`);
+    }
+  };
+
+  // Command Admin: create SHA-256 hash-indexed secret code
+  const handleCreateAccessCode = async (payload: {
+    label: string;
+    rawCode: string;
+    maxUses: number;
+  }): Promise<{ ok: boolean; message?: string }> => {
+    if (!user || !user.email || !isCommandAdmin) {
+      return { ok: false, message: 'Solo el Administrador puede emitir códigos secretos.' };
+    }
+    try {
+      const normalized = normalizeSecretCode(payload.rawCode);
+      const codeHash = await hashSecretCode(normalized);
+      const codeRef = doc(db, 'accessCodes', codeHash);
+      const existing = await getDoc(codeRef);
+      if (existing.exists()) {
+        return {
+          ok: false,
+          message: 'Ese código secreto ya existe. Genera o escribe una clave distinta.',
+        };
+      }
+      const cleanLabel = payload.label.trim().slice(0, 100);
+      const rawMax = Math.floor(Number(payload.maxUses));
+      const safeMaxUses =
+        rawMax === -1
+          ? -1
+          : rawMax === 0
+            ? 0
+            : Math.min(100, Math.max(1, Number.isFinite(rawMax) ? rawMax : 1));
+      const isCodeActive = safeMaxUses !== 0;
+      const hint = maskSecretCode(normalized);
+      const usesLabel =
+        safeMaxUses === -1
+          ? 'siempre (ilimitado)'
+          : safeMaxUses === 0
+            ? 'nunca (bloqueado)'
+            : safeMaxUses === 1
+              ? '1 uso'
+              : `${safeMaxUses} usos`;
+
+      await setDoc(codeRef, {
+        codeHash,
+        label: cleanLabel,
+        codeHint: hint,
+        active: isCodeActive,
+        maxUses: safeMaxUses,
+        usedCount: 0,
+        createdByUid: user.uid,
+        createdByEmail: user.email.slice(0, 150),
+        lastUsedByUid: '',
+        lastUsedByEmail: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'codigo_secreto_creado',
+        entidad: 'codigo_secreto',
+        entidadId: codeHash.slice(0, 16),
+        resumen: `Generó código secreto "${cleanLabel}" (${hint}) con usos permitidos: ${usesLabel}.`,
+        severidad: 'sensible',
+      });
+      showNotice(
+        isCodeActive
+          ? `Código secreto "${cleanLabel}" generado (${usesLabel}).`
+          : `Código secreto "${cleanLabel}" guardado como bloqueado (Nunca).`
+      );
+      return { ok: true };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'accessCodes');
+      return { ok: false, message: 'No se pudo guardar el código secreto.' };
+    }
+  };
+
+  // Command Admin: update allowed uses (1 uso, 10 usos, siempre, nunca) on an existing secret code
+  const handleUpdateAccessCodeMaxUses = async (
+    code: AccessCodeRecord,
+    nextMaxUses: number
+  ) => {
+    if (!user || !isCommandAdmin) return;
+    const rawMax = Math.floor(Number(nextMaxUses));
+    const safeMaxUses =
+      rawMax === -1
+        ? -1
+        : rawMax === 0
+          ? 0
+          : Math.min(100, Math.max(1, Number.isFinite(rawMax) ? rawMax : 1));
+    if (safeMaxUses > 0 && code.usedCount > safeMaxUses) {
+      showNotice(
+        `Este código ya tiene ${code.usedCount} usos registrados; elige un límite mayor, "Siempre" o "Nunca".`
+      );
+      return;
+    }
+    const nextActive = safeMaxUses !== 0;
+    const usesLabel =
+      safeMaxUses === -1
+        ? 'Siempre (ilimitado)'
+        : safeMaxUses === 0
+          ? 'Nunca (bloqueado)'
+          : safeMaxUses === 1
+            ? '1 uso'
+            : `${safeMaxUses} usos`;
+    try {
+      await updateDoc(doc(db, 'accessCodes', code.id), {
+        maxUses: safeMaxUses,
+        active: nextActive,
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'editar',
+        entidad: 'codigo_secreto',
+        entidadId: code.id.slice(0, 16),
+        resumen: `Cambió usos permitidos de "${code.label}" (${code.codeHint}) a ${usesLabel}.`,
+        severidad: 'sensible',
+      });
+      showNotice(`Código "${code.label}" actualizado: ${usesLabel}.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `accessCodes/${code.id}`);
+    }
+  };
+
+  // Command Admin: revoke / reactivate secret code
+  const handleToggleAccessCodeActive = async (code: AccessCodeRecord) => {
+    if (!user || !isCommandAdmin) return;
+    try {
+      const nextActive = !code.active;
+      const updatePayload: {
+        active: boolean;
+        maxUses?: number;
+        updatedAt: ReturnType<typeof serverTimestamp>;
+      } = {
+        active: nextActive,
+        updatedAt: serverTimestamp(),
+      };
+      if (nextActive && code.maxUses === 0) {
+        updatePayload.maxUses = code.usedCount >= 1 ? -1 : 1;
+      }
+      await updateDoc(doc(db, 'accessCodes', code.id), updatePayload);
+      void writeAuditLog({
+        accion: 'codigo_secreto_revocado',
+        entidad: 'codigo_secreto',
+        entidadId: code.id.slice(0, 16),
+        resumen: `${nextActive ? 'Reactivó' : 'Revocó'} código secreto "${code.label}" (${code.codeHint}).`,
+        severidad: 'sensible',
+      });
+      showNotice(
+        nextActive
+          ? `Código "${code.label}" reactivado.`
+          : `Código "${code.label}" revocado. Ya no permite nuevos ingresos.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `accessCodes/${code.id}`);
+    }
+  };
+
+  // Command Admin: delete secret code
+  const handleDeleteAccessCode = async (code: AccessCodeRecord) => {
+    if (!user || !isCommandAdmin) return;
+    try {
+      await deleteDoc(doc(db, 'accessCodes', code.id));
+      void writeAuditLog({
+        accion: 'codigo_secreto_revocado',
+        entidad: 'codigo_secreto',
+        entidadId: code.id.slice(0, 16),
+        resumen: `Eliminó código secreto "${code.label}" (${code.codeHint}).`,
+        severidad: 'sensible',
+      });
+      showNotice(`Código "${code.label}" eliminado.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `accessCodes/${code.id}`);
+    }
+  };
+
+  const openAuditModal = useCallback(
+    (initialTab?: AuditModalTab) => {
+      if (!isCommandAdmin) return;
+      setAuditModalInitialTab(initialTab);
+      setAuditModalOpen(true);
+    },
+    [isCommandAdmin]
+  );
+
+  // CRUD Handlers (all actions privilege-checked and automatically logged in immutable auditLogs)
+  const handleSaveCommission = async (
+    payload: CommissionFormPayload,
+    existingId?: string
+  ) => {
+    if (!user || !canOperateField) return;
+    if (existingId) {
+      const targetComm = commissions.find((c) => c.id === existingId);
+      if (targetComm && !canEditCatalogs && targetComm.ownerId !== user.uid) {
+        showNotice('Solo el creador de la comisión o un Supervisor/Administrador puede editarla.');
+        return;
+      }
+      try {
+        await updateDoc(doc(db, 'commissions', existingId), {
+          ...payload,
+          updatedAt: serverTimestamp(),
+        });
+        void writeAuditLog({
+          accion: 'editar',
+          entidad: 'commission',
+          entidadId: existingId,
+          resumen: `Editó comisión ${payload.codigo} (${payload.nombre}) · Sector: ${payload.sector} · Estado: ${COMMISSION_STATUS_LABELS[payload.estado]}.`,
+          severidad: 'normal',
+        });
+        showNotice(`Comisión ${payload.codigo} actualizada.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `commissions/${existingId}`);
+      }
+    } else {
+      const id = makeSafeId('com');
+      const startCoords = clampTrujilloCoords(payload.lat, payload.lng);
+      try {
+        await setDoc(doc(db, 'commissions', id), {
+          ...payload,
+          lat: startCoords.lat,
+          lng: startCoords.lng,
+          gpsTrail: [{ lat: startCoords.lat, lng: startCoords.lng, ts: Date.now() }],
+          autorizadaPor: (payload.autorizadaPor || myOfficerDisplayLabel).trim().slice(0, 120),
+          ownerId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        void writeAuditLog({
+          accion: 'crear',
+          entidad: 'commission',
+          entidadId: id,
+          resumen: `Desplegó comisión ${payload.codigo} (${payload.nombre}) · Jefe: ${payload.jefeGrado} ${payload.jefeNombre} · Sector: ${payload.sector}.`,
+          severidad: 'normal',
+        });
+        setSelectedCommissionId(id);
+        setLayers((prev) => ({ ...prev, commissions: true }));
+        setFocusTarget({ lat: startCoords.lat, lng: startCoords.lng, zoom: 13, seq: Date.now() });
+        showNotice(`Comisión ${payload.codigo} desplegada en el mapa.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `commissions/${id}`);
+      }
+    }
+  };
+
+  const handleDeleteCommission = async (comm: Commission) => {
+    if (!canDeleteRecords) return;
+    try {
+      await deleteDoc(doc(db, 'commissions', comm.id));
+      void writeAuditLog({
+        accion: 'eliminar',
+        entidad: 'commission',
+        entidadId: comm.id,
+        resumen: `Eliminó comisión ${comm.codigo} (${comm.nombre}) · Jefe: ${comm.jefeGrado} ${comm.jefeNombre} · Sector: ${comm.sector}.`,
+        severidad: 'alerta_mal_uso',
+      });
+      if (selectedCommissionId === comm.id) setSelectedCommissionId(null);
+      showNotice(`Comisión ${comm.codigo} eliminada.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `commissions/${comm.id}`);
+    }
+  };
+
+  const handleRelocateCommission = async (coords: { lat: number; lng: number }) => {
+    if (!user || !canOperateField || !selectedCommissionId) return;
+    const comm = commissions.find((c) => c.id === selectedCommissionId);
+    if (!comm || comm.estado === 'finalizada') return;
+    if (!canEditCatalogs && comm.ownerId !== user.uid) {
+      setMapMode('inspect');
+      showNotice('Solo el responsable de la comisión o un Supervisor/Administrador puede reubicarla.');
+      return;
+    }
+    const clamped = clampTrujilloCoords(coords.lat, coords.lng);
+    const nextTrail = appendGpsTrailPoint(comm.gpsTrail, clamped.lat, clamped.lng);
+    try {
+      await updateDoc(doc(db, 'commissions', comm.id), {
+        lat: clamped.lat,
+        lng: clamped.lng,
+        sector: comm.sector,
+        gpsTrail: nextTrail,
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'editar',
+        entidad: 'commission',
+        entidadId: comm.id,
+        resumen: `Reubicó en mapa la comisión ${comm.codigo} a ${formatCoords(clamped.lat, clamped.lng)}.`,
+        severidad: 'normal',
+      });
+      setMapMode('inspect');
+      showNotice(`Posición en tiempo real de ${comm.codigo} actualizada.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `commissions/${comm.id}`);
+    }
+  };
+
+  const handleConfirmSupportAlert = async (
+    comm: Commission,
+    activate: boolean,
+    motivo: string
+  ) => {
+    if (!user || !canOperateField) return;
+    if (!canEditCatalogs && comm.ownerId !== user.uid) {
+      showNotice('Solo el creador de la comisión o un Supervisor/Administrador puede activar/resolver el SOS.');
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'commissions', comm.id), {
+        alertaApoyo: activate,
+        motivoAlerta: activate ? motivo : '',
+        estado: activate ? 'apoyo_requerido' : 'en_curso',
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'alerta_sos',
+        entidad: 'commission',
+        entidadId: comm.id,
+        resumen: activate
+          ? `Activó ALERTA SOS / APOYO para ${comm.codigo} (${comm.sector}): ${motivo || 'Sin motivo especificado'}.`
+          : `Desactivó / resolvió alerta SOS para ${comm.codigo} (${comm.sector}).`,
+        severidad: 'sensible',
+      });
+      showNotice(
+        activate
+          ? `ALERTA DE APOYO activada para ${comm.codigo}.`
+          : `Alerta de apoyo resuelta para ${comm.codigo}.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `commissions/${comm.id}`);
+    }
+  };
+
+  const canUserFinalizeCommission = useCallback(
+    (comm: Commission): boolean => {
+      if (!user || !canOperateField || comm.estado === 'finalizada') return false;
+      if (canEditCatalogs || comm.ownerId === user.uid) return true;
+      const myCedula = (myOfficerProfile?.cedula || '').trim();
+      return Boolean(myCedula && myCedula === comm.jefeCedula.trim());
+    },
+    [user, canOperateField, canEditCatalogs, myOfficerProfile?.cedula]
+  );
+
+  const handleConfirmFinalizeCommission = async (
+    comm: Commission,
+    payload: FinalizeCommissionPayload
+  ) => {
+    if (!user || !canUserFinalizeCommission(comm)) {
+      throw new Error(
+        'Solo el Jefe de Comisión asignado, el creador o un Supervisor/Administrador puede finalizar esta comisión.'
+      );
+    }
+    try {
+      await updateDoc(doc(db, 'commissions', comm.id), {
+        estado: 'finalizada',
+        alertaApoyo: false,
+        motivoAlerta: '',
+        resultadoCategoria: payload.resultadoCategoria,
+        resultadoResumen: payload.resultadoResumen,
+        detenidosCount: payload.detenidosCount,
+        incautacionesResumen: payload.incautacionesResumen,
+        armamentoRetornadoConforme: payload.armamentoRetornadoConforme,
+        novedadArmamentoRetorno: payload.novedadArmamentoRetorno,
+        finalizadaPor: payload.finalizadaPor,
+        finalizadaPorUid: user.uid,
+        finalizadaAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      if (liveGpsCommissionId === comm.id) {
+        setLiveGpsCommissionId(null);
+      }
+      if (myLiveCommissionId === comm.id) {
+        setMyLiveCommissionId('');
+      }
+      const armamentoNote = payload.armamentoRetornadoConforme
+        ? 'Armamento/parque retornado conforme.'
+        : `NOVEDAD EN RETORNO DE ARMAMENTO: ${payload.novedadArmamentoRetorno}`;
+      void writeAuditLog({
+        accion: 'cambio_estado',
+        entidad: 'commission',
+        entidadId: comm.id,
+        resumen: `Finalizó comisión ${comm.codigo} (${COMMISSION_OUTCOME_LABELS[payload.resultadoCategoria]}): ${payload.resultadoResumen.slice(0, 120)} · ${armamentoNote}`,
+        severidad: payload.armamentoRetornadoConforme ? 'normal' : 'sensible',
+      });
+      showNotice(
+        `Comisión ${comm.codigo} finalizada con resultado y archivada en el Registro Histórico.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `commissions/${comm.id}`);
+      throw err;
+    }
+  };
+
+  const handleGiveCommissionVistoBueno = async (comm: Commission) => {
+    if (!user || !canEditCatalogs) {
+      showNotice('Solo un Supervisor o Administrador de Comando puede otorgar Visto Bueno.');
+      return;
+    }
+    if (comm.estado !== 'finalizada') {
+      showNotice('La comisión debe estar finalizada antes de recibir Visto Bueno.');
+      return;
+    }
+    try {
+      const signerLabel = myOfficerDisplayLabel.slice(0, 120);
+      await updateDoc(doc(db, 'commissions', comm.id), {
+        vistoBuenoPor: signerLabel,
+        vistoBuenoPorUid: user.uid,
+        vistoBuenoAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'cambio_estado',
+        entidad: 'commission',
+        entidadId: comm.id,
+        resumen: `Otorgó Visto Bueno (Recibido Conforme) a la comisión finalizada ${comm.codigo} (${comm.nombre}).`,
+        severidad: 'normal',
+      });
+      showNotice(`Visto Bueno de Comando registrado para ${comm.codigo}.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `commissions/${comm.id}`);
+    }
+  };
+
+  const handlePurgeDemoData = async () => {
+    if (!user || !isCommandAdmin) return;
+    const targets: Array<{ col: string; id: string }> = [
+      ...commissions.filter((c) => c.id.startsWith('seed_')).map((c) => ({ col: 'commissions', id: c.id })),
+      ...incidents.filter((i) => i.id.startsWith('seed_')).map((i) => ({ col: 'incidents', id: i.id })),
+      ...gangZones.filter((g) => g.id.startsWith('seed_')).map((g) => ({ col: 'gangZones', id: g.id })),
+      ...friendlyForces.filter((f) => f.id.startsWith('seed_')).map((f) => ({ col: 'friendlyForces', id: f.id })),
+      ...wantedRecords.filter((w) => w.id.startsWith('seed_')).map((w) => ({ col: 'wantedRecords', id: w.id })),
+    ];
+    if (targets.length === 0) {
+      showNotice('No existen datos de demostración pendientes por eliminar.');
+      return;
+    }
+    try {
+      for (let i = 0; i < targets.length; i += 400) {
+        const batch = writeBatch(db);
+        targets.slice(i, i + 400).forEach((t) => {
+          batch.delete(doc(db, t.col, t.id));
+        });
+        await batch.commit();
+      }
+      void writeAuditLog({
+        accion: 'eliminar',
+        entidad: 'sesion',
+        entidadId: 'seed_cleanup',
+        resumen: `Ejecutó limpieza administrativa de ${targets.length} registros de demostración iniciales (seed_*).`,
+        severidad: 'sensible',
+      });
+      showNotice(`Limpieza completada: ${targets.length} registros de demostración eliminados.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, 'seed_cleanup');
+    }
+  };
+
+  const canModifyIncident = useCallback(
+    (inc: Incident): boolean => {
+      if (!user) return false;
+      if (isCommandAdmin) return true;
+      if (!canOperateField || inc.estado === 'cerrada') return false;
+      return canEditCatalogs || inc.ownerId === user.uid;
+    },
+    [user, isCommandAdmin, canOperateField, canEditCatalogs]
+  );
+
+  const handleSaveIncident = async (
+    payload: IncidentFormPayload,
+    existingIncident?: Incident | null
+  ) => {
+    if (!user) return;
+
+    const isHighImpact =
+      payload.severidad === 'critica' ||
+      isViolentIncidentType(payload.tipo) ||
+      isPublicOrderIncidentType(payload.tipo) ||
+      (payload.fallecidos ?? 0) > 0;
+    const extraMeta = [
+      payload.cuadrantePaz ? `Cuadrante ${payload.cuadrantePaz}` : '',
+      payload.viaAfectada ? `Vía: ${payload.viaAfectada}` : '',
+      payload.pasoHabilitado ? ROAD_ACCESS_STATUS_LABELS[payload.pasoHabilitado] : '',
+      payload.servicioPublico ? `Servicio: ${payload.servicioPublico}` : '',
+      (payload.personasConcentradas ?? 0) > 0 ? `~${payload.personasConcentradas} pers.` : '',
+      (payload.fallecidos ?? 0) > 0 ? `Fallecidos: ${payload.fallecidos}` : '',
+      (payload.lesionados ?? 0) > 0 ? `Lesionados: ${payload.lesionados}` : '',
+      payload.drogaTipo
+        ? `Droga: ${payload.drogaTipo}${payload.drogaPeso ? ` (${payload.drogaPeso}${payload.drogaUnidad || 'g'})` : ''}`
+        : '',
+      payload.armaMarca || payload.armaCalibre
+        ? `Arma: ${[payload.armaTipo, payload.armaMarca, payload.armaCalibre].filter(Boolean).join(' ')}${payload.armaConMunicion ? ` · ${payload.armaCantidadMunicion ?? 0} cart.` : ' · Sin munición'}`
+        : '',
+      payload.solicitadoTribunal
+        ? `Solicitado: ${payload.solicitadoCedula || payload.solicitadoNombre || ''} (${payload.solicitadoTribunal})`
+        : '',
+      (payload.detenidosCount ?? 0) > 0 ? `Aprehendidos: ${payload.detenidosCount}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    if (existingIncident) {
+      if (!canModifyIncident(existingIncident)) {
+        throw new Error(
+          existingIncident.estado === 'cerrada'
+            ? 'Esta novedad ya está cerrada; solo el Administrador puede modificar registros cerrados.'
+            : 'Solo el creador de la novedad o un Supervisor/Administrador puede modificarla.'
+        );
+      }
+
+      const optionalKeys: (keyof IncidentFormPayload)[] = [
+        'parroquia',
+        'fallecidos',
+        'lesionados',
+        'vehiculosInvolucrados',
+        'causaProbable',
+        'viaAfectada',
+        'placasInvolucradas',
+        'servicioPublico',
+        'personasConcentradas',
+        'pasoHabilitado',
+        'detenidosCount',
+        'drogaTipo',
+        'drogaPresentacion',
+        'drogaPeso',
+        'drogaUnidad',
+        'drogaCantidad',
+        'armaTipo',
+        'armaMarca',
+        'armaCalibre',
+        'armaSerial',
+        'armaConMunicion',
+        'armaCantidadMunicion',
+        'solicitadoNombre',
+        'solicitadoCedula',
+        'solicitadoTribunal',
+        'solicitadoCausa',
+        'solicitadoFechaOrden',
+        'vehiculoDetalle',
+        'bienesAfectados',
+      ];
+
+      const updateData: Record<string, unknown> = {
+        titulo: payload.titulo,
+        tipo: payload.tipo,
+        severidad: payload.severidad,
+        modalidad: payload.modalidad,
+        sector: payload.sector,
+        municipio: payload.municipio,
+        cuadrantePaz: payload.cuadrantePaz ?? '',
+        descripcion: payload.descripcion,
+        commissionId: payload.commissionId,
+        reportadoPor: payload.reportadoPor,
+        lat: payload.lat,
+        lng: payload.lng,
+        estado: payload.estado,
+        fotoDataUrl: payload.fotoDataUrl ?? '',
+        fotoCoordenadas: payload.fotoCoordenadas ?? '',
+        updatedAt: serverTimestamp(),
+      };
+
+      for (const key of optionalKeys) {
+        if (payload[key] !== undefined) {
+          updateData[key] = payload[key];
+        } else if (existingIncident[key] !== undefined) {
+          updateData[key] = deleteField();
+        }
+      }
+
+      try {
+        await updateDoc(doc(db, 'incidents', existingIncident.id), updateData);
+        const auditResumen = `Modificó novedad "${payload.titulo}" (${INCIDENT_TYPE_LABELS[payload.tipo]}) en ${payload.municipio} · ${payload.sector}${extraMeta ? ` (${extraMeta})` : ''}.`.slice(
+          0,
+          300
+        );
+        void writeAuditLog({
+          accion: 'editar',
+          entidad: 'incident',
+          entidadId: existingIncident.id,
+          resumen: auditResumen,
+          severidad: 'sensible',
+        });
+        setFocusTarget({ lat: payload.lat, lng: payload.lng, zoom: 14, seq: Date.now() });
+        showNotice(`Novedad "${payload.titulo}" modificada y actualizada correctamente.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `incidents/${existingIncident.id}`);
+      }
+      return;
+    }
+
+    if (!canOperateField) return;
+    const id = makeSafeId('inc');
+    try {
+      await setDoc(doc(db, 'incidents', id), {
+        ...payload,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      const auditResumen = `Registró novedad "${payload.titulo}" (${INCIDENT_TYPE_LABELS[payload.tipo]}) en ${payload.municipio} · ${payload.sector}${extraMeta ? ` (${extraMeta})` : ''}.`.slice(
+        0,
+        300
+      );
+      void writeAuditLog({
+        accion: 'crear',
+        entidad: 'incident',
+        entidadId: id,
+        resumen: auditResumen,
+        severidad: isHighImpact ? 'sensible' : 'normal',
+      });
+      setMapMode('inspect');
+      setLayers((prev) => ({ ...prev, incidents: true, heatmap: true }));
+      setActiveTab('mapa');
+      setMobileMapPane('mapa');
+      setRecentHeatmapBurst({
+        id,
+        lat: payload.lat,
+        lng: payload.lng,
+        startedAt: Date.now(),
+        incident: {
+          ...payload,
+          id,
+          ownerId: user.uid,
+        },
+      });
+      setFocusTarget({ lat: payload.lat, lng: payload.lng, zoom: 13, seq: Date.now() });
+      showNotice(`Novedad "${payload.titulo}" registrada y georreferenciada.`);
+      if (isPublicOrderIncidentType(payload.tipo)) {
+        setPublicOrderReportModal({
+          incident: {
+            ...payload,
+            id,
+            ownerId: user.uid,
+          },
+          phase: 'en_proceso',
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `incidents/${id}`);
+    }
+  };
+
+  const handleStartEditIncident = useCallback(
+    (inc: Incident) => {
+      const latest = incidents.find((item) => item.id === inc.id) ?? inc;
+      if (!canModifyIncident(latest)) {
+        showNotice(
+          latest.estado === 'cerrada'
+            ? 'Esta novedad ya está cerrada; solo el Administrador puede modificarla.'
+            : 'Solo el creador de la novedad o un Supervisor/Administrador puede modificarla.'
+        );
+        return;
+      }
+      setIncidentModal({
+        open: true,
+        coords: { lat: latest.lat, lng: latest.lng },
+        commissionId: latest.commissionId,
+        editing: latest,
+      });
+    },
+    [incidents, canModifyIncident, showNotice]
+  );
+
+  const handleStartRelocateIncident = useCallback(
+    (inc: Incident) => {
+      const latest = incidents.find((item) => item.id === inc.id) ?? inc;
+      if (!canModifyIncident(latest)) {
+        showNotice(
+          latest.estado === 'cerrada'
+            ? 'Esta novedad ya está cerrada; solo el Administrador puede reubicarla.'
+            : 'Solo el creador de la novedad o un Supervisor/Administrador puede reubicarla.'
+        );
+        return;
+      }
+      setLayers((prev) => ({ ...prev, incidents: true }));
+      setRelocatingUnit(null);
+      setRelocatingIncident(latest);
+      setActiveTab('mapa');
+      setMobileMapPane('mapa');
+      setMapMode('relocate_incident');
+      setFocusTarget({ lat: latest.lat, lng: latest.lng, zoom: 14, seq: Date.now() });
+      showNotice(
+        `Toca en el mapa el punto exacto para reubicar la novedad "${latest.titulo}".`
+      );
+    },
+    [incidents, canModifyIncident, showNotice]
+  );
+
+  const handleRelocateIncidentCoords = async (coords: { lat: number; lng: number }) => {
+    if (!user || !relocatingIncident) return;
+    const target =
+      incidents.find((item) => item.id === relocatingIncident.id) ?? relocatingIncident;
+    if (!canModifyIncident(target)) {
+      setRelocatingIncident(null);
+      setMapMode('inspect');
+      return;
+    }
+
+    const detectedMun = findTrujilloMunicipalityAtCoords(coords.lat, coords.lng);
+    const nearestQ = findNearestCuadrante(coords.lat, coords.lng);
+    const nextCuadrante =
+      nearestQ?.cuadrante && nearestQ.distanceKm <= 30
+        ? nearestQ.cuadrante.codigo
+        : target.cuadrantePaz;
+    const nextMunicipio = detectedMun?.nombre ?? target.municipio;
+
+    try {
+      await updateDoc(doc(db, 'incidents', target.id), {
+        lat: coords.lat,
+        lng: coords.lng,
+        municipio: nextMunicipio,
+        ...(nextCuadrante ? { cuadrantePaz: nextCuadrante } : {}),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'editar',
+        entidad: 'incident',
+        entidadId: target.id,
+        resumen: `Reubicó en mapa novedad "${target.titulo}" de (${formatCoords(target.lat, target.lng)}) a (${formatCoords(coords.lat, coords.lng)}) · ${nextMunicipio}${nextCuadrante ? ` (${nextCuadrante})` : ''}.`.slice(
+          0,
+          300
+        ),
+        severidad: 'sensible',
+      });
+      setRelocatingIncident(null);
+      setMapMode('inspect');
+      setFocusTarget({ lat: coords.lat, lng: coords.lng, zoom: 14, seq: Date.now() });
+      showNotice(
+        `Novedad "${target.titulo}" reubicada en ${nextMunicipio}${nextCuadrante ? ` (${nextCuadrante})` : ''} · ${formatCoords(coords.lat, coords.lng)}.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `incidents/${target.id}`);
+    }
+  };
+
+  const handleUpdateIncidentStatus = async (inc: Incident, estado: IncidentStatus) => {
+    if (!user || !canOperateField) return;
+    if (!canEditCatalogs && inc.ownerId !== user.uid) {
+      showNotice('Solo el creador de la novedad o un Supervisor/Administrador puede cambiar su estado.');
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'incidents', inc.id), {
+        estado,
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'cambio_estado',
+        entidad: 'incident',
+        entidadId: inc.id,
+        resumen: `Cambió estado de novedad "${inc.titulo}" (${inc.sector}) a "${estado}".`,
+        severidad: 'sensible',
+      });
+      if (isPublicOrderIncidentType(inc.tipo) && estado === 'cerrada') {
+        setPublicOrderReportModal({
+          incident: { ...inc, estado: 'cerrada' },
+          phase: 'finalizo',
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `incidents/${inc.id}`);
+    }
+  };
+
+  const handleMarkPublicOrderCleared = async (inc: Incident) => {
+    if (!user || !canOperateField) return;
+    if (!canEditCatalogs && inc.ownerId !== user.uid) {
+      showNotice('Solo el creador de la alerta o un Supervisor/Administrador puede marcar la vía despejada.');
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'incidents', inc.id), {
+        estado: 'cerrada',
+        pasoHabilitado: 'via_libre',
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'cambio_estado',
+        entidad: 'incident',
+        entidadId: inc.id,
+        resumen: `Marcó vía despejada y cerró alerta de orden público "${inc.titulo}" (${inc.municipio} · ${inc.viaAfectada || inc.sector}).`,
+        severidad: 'sensible',
+      });
+      showNotice(`Alerta "${inc.titulo}" marcada como vía despejada.`);
+      setPublicOrderReportModal({
+        incident: {
+          ...inc,
+          estado: 'cerrada',
+          pasoHabilitado: 'via_libre',
+        },
+        phase: 'finalizo',
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `incidents/${inc.id}`);
+    }
+  };
+
+  const handleDeleteIncident = async (inc: Incident) => {
+    if (!canDeleteRecords) return;
+    try {
+      await deleteDoc(doc(db, 'incidents', inc.id));
+      if (relocatingIncident?.id === inc.id) {
+        setRelocatingIncident(null);
+        setMapMode('inspect');
+      }
+      void writeAuditLog({
+        accion: 'eliminar',
+        entidad: 'incident',
+        entidadId: inc.id,
+        resumen: `Eliminó novedad "${inc.titulo}" (${INCIDENT_TYPE_LABELS[inc.tipo]}) de ${inc.municipio} · ${inc.sector}.`,
+        severidad: 'alerta_mal_uso',
+      });
+      showNotice('Novedad eliminada del mapa de criminalidad.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `incidents/${inc.id}`);
+    }
+  };
+
+  const handleSavePatrolPoint = async (payload: PatrolPointFormPayload) => {
+    if (!user || !canOperateField) return;
+    const id = makeSafeId('pat');
+    try {
+      await setDoc(doc(db, 'patrolPoints', id), {
+        ...payload,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'crear',
+        entidad: 'patrolPoint',
+        entidadId: id,
+        resumen: `Registró punto patrullado "${payload.titulo}"${payload.cuadrantePaz ? ` (${payload.cuadrantePaz})` : ''} en ${payload.municipio} · ${payload.sector}.`,
+        severidad: 'normal',
+      });
+      setMapMode('inspect');
+      setLayers((prev) => ({ ...prev, patrolPoints: true }));
+      setFocusTarget({ lat: payload.lat, lng: payload.lng, zoom: 14, seq: Date.now() });
+      showNotice(
+        `Punto patrullado "${payload.titulo}"${payload.cuadrantePaz ? ` (${payload.cuadrantePaz})` : ''} registrado en el mapa.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `patrolPoints/${id}`);
+    }
+  };
+
+  const handleDeletePatrolPoint = async (pt: PatrolPoint) => {
+    if (!canDeleteRecords) return;
+    try {
+      await deleteDoc(doc(db, 'patrolPoints', pt.id));
+      void writeAuditLog({
+        accion: 'eliminar',
+        entidad: 'patrolPoint',
+        entidadId: pt.id,
+        resumen: `Eliminó punto patrullado "${pt.titulo}" (${pt.municipio} · ${pt.sector}).`,
+        severidad: 'alerta_mal_uso',
+      });
+      showNotice('Punto patrullado eliminado.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `patrolPoints/${pt.id}`);
+    }
+  };
+
+  const handleSaveGangZone = async (payload: GangFormPayload, existingId?: string) => {
+    if (!user || !canOperateField) return;
+    if (existingId) {
+      const target = gangZones.find((z) => z.id === existingId);
+      if (!target || (!canEditCatalogs && target.ownerId !== user.uid)) return;
+      try {
+        await updateDoc(doc(db, 'gangZones', existingId), {
+          ...payload,
+          updatedAt: serverTimestamp(),
+        });
+        void writeAuditLog({
+          accion: 'editar',
+          entidad: 'gangZone',
+          entidadId: existingId,
+          resumen: `Editó zona de amenaza "${payload.nombre}" (${payload.sector}) · Amenaza: ${payload.nivelAmenaza}.`,
+          severidad: 'normal',
+        });
+        showNotice(`Zona de amenaza "${payload.nombre}" actualizada para todos los usuarios.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `gangZones/${existingId}`);
+      }
+      return;
+    }
+
+    const id = makeSafeId('gz');
+    try {
+      await setDoc(doc(db, 'gangZones', id), {
+        ...payload,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'crear',
+        entidad: 'gangZone',
+        entidadId: id,
+        resumen: `Registró zona de amenaza "${payload.nombre}" (${payload.sector}) · Amenaza: ${payload.nivelAmenaza}.`,
+        severidad: 'normal',
+      });
+      showNotice(`Zona de amenaza "${payload.nombre}" registrada y visible para todos los usuarios.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `gangZones/${id}`);
+    }
+  };
+
+  const handleToggleGangActive = async (zone: GangZone) => {
+    if (!user || !canOperateField) return;
+    if (!canEditCatalogs && zone.ownerId !== user.uid) return;
+    try {
+      await updateDoc(doc(db, 'gangZones', zone.id), {
+        activa: !zone.activa,
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'cambio_estado',
+        entidad: 'gangZone',
+        entidadId: zone.id,
+        resumen: `${zone.activa ? 'Desactivó' : 'Activó'} zona de amenaza "${zone.nombre}" (${zone.sector}).`,
+        severidad: 'sensible',
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `gangZones/${zone.id}`);
+    }
+  };
+
+  const handleDeleteGangZone = async (zone: GangZone) => {
+    if (!user || !canEditCatalogs) return;
+    if (!isCommandAdmin && zone.ownerId !== user.uid) return;
+    try {
+      await deleteDoc(doc(db, 'gangZones', zone.id));
+      void writeAuditLog({
+        accion: 'eliminar',
+        entidad: 'gangZone',
+        entidadId: zone.id,
+        resumen: `Eliminó zona de amenaza "${zone.nombre}" (${zone.sector}).`,
+        severidad: 'alerta_mal_uso',
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `gangZones/${zone.id}`);
+    }
+  };
+
+  const handleSaveFriendlyForce = async (
+    payload: FriendlyForceFormPayload,
+    existingId?: string
+  ) => {
+    if (!user || !canOperateField) return;
+    if (existingId) {
+      const persistedTarget = friendlyForces.find((f) => f.id === existingId);
+      const effectiveTarget = effectiveFriendlyForces.find((f) => f.id === existingId);
+      if (!effectiveTarget || (!canEditCatalogs && effectiveTarget.ownerId !== user.uid)) return;
+      try {
+        if (persistedTarget) {
+          await updateDoc(doc(db, 'friendlyForces', existingId), {
+            ...payload,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(doc(db, 'friendlyForces', existingId), {
+            ...payload,
+            ownerId: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        void writeAuditLog({
+          accion: 'editar',
+          entidad: 'friendlyForce',
+          entidadId: existingId,
+          resumen: `Editó organismo "${payload.nombre}" (${payload.organismo}) en ${payload.sector}.`,
+          severidad: 'normal',
+        });
+        showNotice(`Organismo "${payload.nombre}" actualizado para todos los usuarios.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `friendlyForces/${existingId}`);
+      }
+      return;
+    }
+
+    const id = makeSafeId('ff');
+    try {
+      await setDoc(doc(db, 'friendlyForces', id), {
+        ...payload,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'crear',
+        entidad: 'friendlyForce',
+        entidadId: id,
+        resumen: `Registró organismo "${payload.nombre}" (${payload.organismo}) en ${payload.sector}.`,
+        severidad: 'normal',
+      });
+      showNotice(`Organismo "${payload.nombre}" registrado y visible para todos los usuarios.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `friendlyForces/${id}`);
+    }
+  };
+
+  const handleToggleForceAvailable = async (force: FriendlyForce) => {
+    if (!user || !canOperateField) return;
+    if (!canEditCatalogs && force.ownerId !== user.uid) return;
+    const isPersisted = friendlyForces.some((f) => f.id === force.id);
+    try {
+      if (isPersisted) {
+        await updateDoc(doc(db, 'friendlyForces', force.id), {
+          disponible: !force.disponible,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const { id, createdAt: _c, updatedAt: _u, ...fields } = force;
+        await setDoc(doc(db, 'friendlyForces', id), {
+          ...fields,
+          ownerId: user.uid,
+          disponible: !force.disponible,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      void writeAuditLog({
+        accion: 'cambio_estado',
+        entidad: 'friendlyForce',
+        entidadId: force.id,
+        resumen: `Marcó organismo "${force.nombre}" como ${force.disponible ? 'no disponible' : 'disponible'}.`,
+        severidad: 'normal',
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `friendlyForces/${force.id}`);
+    }
+  };
+
+  const handleDeleteFriendlyForce = async (force: FriendlyForce) => {
+    if (!user || !canEditCatalogs) return;
+    if (!isCommandAdmin && force.ownerId !== user.uid) return;
+    try {
+      await deleteDoc(doc(db, 'friendlyForces', force.id));
+      void writeAuditLog({
+        accion: 'eliminar',
+        entidad: 'friendlyForce',
+        entidadId: force.id,
+        resumen: `Eliminó fuerza amiga "${force.nombre}" (${force.organismo} · ${force.sector}).`,
+        severidad: 'alerta_mal_uso',
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `friendlyForces/${force.id}`);
+    }
+  };
+
+  const handleSaveVerificationLog = async (payload: VerificationLogFormPayload) => {
+    if (!user || !canOperateField) return;
+    const id = makeSafeId('ver');
+    try {
+      await setDoc(doc(db, 'verificationLogs', id), {
+        ...payload,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'crear',
+        entidad: 'verificationLog',
+        entidadId: id,
+        resumen: `Verificó ${payload.tipo} ${payload.identificador} (${payload.nombreDescripcion}) · Resultado: ${payload.resultado} · Sector: ${payload.sector}.`,
+        severidad:
+          payload.resultado === 'solicitado' || payload.resultado === 'retenido'
+            ? 'sensible'
+            : 'normal',
+      });
+      showNotice(
+        `Verificación de ${payload.identificador} guardada en la Base de Datos de Verificados.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `verificationLogs/${id}`);
+      throw err;
+    }
+  };
+
+  const handleUpdateVerificationResult = async (
+    log: VerificationLog,
+    resultado: VerificationResult
+  ) => {
+    if (!user || !canOperateField) return;
+    if (!canEditCatalogs && log.ownerId !== user.uid) {
+      showNotice('Solo el creador del registro o un Supervisor/Administrador puede modificar el resultado.');
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'verificationLogs', log.id), {
+        resultado,
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'cambio_estado',
+        entidad: 'verificationLog',
+        entidadId: log.id,
+        resumen: `Modificó resultado de verificación de ${log.identificador} (${log.nombreDescripcion}) de "${log.resultado}" a "${resultado}".`,
+        severidad: 'sensible',
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `verificationLogs/${log.id}`);
+    }
+  };
+
+  const handleDeleteVerificationLog = async (log: VerificationLog) => {
+    if (!canDeleteRecords) return;
+    try {
+      await deleteDoc(doc(db, 'verificationLogs', log.id));
+      void writeAuditLog({
+        accion: 'eliminar',
+        entidad: 'verificationLog',
+        entidadId: log.id,
+        resumen: `Eliminó registro de verificación de ${log.tipo} ${log.identificador} (${log.nombreDescripcion} · Resultado: ${log.resultado}).`,
+        severidad: 'alerta_mal_uso',
+      });
+      showNotice(`Registro de verificación ${log.identificador} eliminado.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `verificationLogs/${log.id}`);
+    }
+  };
+
+  const handleSaveWantedRecord = async (payload: WantedRecordFormPayload) => {
+    if (!user || !canEditCatalogs) return;
+    const id = makeSafeId('wnt');
+    try {
+      await setDoc(doc(db, 'wantedRecords', id), {
+        ...payload,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'crear',
+        entidad: 'wantedRecord',
+        entidadId: id,
+        resumen: `Cargó orden judicial de solicitado (${payload.tipo}) ${payload.identificador} — ${payload.nombreDescripcion} · Delito: ${payload.delito}.`,
+        severidad: 'sensible',
+      });
+      showNotice(`Orden judicial para ${payload.identificador} cargada en la base de solicitados.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `wantedRecords/${id}`);
+      throw err;
+    }
+  };
+
+  const handleToggleWantedStatus = async (record: WantedRecord) => {
+    if (!canEditCatalogs) return;
+    const nextEstado =
+      record.estado === 'solicitado' ? 'capturado_recuperado' : 'solicitado';
+    try {
+      await updateDoc(doc(db, 'wantedRecords', record.id), {
+        estado: nextEstado,
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'cambio_estado',
+        entidad: 'wantedRecord',
+        entidadId: record.id,
+        resumen:
+          nextEstado === 'capturado_recuperado'
+            ? `Marcó orden judicial ${record.identificador} (${record.nombreDescripcion}) como capturado / recuperado.`
+            : `Reactivó orden judicial de solicitado para ${record.identificador} (${record.nombreDescripcion}).`,
+        severidad: 'sensible',
+      });
+      showNotice(
+        nextEstado === 'capturado_recuperado'
+          ? `${record.identificador} marcado como capturado / recuperado.`
+          : `Orden judicial reactivada para ${record.identificador}.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `wantedRecords/${record.id}`);
+    }
+  };
+
+  const handleDeleteWantedRecord = async (record: WantedRecord) => {
+    if (!canEditCatalogs) return;
+    try {
+      await deleteDoc(doc(db, 'wantedRecords', record.id));
+      void writeAuditLog({
+        accion: 'eliminar',
+        entidad: 'wantedRecord',
+        entidadId: record.id,
+        resumen: `Eliminó orden judicial de solicitado ${record.identificador} (${record.nombreDescripcion} · Exp. ${record.expediente}).`,
+        severidad: 'alerta_mal_uso',
+      });
+      showNotice(`Registro de solicitado ${record.identificador} eliminado.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `wantedRecords/${record.id}`);
+    }
+  };
+
+  // SSC Falcón & Polifalcón Organic Units CRUD (shared across all authorized users)
+  const handleSaveZoneUnit = async (
+    values: ZoneUnitFormValues,
+    editingId?: string
+  ) => {
+    if (!user || !canOperateField) return;
+    const existingTarget = editingId
+      ? zoneUnits.find((u) => u.id === editingId)
+      : undefined;
+    const isExistingRealDoc = Boolean(
+      editingId &&
+        !editingId.startsWith('cz23_ref_') &&
+        !editingId.startsWith('ssc_falcon_ref_') &&
+        existingTarget
+    );
+    if (isExistingRealDoc && editingId && existingTarget) {
+      if (!canEditCatalogs && existingTarget.ownerId !== user.uid) return;
+      try {
+        await updateDoc(doc(db, 'zoneUnits', editingId), {
+          ...values,
+          updatedAt: serverTimestamp(),
+        });
+        void writeAuditLog({
+          accion: 'editar',
+          entidad: 'zoneUnit',
+          entidadId: editingId,
+          resumen: `Editó unidad orgánica ${values.codigo} (${values.nombre}) · ${getDestacamentoMeta(values.destacamento).shortLabel} · ${ZONE_UNIT_LEVEL_LABELS[values.nivel]}.`,
+          severidad: 'normal',
+        });
+        showNotice(`Unidad ${values.codigo} actualizada para toda la SSC Falcón.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `zoneUnits/${editingId}`);
+        throw err;
+      }
+      return;
+    }
+
+    const id =
+      editingId === 'ssc_falcon_ref_vial_hq'
+        ? 'seed_ssc_falcon_vial_hq'
+        : makeSafeId('sscf');
+    try {
+      await setDoc(doc(db, 'zoneUnits', id), {
+        ...values,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'crear',
+        entidad: 'zoneUnit',
+        entidadId: id,
+        resumen: `Registró unidad orgánica ${values.codigo} (${values.nombre}) · ${getDestacamentoMeta(values.destacamento).shortLabel} · ${values.municipio}.`,
+        severidad: 'normal',
+      });
+      setFocusTarget({ lat: values.lat, lng: values.lng, zoom: 14, seq: Date.now() });
+      showNotice(`Unidad ${values.codigo} registrada y visible para todos los usuarios.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `zoneUnits/${id}`);
+      throw err;
+    }
+  };
+
+  const handleChangeZoneUnitStatus = async (
+    unit: ZoneUnit,
+    nextStatus: ZoneUnitStatus
+  ) => {
+    if (!user || !canOperateField) return;
+    if (unit.id.startsWith('cz23_ref_') || unit.id.startsWith('ssc_falcon_ref_')) {
+      showNotice('Sincronizando estructura inicial de SSC Falcón / Polifalcón, intenta en unos segundos.');
+      return;
+    }
+    if (!canEditCatalogs && unit.ownerId !== user.uid) return;
+    try {
+      await updateDoc(doc(db, 'zoneUnits', unit.id), {
+        estadoOperativo: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'cambio_estado',
+        entidad: 'zoneUnit',
+        entidadId: unit.id,
+        resumen: `Cambió estado de ${unit.codigo} (${unit.nombre}) a "${ZONE_UNIT_STATUS_LABELS[nextStatus]}".`,
+        severidad: nextStatus === 'alerta' ? 'sensible' : 'normal',
+      });
+      showNotice(`${unit.codigo} marcado como ${ZONE_UNIT_STATUS_LABELS[nextStatus]}.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `zoneUnits/${unit.id}`);
+    }
+  };
+
+  const handleDeleteZoneUnit = async (unit: ZoneUnit) => {
+    if (!user || !canEditCatalogs) return;
+    if (unit.id.startsWith('cz23_ref_') || unit.id.startsWith('ssc_falcon_ref_')) return;
+    if (!isCommandAdmin && unit.ownerId !== user.uid) return;
+    try {
+      await deleteDoc(doc(db, 'zoneUnits', unit.id));
+      void writeAuditLog({
+        accion: 'eliminar',
+        entidad: 'zoneUnit',
+        entidadId: unit.id,
+        resumen: `Eliminó unidad orgánica ${unit.codigo} (${unit.nombre}) de ${getDestacamentoMeta(unit.destacamento).shortLabel}.`,
+        severidad: 'alerta_mal_uso',
+      });
+      if (relocatingUnit?.id === unit.id) {
+        setRelocatingUnit(null);
+        setMapMode('inspect');
+      }
+      showNotice(`Unidad ${unit.codigo} eliminada del despliegue orgánico.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `zoneUnits/${unit.id}`);
+    }
+  };
+
+  const handleRequestDeleteZoneUnit = useCallback(
+    (unit: ZoneUnit) => {
+      if (
+        !user ||
+        unit.id.startsWith('cz23_ref_') ||
+        unit.id.startsWith('ssc_falcon_ref_') ||
+        unit.nivel === 'comando_zona'
+      ) {
+        return;
+      }
+      if (!isCommandAdmin && !(canEditCatalogs && unit.ownerId === user.uid)) {
+        showNotice('Solo el Administrador o el creador (Supervisor) puede eliminar esta unidad.');
+        return;
+      }
+      setDeleteUnitCandidate(unit);
+    },
+    [user, isCommandAdmin, canEditCatalogs, showNotice]
+  );
+
+  const handleStartRelocateZoneUnit = useCallback(
+    (unit: ZoneUnit) => {
+      if (!user || !canOperateField) return;
+      if (unit.id.startsWith('cz23_ref_') || unit.id.startsWith('ssc_falcon_ref_')) {
+        showNotice('Sincronizando estructura inicial de SSC Falcón / Polifalcón, intenta en unos segundos.');
+        return;
+      }
+      if (!canEditCatalogs && unit.ownerId !== user.uid) {
+        showNotice('Solo el creador o un Supervisor/Administrador puede reubicar esta unidad.');
+        return;
+      }
+      setLayers((prev) => ({ ...prev, zoneUnits: true }));
+      setRelocatingUnit(unit);
+      setActiveTab('mapa');
+      setMobileMapPane('mapa');
+      setMapMode('relocate_unit');
+      setFocusTarget({ lat: unit.lat, lng: unit.lng, zoom: 13, seq: Date.now() });
+      showNotice(`Toca en el mapa la nueva ubicación para ${unit.codigo} (${unit.nombre}).`);
+    },
+    [user, canOperateField, canEditCatalogs, showNotice]
+  );
+
+  const handleRelocateZoneUnitCoords = async (coords: { lat: number; lng: number }) => {
+    if (!user || !canOperateField || !relocatingUnit) return;
+    const target = zoneUnits.find((u) => u.id === relocatingUnit.id) ?? relocatingUnit;
+    if (target.id.startsWith('cz23_ref_') || target.id.startsWith('ssc_falcon_ref_')) return;
+    if (!canEditCatalogs && target.ownerId !== user.uid) {
+      setRelocatingUnit(null);
+      setMapMode('inspect');
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'zoneUnits', target.id), {
+        lat: coords.lat,
+        lng: coords.lng,
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'editar',
+        entidad: 'zoneUnit',
+        entidadId: target.id,
+        resumen: `Reubicó en mapa ${target.codigo} (${target.nombre}) a ${formatCoords(coords.lat, coords.lng)}.`,
+        severidad: 'normal',
+      });
+      setRelocatingUnit(null);
+      setMapMode('inspect');
+      setFocusTarget({ lat: coords.lat, lng: coords.lng, zoom: 14, seq: Date.now() });
+      showNotice(`${target.codigo} (${target.nombre}) reubicada y actualizada para toda la SSC Falcón.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `zoneUnits/${target.id}`);
+    }
+  };
+
+  const handleLocateZoneUnitOnMap = useCallback((unit: ZoneUnit) => {
+    setLayers((prev) => ({ ...prev, zoneUnits: true }));
+    setActiveTab('mapa');
+    setMobileMapPane('mapa');
+    setFocusTarget({ lat: unit.lat, lng: unit.lng, zoom: 14, seq: Date.now() });
+  }, []);
+
+  const handleDeployCommissionFromUnit = useCallback(
+    (unit: ZoneUnit) => {
+      if (!canOperateField) return;
+      setCommissionModal({ open: true, editing: null, prefillUnit: unit });
+    },
+    [canOperateField]
+  );
+
+  const handleCreateShiftHandover = async (payload: ShiftHandoverCreatePayload) => {
+    if (!user || !canOperateField) return;
+    const id = makeSafeId('relevo');
+    try {
+      await setDoc(doc(db, 'shiftHandovers', id), {
+        ownerId: user.uid,
+        destacamento: payload.destacamento,
+        turno: payload.turno,
+        oficialSaliente: payload.oficialSaliente.trim().slice(0, 120),
+        oficialSalienteCedula: payload.oficialSalienteCedula.trim().slice(0, 24),
+        oficialEntrante: payload.oficialEntrante.trim().slice(0, 120),
+        oficialEntranteCedula: payload.oficialEntranteCedula.trim().slice(0, 24),
+        comisionesActivasCount: Math.max(0, Math.min(500, Math.round(payload.comisionesActivasCount))),
+        comisionesActivasResumen: payload.comisionesActivasResumen.trim().slice(0, 1200),
+        efectivosEnCampo: Math.max(0, Math.min(5000, Math.round(payload.efectivosEnCampo))),
+        armasEnCampo: Math.max(0, Math.min(5000, Math.round(payload.armasEnCampo))),
+        novedadesAbiertasCount: Math.max(0, Math.min(2000, Math.round(payload.novedadesAbiertasCount))),
+        armamentoNovedadCount: Math.max(0, Math.min(500, Math.round(payload.armamentoNovedadCount))),
+        observacionesRelevo: payload.observacionesRelevo.trim().slice(0, 1000),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'crear',
+        entidad: 'shiftHandover',
+        entidadId: id,
+        resumen: `Registró entrega de guardia (${payload.destacamento} · ${payload.turno}) saliente: ${payload.oficialSaliente.slice(0, 45)} -> entrante: ${payload.oficialEntrante.slice(0, 45)}.`,
+        severidad: 'normal',
+      });
+      showNotice(`Acta de entrega de guardia (${payload.destacamento}) registrada en el libro digital.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `shiftHandovers/${id}`);
+      throw err;
+    }
+  };
+
+  const handleReceiveShiftHandover = async (handover: ShiftHandover) => {
+    if (!user || !canOperateField || handover.recibidoPorUid) return;
+    try {
+      await updateDoc(doc(db, 'shiftHandovers', handover.id), {
+        recibidoPor: myOfficerDisplayLabel.slice(0, 120),
+        recibidoPorUid: user.uid,
+        recibidoAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'cambio_estado',
+        entidad: 'shiftHandover',
+        entidadId: handover.id,
+        resumen: `Firmó recepción conforme de guardia (${handover.destacamento} · ${handover.turno}) entregada por ${handover.oficialSaliente.slice(0, 50)}.`,
+        severidad: 'normal',
+      });
+      showNotice(`Recepción de guardia (${handover.destacamento}) firmada conforme.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `shiftHandovers/${handover.id}`);
+      throw err;
+    }
+  };
+
+  // Effective OVS Weekly Reports (filters legacy Trujillo docs and falls back to Falcón baseline)
+  const effectiveOvsReports = useMemo<OvsWeeklyReport[]>(() => {
+    const falconOvs = ovsReports.filter(
+      (r) => !String(r.sourceFileName || '').toUpperCase().startsWith('TRUJILLO')
+    );
+    if (falconOvs.length > 0) return falconOvs;
+    return INITIAL_OVS_REPORTS.map((r) => ({
+      ...r,
+      ownerId: 'seed_ovs',
+      uploadedBy: 'OVS Oficial Falcón',
+    })).sort((a, b) => b.year - a.year || b.weekNumber - a.weekNumber);
+  }, [ovsReports]);
+
+  // Keep selectedOvsYear and selectedOvsReportId consistent and strictly partitioned by year
+  useEffect(() => {
+    if (effectiveOvsReports.length === 0) return;
+    const years = Array.from(new Set(effectiveOvsReports.map((r) => r.year))).sort((a, b) => b - a);
+    const validYear = years.includes(selectedOvsYear) ? selectedOvsYear : years[0];
+    if (validYear !== selectedOvsYear) {
+      setSelectedOvsYear(validYear);
+    }
+    const forYear = effectiveOvsReports
+      .filter((r) => r.year === validYear)
+      .sort((a, b) => b.weekNumber - a.weekNumber);
+    if (forYear.length > 0 && !forYear.some((r) => r.id === selectedOvsReportId)) {
+      setSelectedOvsReportId(forYear[0].id);
+    }
+  }, [effectiveOvsReports, selectedOvsYear, selectedOvsReportId]);
+
+  const activeOvsReport = useMemo<OvsWeeklyReport | null>(() => {
+    const forYear = effectiveOvsReports
+      .filter((r) => r.year === selectedOvsYear)
+      .sort((a, b) => b.weekNumber - a.weekNumber);
+    if (forYear.length === 0) return effectiveOvsReports[0] ?? null;
+    return forYear.find((r) => r.id === selectedOvsReportId) ?? forYear[0];
+  }, [effectiveOvsReports, selectedOvsYear, selectedOvsReportId]);
+
+  const handleSelectOvsYear = useCallback(
+    (year: number) => {
+      setSelectedOvsYear(year);
+      const forYear = effectiveOvsReports
+        .filter((r) => r.year === year)
+        .sort((a, b) => b.weekNumber - a.weekNumber);
+      if (forYear.length > 0) {
+        setSelectedOvsReportId(forYear[0].id);
+      }
+    },
+    [effectiveOvsReports]
+  );
+
+  const handleSaveOvsReport = async (payload: OvsWeeklyReportPayload) => {
+    if (!user || !canEditCatalogs) return;
+    const cleanPayload = sanitizeOvsReportPayload(payload);
+    const { id, ...fields } = cleanPayload;
+    const ref = doc(db, 'ovsWeeklyReports', id);
+    const rawUploader = (myOfficerDisplayLabel || user.email || 'SSC Falcón').trim();
+    const uploadedByLabel = (rawUploader.length >= 2 ? rawUploader : 'SSC Falcón').slice(0, 120);
+
+    let existsOnServer = false;
+    try {
+      let existingSnap;
+      try {
+        existingSnap = await getDocFromServer(ref);
+      } catch (serverErr) {
+        const msg = serverErr instanceof Error ? serverErr.message : String(serverErr);
+        if (msg.toLowerCase().includes('permission')) {
+          throw serverErr;
+        }
+        existingSnap = await getDoc(ref);
+      }
+      existsOnServer = existingSnap.exists();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, `ovsWeeklyReports/${id}`);
+      throw err;
+    }
+
+    try {
+      if (existsOnServer) {
+        const { year: _y, weekNumber: _w, ...updatableFields } = fields;
+        void _y;
+        void _w;
+        await updateDoc(ref, {
+          ...updatableFields,
+          uploadedBy: uploadedByLabel,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          ...fields,
+          ownerId: user.uid,
+          uploadedBy: uploadedByLabel,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      void writeAuditLog({
+        accion: existsOnServer ? 'editar' : 'crear',
+        entidad: 'ovsWeeklyReport',
+        entidadId: id,
+        resumen: `${existsOnServer ? 'Actualizó' : 'Cargó'} boletín oficial OVS ${fields.weekLabel} (${fields.dateRange}) · Total ${fields.multiYearTotal.y2} casos.`,
+        severidad: 'sensible',
+      });
+
+      setSelectedOvsYear(fields.year);
+      setSelectedOvsReportId(id);
+      showNotice(
+        `Boletín OVS ${fields.weekLabel} guardado correctamente en el ciclo anual ${fields.year}.`
+      );
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        existsOnServer ? OperationType.UPDATE : OperationType.CREATE,
+        `ovsWeeklyReports/${id}`
+      );
+      throw err;
+    }
+  };
+
+  const handleDeleteOvsReport = async (report: OvsWeeklyReport) => {
+    if (!user || !isCommandAdmin || report.ownerId === 'seed_ovs') return;
+    try {
+      await deleteDoc(doc(db, 'ovsWeeklyReports', report.id));
+      void writeAuditLog({
+        accion: 'eliminar',
+        entidad: 'ovsWeeklyReport',
+        entidadId: report.id,
+        resumen: `Eliminó boletín oficial OVS ${report.weekLabel} (${report.dateRange}).`,
+        severidad: 'sensible',
+      });
+      showNotice(`Boletín OVS ${report.weekLabel} eliminado.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `ovsWeeklyReports/${report.id}`);
+      throw err;
+    }
+  };
+
+  const handleOpenOvsMap = useCallback((metric: OvsMetricFilterKey) => {
+    setOvsChoroplethMetric(metric);
+    setLayers((prev) => ({ ...prev, boundaries: true, ovsChoropleth: true }));
+    setActiveTab('mapa');
+    setMobileMapPane('mapa');
+  }, []);
+
+  const handleFocusOvsMunicipality = useCallback(
+    (municipioId: string, metric: OvsMetricFilterKey) => {
+      setOvsChoroplethMetric(metric);
+      setLayers((prev) => ({ ...prev, boundaries: true, ovsChoropleth: true }));
+      const muni = TRUJILLO_MUNICIPALITY_BOUNDARIES.find((m) => m.id === municipioId);
+      if (muni) {
+        setFocusTarget({
+          lat: muni.center.lat,
+          lng: muni.center.lng,
+          zoom: 11,
+          seq: Date.now(),
+        });
+      }
+      setActiveTab('mapa');
+      setMobileMapPane('mapa');
+    },
+    []
+  );
+
+  const handleExportFullBackup = useCallback(() => {
+    if (!isCommandAdmin) return;
+    const backup = {
+      sistema: 'SSC Falcón — Secretaría de Seguridad Ciudadana del Estado Falcón',
+      exportadoEn: new Date().toISOString(),
+      exportadoPor: myOfficerDisplayLabel,
+      totales: {
+        commissions: commissions.length,
+        incidents: incidents.length,
+        zoneUnits: effectiveZoneUnits.length,
+        gangZones: gangZones.length,
+        friendlyForces: effectiveFriendlyForces.length,
+        patrolPoints: patrolPoints.length,
+        verificationLogs: verificationLogs.length,
+        shiftHandovers: shiftHandovers.length,
+        auditLogs: auditLogs.length,
+      },
+      data: {
+        commissions,
+        incidents,
+        zoneUnits: effectiveZoneUnits,
+        gangZones,
+        friendlyForces: effectiveFriendlyForces,
+        patrolPoints,
+        verificationLogs,
+        shiftHandovers,
+        auditLogs,
+      },
+    };
+    const json = JSON.stringify(backup, null, 2);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `SSCFalcon_Respaldo_${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showNotice('Respaldo JSON institucional SSC Falcón descargado.');
+  }, [
+    isCommandAdmin,
+    myOfficerDisplayLabel,
+    commissions,
+    incidents,
+    effectiveZoneUnits,
+    gangZones,
+    effectiveFriendlyForces,
+    patrolPoints,
+    verificationLogs,
+    shiftHandovers,
+    auditLogs,
+    showNotice,
+  ]);
+
+  const handleRunDataAudit = useCallback(async () => {
+    if (!user || !isCommandAdmin) return;
+    setDataAuditModalOpen(true);
+    setDataAuditRunning(true);
+    try {
+      const [commSnap, liveSnap, offSnap, incSnap, patrolSnap, verifSnap] = await Promise.all([
+        getDocs(collection(db, 'commissions')),
+        getDocs(collection(db, 'liveLocations')),
+        getDocs(collection(db, 'officers')),
+        getDocs(collection(db, 'incidents')),
+        getDocs(collection(db, 'patrolPoints')),
+        getDocs(collection(db, 'verificationLogs')),
+      ]);
+
+      const freshCommissions = commSnap.docs.map(
+        (d) => ({ id: d.id, ...d.data() }) as Commission
+      );
+      const freshLiveLocations = liveSnap.docs.map(
+        (d) => ({ id: d.id, ...d.data() }) as LiveLocation
+      );
+      const freshOfficers = offSnap.docs.map(
+        (d) => ({ id: d.id, ...d.data() }) as OfficerProfile
+      );
+      const freshIncidents = incSnap.docs.map(
+        (d) => ({ id: d.id, ...d.data() }) as Incident
+      );
+      const freshPatrolPoints = patrolSnap.docs.map(
+        (d) => ({ id: d.id, ...d.data() }) as PatrolPoint
+      );
+      const freshVerifications = verifSnap.docs.map(
+        (d) => ({ id: d.id, ...d.data() }) as VerificationLog
+      );
+
+      const report = runDataIntegrityAudit({
+        commissions: freshCommissions,
+        liveLocations: freshLiveLocations,
+        officers: freshOfficers,
+        incidents: freshIncidents,
+        patrolPoints: freshPatrolPoints,
+        verificationLogs: freshVerifications,
+      });
+      setDataAuditReport(report);
+      showNotice(
+        report.summary.totalFindings === 0
+          ? 'Auditoría de datos completada: 0 anomalías detectadas.'
+          : `Auditoría de datos completada: ${report.summary.totalFindings} hallazgos (${report.summary.orphanLiveLocationsCount} ubicaciones en vivo huérfanas, ${report.summary.orphanCommissionsCount} comisiones).`
+      );
+    } catch {
+      // Fallback to synced in-memory collections if offline
+      const report = runDataIntegrityAudit({
+        commissions,
+        liveLocations,
+        officers,
+        incidents,
+        patrolPoints,
+        verificationLogs,
+      });
+      setDataAuditReport(report);
+      showNotice('Auditoría ejecutada con datos locales sincronizados.');
+    } finally {
+      setDataAuditRunning(false);
+    }
+  }, [
+    user,
+    isCommandAdmin,
+    commissions,
+    liveLocations,
+    officers,
+    incidents,
+    patrolPoints,
+    verificationLogs,
+    showNotice,
+  ]);
+
+  const handleDeleteOrphanLiveLocation = useCallback(
+    async (finding: OrphanLiveLocationFinding) => {
+      if (!user || !isCommandAdmin) return;
+      try {
+        await deleteDoc(doc(db, 'liveLocations', finding.locationId));
+        await writeAuditLog({
+          accion: 'eliminar',
+          entidad: 'commission',
+          entidadId: finding.locationId,
+          resumen: `Auditoría de datos: eliminó ubicación en vivo huérfana de ${finding.displayName} (${finding.reason}).`.slice(
+            0,
+            280
+          ),
+          severidad: 'sensible',
+        });
+        showNotice(`Ubicación en vivo huérfana eliminada (${finding.displayName}).`);
+        await handleRunDataAudit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `liveLocations/${finding.locationId}`);
+      }
+    },
+    [user, isCommandAdmin, writeAuditLog, showNotice, handleRunDataAudit]
+  );
+
+  const handleCleanAllOrphanLiveLocations = useCallback(
+    async (findings: OrphanLiveLocationFinding[]) => {
+      if (!user || !isCommandAdmin || findings.length === 0) return;
+      try {
+        const batch = writeBatch(db);
+        findings.forEach((f) => {
+          batch.delete(doc(db, 'liveLocations', f.locationId));
+        });
+        await batch.commit();
+        await writeAuditLog({
+          accion: 'eliminar',
+          entidad: 'commission',
+          entidadId: 'audit_live_cleanup',
+          resumen: `Auditoría de datos: limpió en lote ${findings.length} ubicaciones GPS en vivo sin comisión activa asociada.`,
+          severidad: 'sensible',
+        });
+        showNotice(`Se limpiaron ${findings.length} ubicaciones en vivo huérfanas.`);
+        await handleRunDataAudit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, 'liveLocations');
+      }
+    },
+    [user, isCommandAdmin, writeAuditLog, showNotice, handleRunDataAudit]
+  );
+
+  const selectedCommission = useMemo(
+    () => commissions.find((c) => c.id === selectedCommissionId) ?? null,
+    [commissions, selectedCommissionId]
+  );
+
+  const {
+    alertCommissions,
+    activePublicOrderIncidents,
+    filteredMapCommissions,
+    railCommissions,
+    nextCommissionCode,
+    demoSeedSummary,
+  } = useOperationalMetrics({
+    commissions,
+    incidents,
+    gangZones,
+    friendlyForces,
+    wantedRecords,
+    selectedDestacamento,
+    railSearch,
+    railModeFilter,
+  });
+
+  const { inactivityMap, staleCommissions } = useCommissionInactivity(commissions);
+
+  const demoSeedBreakdownText = useMemo(() => {
+    const parts: string[] = [];
+    if (demoSeedSummary.commissions > 0) parts.push(`${demoSeedSummary.commissions} com.`);
+    if (demoSeedSummary.incidents > 0) parts.push(`${demoSeedSummary.incidents} nov.`);
+    if (demoSeedSummary.gangZones > 0) parts.push(`${demoSeedSummary.gangZones} GEDO`);
+    if (demoSeedSummary.friendlyForces > 0) parts.push(`${demoSeedSummary.friendlyForces} aliadas`);
+    if (demoSeedSummary.wantedRecords > 0) parts.push(`${demoSeedSummary.wantedRecords} solicitados`);
+    return parts.join(', ');
+  }, [demoSeedSummary]);
+
+  const focusOnCoords = useCallback((lat: number, lng: number, zoom = 13) => {
+    setActiveTab('mapa');
+    setMobileMapPane('mapa');
+    setFocusTarget({ lat, lng, zoom, seq: Date.now() });
+  }, []);
+
+  if (!authReady) {
+    return (
+      <div className="min-h-[100dvh] bg-[#0B1117] flex items-center justify-center text-slate-400 text-sm">
+        Inicializando Secretaría de Seguridad Ciudadana — Estado Falcón...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthGate idleSignedOut={idleSignedOutNotice} />;
+  }
+
+  if (myAccessStatus === 'loading') {
+    return (
+      <div className="min-h-[100dvh] bg-[#0B1117] flex items-center justify-center text-slate-400 text-sm">
+        Verificando autorización de acceso — SSC Falcón...
+      </div>
+    );
+  }
+
+  if (myAccessStatus === 'pendiente' || myAccessStatus === 'expulsado') {
+    return (
+      <AccessGateScreen
+        mode={myAccessStatus}
+        email={user.email || ''}
+        defaultDisplayName={user.displayName || ''}
+        profile={myOwnOfficerDoc}
+        onSubmitRequestDetails={handleSubmitAccessRequest}
+        onRedeemSecretCode={handleRedeemSecretCode}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  const appShell = (
+    <div className="min-h-[100dvh] h-[100dvh] flex flex-col bg-[#0B1117] text-[#F1F5F9] overflow-hidden relative">
+      {gmpQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm shrink-0">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+      {/* Floating Return-to-Windowed Control when using In-App Expanded Fullscreen */}
+      {isExpandedFallback && (
+        <button
+          type="button"
+          onClick={() => void handleToggleViewMode()}
+          className="fixed top-3 right-3 z-40 inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-100 bg-[#0E151E]/95 hover:bg-amber-900 border border-amber-500/70 rounded-md shadow-xl backdrop-blur-sm transition-colors cursor-pointer"
+          title="Volver a vista en ventana (ESC)"
+          aria-label="Ver en ventana"
+        >
+          <Minimize2 className="w-4 h-4 text-amber-300" />
+          <span>Ver en ventana</span>
+        </button>
+      )}
+
+      {/* Strict 3-Zone Top Bar Contract — Secretaría de Seguridad Ciudadana del Estado Falcón */}
+      <header
+        className={`${
+          isExpandedFallback ? 'hidden' : 'flex'
+        } h-13 md:h-14 bg-[#0C131C]/95 backdrop-blur-md border-b border-slate-800/85 px-2.5 sm:px-3.5 md:px-5 items-center justify-between gap-2 md:gap-6 shrink-0 z-30 relative`}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('mapa');
+            setMobileMapPane('mapa');
+          }}
+          className="inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer text-left active:opacity-85 transition-opacity"
+        >
+          <img
+            src="/assets/aistudio/images_84cfc499.jpeg"
+            alt="Escudo Secretaría de Seguridad Ciudadana del Estado Falcón"
+            className="w-8 h-8 sm:w-10 sm:h-10 md:w-11 md:h-11 object-contain rounded-md bg-white/95 p-0.5 shrink-0 drop-shadow"
+          />
+          <div className="leading-tight">
+            <span className="block font-display text-base md:text-lg font-bold tracking-wide text-white">
+              <span className="sm:hidden">SSC Falcón</span>
+              <span className="hidden sm:inline">SSC Estado Falcón</span>
+            </span>
+            <span className="block text-[10px] font-medium text-emerald-400/90 tracking-wide">
+              <span className="sm:hidden">Seg. Ciudadana</span>
+              <span className="hidden sm:inline">Secretaría de Seguridad Ciudadana</span>
+            </span>
+          </div>
+        </button>
+
+        <nav className="hidden md:flex items-center gap-4 lg:gap-5 text-sm font-medium text-slate-400">
+          {(
+            [
+              { id: 'mapa', label: 'Mapa' },
+              { id: 'comando', label: 'Comando' },
+              { id: 'unidades', label: 'Polifalcón' },
+              { id: 'comisiones', label: 'Comisiones' },
+              { id: 'verificacion', label: 'Verificación' },
+              { id: 'criminalidad', label: 'Criminalidad' },
+              { id: 'inteligencia', label: 'OSC / Intel.' },
+            ] as const
+          ).map((navItem) => (
+            <button
+              key={navItem.id}
+              type="button"
+              onClick={() => setActiveTab(navItem.id)}
+              className={`h-14 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === navItem.id
+                  ? 'border-emerald-500 text-white'
+                  : 'border-transparent hover:text-slate-200'
+              }`}
+            >
+              {navItem.label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {isCommandAdmin && (
+            <button
+              type="button"
+              onClick={() =>
+                openAuditModal(pendingOfficers.length > 0 ? 'control_acceso' : 'usuarios')
+              }
+              className={`relative inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-2 text-xs font-semibold border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                pendingOfficers.length > 0
+                  ? 'bg-amber-950/90 hover:bg-amber-900 border-amber-500/80 text-amber-100'
+                  : 'text-slate-200 hover:text-white bg-[#16202E] hover:bg-[#1E2C3E] border-slate-700/80'
+              }`}
+              title="Usuarios, Privilegios, Control de Acceso y Auditoría (Solo Administrador)"
+            >
+              <ClipboardList
+                className={`w-3.5 h-3.5 ${
+                  pendingOfficers.length > 0 ? 'text-amber-300' : 'text-emerald-400'
+                }`}
+              />
+              <span className="hidden lg:inline">
+                Usuarios y Privilegios ({officers.length})
+              </span>
+              {pendingOfficers.length > 0 ? (
+                <span className="font-mono-tabular min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold inline-flex items-center justify-center animate-pulse">
+                  {pendingOfficers.length}
+                </span>
+              ) : (
+                auditLogs.some((l) => l.severidad === 'alerta_mal_uso') && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-red-500"
+                    aria-label="Alertas de auditoría registradas"
+                  />
+                )
+              )}
+            </button>
+          )}
+          <NotificationBellMenu
+            permission={pushPermission}
+            prefs={pushPrefs}
+            alerts={alertHistory}
+            onRequestPermission={handleRequestPushPermission}
+            onUpdatePrefs={handleUpdatePushPrefs}
+            onSendTestAlert={handleSendTestPushAlert}
+            onLocateAlert={focusAlertOnMap}
+            onOpenAccessControl={
+              isCommandAdmin ? () => openAuditModal('control_acceso') : undefined
+            }
+            onOpenSettings={() =>
+              setSettingsModal({ open: true, initialTab: 'notificaciones' })
+            }
+            onMarkAllRead={() =>
+              setAlertHistory((prev) => prev.map((a) => ({ ...a, read: true })))
+            }
+            onClearAlerts={() => setAlertHistory([])}
+          />
+          <a
+            href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.ven911.phone)}`}
+            className="inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 py-2 text-xs font-bold text-white bg-red-700 hover:bg-red-600 border border-red-400/70 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title={`${EMERGENCY_CALL_CONTACTS.ven911.fullLabel} (${EMERGENCY_CALL_CONTACTS.ven911.phone})`}
+            aria-label="Llamar al 911 Emergencias"
+          >
+            <Phone className="w-3.5 h-3.5 text-red-100" />
+            <span>911</span>
+          </a>
+          <a
+            href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.siipol.phone)}`}
+            className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-600 border border-sky-400/70 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title={`${EMERGENCY_CALL_CONTACTS.siipol.fullLabel} (${EMERGENCY_CALL_CONTACTS.siipol.phone})`}
+            aria-label="Llamar a SIIPOL"
+          >
+            <Phone className="w-3.5 h-3.5 text-sky-100" />
+            <span>SIIPOL</span>
+          </a>
+          <button
+            type="button"
+            onClick={() => setDailyReportOpen(true)}
+            className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-emerald-100 hover:text-white bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-500/40 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="Generar Parte Operativo Consolidado 24h (WhatsApp, Telegram, PNG o TXT)"
+            aria-label="Abrir Parte Operativo Consolidado 24h"
+          >
+            <FileText className="w-4 h-4 text-emerald-400" />
+            <span className="hidden xl:inline">Parte 24h</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setSettingsModal({ open: true, initialTab: 'notificaciones' })
+            }
+            className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-200 hover:text-white bg-[#16202E] hover:bg-[#1E2C3E] border border-slate-700/80 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="Perfil y Ajustes de Notificaciones Push (S.O.S, Novedades e Inteligencia)"
+            aria-label="Abrir perfil y ajustes de notificaciones"
+          >
+            <Settings className="w-4 h-4 text-emerald-400" />
+            <span className="hidden xl:inline">Ajustes</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleToggleViewMode()}
+            className={`hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              isFullscreen
+                ? 'text-amber-100 bg-amber-950/80 hover:bg-amber-900 border-amber-500/70'
+                : 'text-slate-200 hover:text-white bg-[#16202E] hover:bg-[#1E2C3E] border-slate-700/80'
+            }`}
+            title={isFullscreen ? 'Ver en ventana (ESC)' : 'Ver en pantalla completa'}
+            aria-label={isFullscreen ? 'Ver en ventana' : 'Ver en pantalla completa'}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-4 h-4 text-amber-300" />
+            ) : (
+              <Maximize2 className="w-4 h-4 text-emerald-400" />
+            )}
+            <span className="hidden 2xl:inline">
+              {isFullscreen ? 'Ventana' : 'Pantalla completa'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setHelpModalOpen(true)}
+            className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-200 hover:text-white bg-[#16202E] hover:bg-[#1E2C3E] border border-slate-700/80 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="Ayuda — Manual de uso de la aplicación"
+            aria-label="Abrir ayuda y guía de uso"
+          >
+            <HelpCircle className="w-4 h-4 text-sky-400" />
+            <span className="hidden xl:inline">Ayuda</span>
+          </button>
+          {canOperateField && (
+            <button
+              type="button"
+              onClick={() => setCommissionModal({ open: true, editing: null })}
+              className="hidden sm:inline-flex items-center gap-1 px-2.5 md:px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Crear Nueva Comisión"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Nueva Comisión</span>
+            </button>
+          )}
+          {/* Mobile Overflow Menu so all secondary options remain 1 tap away without overflowing */}
+          <div className="relative md:hidden">
+            <button
+              type="button"
+              onClick={() => setMobileHeaderMenuOpen((v) => !v)}
+              className={`inline-flex items-center justify-center p-2 text-xs font-semibold border rounded-md transition-colors cursor-pointer ${
+                mobileHeaderMenuOpen
+                  ? 'bg-emerald-900/80 border-emerald-400 text-white'
+                  : 'bg-[#16202E] hover:bg-[#1E2C3E] border-slate-700/80 text-slate-200'
+              }`}
+              aria-label="Más opciones"
+              aria-expanded={mobileHeaderMenuOpen}
+            >
+              <MoreVertical className="w-4 h-4" />
+            </button>
+            {mobileHeaderMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setMobileHeaderMenuOpen(false)}
+                />
+                <div className="absolute right-0 mt-1.5 w-56 bg-[#111822] border border-slate-700 rounded-lg shadow-2xl py-1.5 z-50 text-xs">
+                  <a
+                    href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.siipol.phone)}`}
+                    onClick={() => setMobileHeaderMenuOpen(false)}
+                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-sky-200 hover:bg-slate-800/80 font-semibold"
+                  >
+                    <Phone className="w-4 h-4 text-sky-400 shrink-0" />
+                    Llamar a SIIPOL
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileHeaderMenuOpen(false);
+                      setDailyReportOpen(true);
+                    }}
+                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-emerald-200 hover:bg-slate-800/80 font-semibold text-left cursor-pointer"
+                  >
+                    <FileText className="w-4 h-4 text-emerald-400 shrink-0" />
+                    Parte Operativo 24h
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileHeaderMenuOpen(false);
+                      void handleToggleViewMode();
+                    }}
+                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-slate-100 hover:bg-slate-800/80 font-semibold text-left cursor-pointer"
+                  >
+                    {isFullscreen ? (
+                      <Minimize2 className="w-4 h-4 text-amber-300 shrink-0" />
+                    ) : (
+                      <Maximize2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    )}
+                    {isFullscreen ? 'Ver en ventana' : 'Pantalla completa'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileHeaderMenuOpen(false);
+                      setSettingsModal({ open: true, initialTab: 'notificaciones' });
+                    }}
+                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-slate-100 hover:bg-slate-800/80 font-semibold text-left cursor-pointer"
+                  >
+                    <Settings className="w-4 h-4 text-emerald-400 shrink-0" />
+                    Perfil y Ajustes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileHeaderMenuOpen(false);
+                      setHelpModalOpen(true);
+                    }}
+                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-slate-100 hover:bg-slate-800/80 font-semibold text-left cursor-pointer border-t border-slate-800 mt-1 pt-2.5"
+                  >
+                    <HelpCircle className="w-4 h-4 text-sky-400 shrink-0" />
+                    Ayuda / Manual
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Active Emergency Support Banner (SOS) */}
+      <EmergencyBanner
+        alertCommissions={alertCommissions}
+        allCommissions={commissions}
+        friendlyForces={effectiveFriendlyForces}
+        canOperate={canOperateField}
+        muted={alertMuted}
+        onToggleMute={() => setAlertMuted((m) => !m)}
+        onLocate={(comm) => {
+          setSelectedCommissionId(comm.id);
+          setLayers((prev) => ({ ...prev, commissions: true }));
+          focusOnCoords(comm.lat, comm.lng, 14);
+        }}
+        onResolveAlert={(comm) => {
+          void handleConfirmSupportAlert(comm, false, '');
+        }}
+        onShareAlert={(comm) => setShareCommission(comm)}
+      />
+
+      {/* Active Public Order / Manifestations & Public-Service Road Closures Banner */}
+      <PublicOrderAlertBanner
+        activeAlerts={activePublicOrderIncidents}
+        canOperate={canOperateField}
+        canEditIncident={canModifyIncident}
+        onLocate={(inc) => {
+          setLayers((prev) => ({ ...prev, incidents: true }));
+          focusOnCoords(inc.lat, inc.lng, 14);
+        }}
+        onEditIncident={canOperateField ? handleStartEditIncident : undefined}
+        onMarkRoadCleared={handleMarkPublicOrderCleared}
+        onOpenTelegramReport={(inc) =>
+          setPublicOrderReportModal({
+            incident: inc,
+            phase: inc.estado === 'cerrada' ? 'finalizo' : 'en_proceso',
+          })
+        }
+      />
+
+      {/* Real-Time Pending Access Requests Alert Banner (Command Admin Only) */}
+      {isCommandAdmin && pendingOfficers.length > 0 && (
+        <PendingAccessBanner
+          pendingOfficers={pendingOfficers}
+          onApprove={handleApproveOfficer}
+          onExpel={handleExpelOfficer}
+          onOpenAccessPanel={() => openAuditModal('control_acceso')}
+        />
+      )}
+
+      {/* Automatic Idle Session Protection Warning Banner */}
+      {idleWarningVisible && (
+        <div className="bg-amber-950/90 border-b border-amber-500/60 px-4 py-2 text-xs text-amber-100 flex flex-wrap items-center justify-center gap-3 shrink-0 z-30">
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            Cierre automático por inactividad en{' '}
+            <strong className="font-mono-tabular text-amber-200">
+              {String(Math.floor(idleSecondsRemaining / 60)).padStart(2, '0')}:
+              {String(idleSecondsRemaining % 60).padStart(2, '0')}
+            </strong>
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleResetIdleActivity}
+              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11px] cursor-pointer"
+            >
+              Continuar sesión
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 font-semibold text-[11px] cursor-pointer"
+            >
+              Cerrar ahora
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Non-intrusive Operational Toast */}
+      {notice && (
+        <div className="bg-[#162231] border-b border-emerald-500/40 px-4 py-1.5 text-xs text-emerald-200 text-center shrink-0">
+          {notice}
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <main className="flex-1 min-h-0 overflow-hidden flex flex-col">
+        {/* Keep Map workspace mounted across tab switches to avoid redundant Google Maps JS API loads */}
+        <div
+          className={
+            activeTab === 'mapa'
+              ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
+              : 'hidden'
+          }
+          aria-hidden={activeTab !== 'mapa'}
+        >
+          {/* Mobile Sub-View Switcher (compact, refined segmented control) */}
+            <div className="lg:hidden bg-[#0C131C] border-b border-slate-800/85 px-2.5 py-1.5 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center bg-[#0B1117] border border-slate-800/90 rounded-xl p-0.5 flex-1">
+                {(
+                  [
+                    { id: 'mapa', label: 'Mapa' },
+                    { id: 'lista', label: `Lista (${commissions.length})` },
+                    { id: 'detalle', label: 'Detalle' },
+                  ] as const
+                ).map((pane) => (
+                  <button
+                    key={pane.id}
+                    type="button"
+                    onClick={() => setMobileMapPane(pane.id)}
+                    className={`flex-1 min-h-[34px] text-xs font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                      mobileMapPane === pane.id
+                        ? 'bg-[#1B2B3F] text-white shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {pane.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <ShareAppButton compact canEditShareLink={isCommandAdmin} />
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+              {/* Left Command Rail: Simultaneous Commissions List */}
+              <aside
+                className={`${
+                  mobileMapPane === 'lista' ? 'flex' : 'hidden'
+                } ${
+                  showLeftPanel ? 'lg:flex lg:col-span-3 xl:col-span-3' : 'lg:hidden'
+                } h-full bg-[#111822] border-r border-slate-800 flex-col overflow-hidden`}
+              >
+              <div className="p-3.5 border-b border-slate-800 space-y-2.5 shrink-0">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-white leading-none">
+                      Comisiones Activas ({commissions.filter((c) => c.estado !== 'finalizada').length})
+                    </h2>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Polifalcón · Tierra y Eje Costero / Marítimo
+                    </p>
+                  </div>
+                  {staleCommissions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const first = staleCommissions[0];
+                        if (!first) return;
+                        setSelectedCommissionId(first.commission.id);
+                        setFocusTarget({
+                          lat: first.commission.lat,
+                          lng: first.commission.lng,
+                          zoom: 14,
+                          seq: Date.now(),
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-bold rounded border bg-amber-950/90 border-amber-500/60 text-amber-200 hover:bg-amber-900/90 transition-colors cursor-pointer whitespace-nowrap"
+                      title="Comisiones activas sin actualización reciente o abiertas hace más de 6 horas"
+                    >
+                      <Clock className="w-3 h-3 text-amber-400" />
+                      {staleCommissions.length} sin reporte
+                    </button>
+                  )}
+                </div>
+
+                {/* Real-Time User Position While on Commission Control */}
+                {canOperateField ? (
+                  <div
+                    className={`rounded-md border p-2.5 space-y-2 ${
+                      myLiveGpsActive
+                        ? 'bg-cyan-950/35 border-cyan-500/50'
+                        : 'bg-[#0B1117] border-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-cyan-200 min-w-0">
+                        <Radio className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                        <span className="truncate">Posición GPS en Comisión</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleMyLiveGps()}
+                        className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                          myLiveGpsActive
+                            ? 'bg-red-700 hover:bg-red-600 text-white'
+                            : 'bg-cyan-700 hover:bg-cyan-600 text-white'
+                        }`}
+                      >
+                        {myLiveGpsActive ? 'Detener' : 'Activar GPS'}
+                      </button>
+                    </div>
+
+                    <select
+                      aria-label="Asociar mi GPS a comisión"
+                      value={myLiveCommissionId}
+                      onChange={(e) => setMyLiveCommissionId(e.target.value)}
+                      className="w-full bg-[#111822] border border-slate-700/80 rounded px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-cyan-400"
+                    >
+                      <option value="">Patrullaje Independiente (Solo mi usuario)</option>
+                      {commissions
+                        .filter((c) => c.estado !== 'finalizada')
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            Enlazar con {c.codigo} — {c.jefeGrado} {c.jefeNombre}
+                          </option>
+                        ))}
+                    </select>
+
+                    {myLiveGpsActive && myLivePos && (
+                      <div className="space-y-1.5 pt-1 border-t border-cyan-900/60">
+                        <div className="flex items-center justify-between text-[10px] font-mono-tabular text-cyan-200">
+                          <span>{formatCoords(myLivePos.lat, myLivePos.lng)}</span>
+                          <span>±{Math.round(myLivePos.accuracyMeters)}m</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => focusOnCoords(myLivePos.lat, myLivePos.lng, 15)}
+                            className="py-1 text-[11px] font-semibold bg-[#162332] hover:bg-[#1E3044] text-cyan-100 rounded cursor-pointer"
+                          >
+                            Ubicarme
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPatrolModal({
+                                open: true,
+                                coords: { lat: myLivePos.lat, lng: myLivePos.lng },
+                                commissionId: myLiveCommissionId || selectedCommissionId || '',
+                              })
+                            }
+                            className="inline-flex items-center justify-center gap-1 py-1 text-[11px] font-semibold bg-teal-700 hover:bg-teal-600 text-white rounded cursor-pointer"
+                          >
+                            <ClipboardCheck className="w-3 h-3" />
+                            Patrullaje Aquí
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {liveLocations.filter((l) => l.enComision).length > 0 && (
+                      <div className="pt-1.5 border-t border-slate-800/80 space-y-1">
+                        <div className="text-[10px] text-slate-400 font-semibold">
+                          Usuarios Transmitiendo en Vivo ({liveLocations.filter((l) => l.enComision).length})
+                        </div>
+                        {liveLocations
+                          .filter((l) => l.enComision)
+                          .map((loc) => (
+                            <button
+                              key={loc.id}
+                              type="button"
+                              onClick={() => focusOnCoords(loc.lat, loc.lng, 15)}
+                              className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded bg-[#111822] hover:bg-[#192434] text-[11px] text-left cursor-pointer"
+                            >
+                              <span className="text-cyan-200 font-medium truncate">
+                                {loc.displayName}
+                                {loc.commissionCodigo ? ` (${loc.commissionCodigo})` : ''}
+                              </span>
+                              <span className="font-mono-tabular text-[10px] text-slate-400 shrink-0">
+                                Ver
+                              </span>
+                            </button>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="rounded-md border border-slate-800 bg-[#0B1117] p-2.5 text-[11px] text-slate-400">
+                    <div className="font-semibold text-slate-200">Modo Solo Consulta</div>
+                    <p className="mt-0.5 text-[10px] leading-relaxed">
+                      Tu cuenta tiene permiso de lectura. El Administrador puede ampliar tus privilegios si necesitas operar en campo.
+                    </p>
+                  </div>
+                )}
+
+                {/* Direct Emergency 911 & SIIPOL Call Buttons */}
+                <div className="grid grid-cols-2 gap-1.5">
+                  <a
+                    href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.ven911.phone)}`}
+                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-md bg-red-700 hover:bg-red-600 border border-red-400/70 text-[11px] font-bold text-white transition-colors cursor-pointer"
+                    title={`${EMERGENCY_CALL_CONTACTS.ven911.fullLabel} (${EMERGENCY_CALL_CONTACTS.ven911.phone})`}
+                  >
+                    <Phone className="w-3.5 h-3.5 shrink-0" />
+                    <span>Llamar 911</span>
+                  </a>
+                  <a
+                    href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.siipol.phone)}`}
+                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-md bg-sky-700 hover:bg-sky-600 border border-sky-400/70 text-[11px] font-bold text-white transition-colors cursor-pointer"
+                    title={`${EMERGENCY_CALL_CONTACTS.siipol.fullLabel} (${EMERGENCY_CALL_CONTACTS.siipol.phone})`}
+                  >
+                    <Phone className="w-3.5 h-3.5 shrink-0" />
+                    <span>Llamar SIIPOL</span>
+                  </a>
+                </div>
+
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={railSearch}
+                    onChange={(e) => setRailSearch(e.target.value)}
+                    placeholder="Buscar comisión, unidad, jefe o serial..."
+                    className="w-full bg-[#0B1117] border border-slate-800 rounded-md pl-8 pr-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                {/* SSC Falcón / Polifalcón Region Filter Bar */}
+                <div className="flex flex-wrap gap-1 bg-[#0B1117] border border-slate-800 rounded-md p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDestacamento('ALL')}
+                    className={`flex-1 min-w-[54px] py-1 px-1.5 text-[10px] font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+                      selectedDestacamento === 'ALL'
+                        ? 'bg-[#1E3A8A] text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    SSC Falcón
+                  </button>
+                  {OPERATIONAL_DESTACAMENTOS.map((destId) => {
+                    const meta = getDestacamentoMeta(destId);
+                    const active = selectedDestacamento === destId;
+                    return (
+                      <button
+                        key={destId}
+                        type="button"
+                        onClick={() => setSelectedDestacamento(destId)}
+                        className={`flex-1 min-w-[58px] py-1 px-1.5 text-[10px] font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+                          active
+                            ? meta.badgeClass
+                            : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                        }`}
+                        title={meta.nombreCompleto}
+                      >
+                        {meta.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-3 gap-1 bg-[#0B1117] border border-slate-800 rounded-md p-0.5">
+                  {(
+                    [
+                      { id: 'all', label: 'Todas' },
+                      { id: 'terrestre', label: 'Terrestre' },
+                      { id: 'lacustre', label: 'Marítima' },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setRailModeFilter(m.id)}
+                      className={`py-1 text-[11px] font-medium rounded transition-colors cursor-pointer ${
+                        railModeFilter === m.id
+                          ? 'bg-[#1F2D40] text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Scrollable Commission Rows */}
+              <div className="flex-1 overflow-y-auto divide-y divide-slate-800/70">
+                {dataLoading ? (
+                  <div className="p-4 space-y-3">
+                    {[1, 2, 3].map((i) => (
+                      <div key={i} className="h-20 bg-[#161F2C] rounded animate-pulse" />
+                    ))}
+                  </div>
+                ) : railCommissions.length === 0 ? (
+                  <div className="p-6 text-center space-y-2">
+                    <p className="text-xs text-slate-400">No hay comisiones que coincidan.</p>
+                    {canOperateField && (
+                      <button
+                        type="button"
+                        onClick={() => setCommissionModal({ open: true, editing: null })}
+                        className="text-xs font-semibold text-emerald-400 hover:underline cursor-pointer"
+                      >
+                        + Desplegar primera comisión
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  railCommissions.map((comm) => {
+                    const isSelected = comm.id === selectedCommissionId;
+                    const isSos = comm.alertaApoyo || comm.estado === 'apoyo_requerido';
+                    const isLacustre = comm.modalidad === 'lacustre';
+                    const isGps = liveGpsCommissionId === comm.id;
+                    const deviation = evaluateCommissionDeviation(comm, patrolRadiusKm);
+                    const isDeviated = Boolean(deviation?.isDeviated);
+                    const inactivity = inactivityMap.get(comm.id);
+
+                    return (
+                      <div
+                        key={comm.id}
+                        onClick={() => {
+                          setSelectedCommissionId(comm.id);
+                          setMobileMapPane('detalle');
+                          setFocusTarget({
+                            lat: comm.lat,
+                            lng: comm.lng,
+                            zoom: 13,
+                            seq: Date.now(),
+                          });
+                        }}
+                        className={`p-3.5 transition-colors cursor-pointer space-y-2 ${
+                          isSelected
+                            ? 'bg-[#182434]'
+                            : 'hover:bg-[#151E2B]'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 text-[11px] text-slate-400 flex-wrap">
+                              <span className="font-mono-tabular font-bold text-white">
+                                {comm.codigo}
+                              </span>
+                              {comm.destacamento && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                    getDestacamentoMeta(comm.destacamento, 'REG-CENTRAL').badgeClass
+                                  }`}
+                                >
+                                  {getDestacamentoMeta(comm.destacamento, 'REG-CENTRAL').shortLabel}
+                                </span>
+                              )}
+                              <span aria-hidden="true">·</span>
+                              <span
+                                className={`inline-flex items-center gap-1 font-medium ${
+                                  isLacustre ? 'text-sky-400' : 'text-emerald-400'
+                                }`}
+                              >
+                                {isLacustre ? (
+                                  <Anchor className="w-3 h-3" />
+                                ) : (
+                                  <Truck className="w-3 h-3" />
+                                )}
+                                {isLacustre ? 'Marítima' : 'Terrestre'}
+                              </span>
+                              {isGps && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="inline-flex items-center gap-0.5 text-sky-300 font-semibold">
+                                    <Navigation className="w-2.5 h-2.5" />
+                                    GPS
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                            <div className="text-xs font-semibold text-slate-100 truncate mt-0.5">
+                              {comm.nombre}
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate">
+                              {comm.jefeGrado} {comm.jefeNombre} · {comm.efectivos.length} eff. ·{' '}
+                              {comm.armamento.length} armas
+                            </div>
+                          </div>
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            {isSos && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-red-300 bg-red-950/90 border border-red-500/60 px-1.5 py-0.5 rounded">
+                                <AlertTriangle className="w-3 h-3" />
+                                SOS
+                              </span>
+                            )}
+                            {isDeviated && deviation && (
+                              <span
+                                className="inline-flex items-center gap-1 text-[10px] font-bold text-orange-200 bg-orange-950/90 border border-orange-500/60 px-1.5 py-0.5 rounded font-mono-tabular"
+                                title={`Fuera de sector asignado: ${deviation.distanceKm.toFixed(1)} km (límite ${deviation.maxRadiusKm} km)`}
+                              >
+                                DESVÍO {deviation.distanceKm.toFixed(1)} km
+                              </span>
+                            )}
+                            {inactivity && (
+                              <span
+                                className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded border font-mono-tabular ${
+                                  inactivity.severity === 'critical'
+                                    ? 'bg-red-950/90 border-red-500/60 text-red-200'
+                                    : 'bg-amber-950/90 border-amber-500/60 text-amber-200'
+                                }`}
+                                title={inactivity.label}
+                              >
+                                <Clock className="w-2.5 h-2.5" />
+                                {inactivity.isStaleUpdate ? 'Sin reporte' : 'Abierta 6h+'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="text-slate-500 truncate">{comm.sector}</span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className={
+                                isSos
+                                  ? 'text-red-400 font-semibold'
+                                  : comm.estado === 'finalizada'
+                                    ? 'text-slate-500'
+                                    : 'text-slate-400'
+                              }
+                            >
+                              {COMMISSION_STATUS_LABELS[comm.estado]}
+                            </span>
+                            <a
+                              href={`tel:${sanitizePhoneForTel(comm.jefeTelefono)}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-700/90 hover:bg-emerald-600 text-white font-semibold rounded text-[10px]"
+                              title={`Llamar a ${comm.jefeGrado} ${comm.jefeNombre}`}
+                            >
+                              <Phone className="w-2.5 h-2.5" />
+                              Llamar
+                            </a>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Operator Session & Share Footer inside Left Rail */}
+              <div className="p-3 border-t border-slate-800 bg-[#0E151E] space-y-2.5 shrink-0">
+                <ShareAppButton canEditShareLink={isCommandAdmin} />
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSettingsModal({ open: true, initialTab: 'perfil' })}
+                    className="min-w-0 text-left hover:opacity-90 cursor-pointer"
+                    title="Abrir mi perfil y preferencias de notificaciones push"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-xs font-medium text-slate-200 truncate">
+                        {myOfficerDisplayLabel}
+                      </span>
+                    </div>
+                    <div className="text-[10px] font-semibold mt-0.5 truncate">
+                      {isPrimaryAdmin ? (
+                        <span className="text-amber-300">Administrador Principal</span>
+                      ) : isCommandAdmin ? (
+                        <span className="text-amber-300">Administrador</span>
+                      ) : (
+                        <span className="text-emerald-400">
+                          Modo Usuario · {OFFICER_PRIVILEGE_LABELS[myPrivilege]}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {myOfficerProfile?.cedula ? `C.I. ${myOfficerProfile.cedula} · ` : ''}
+                      {user.email}
+                    </div>
+                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSettingsModal({ open: true, initialTab: 'notificaciones' })
+                      }
+                      className="p-1.5 text-slate-300 hover:text-emerald-300 bg-[#192332] hover:bg-[#243247] rounded cursor-pointer"
+                      title="Ajustes de notificaciones push"
+                      aria-label="Ajustes de notificaciones push"
+                    >
+                      <Settings className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSignOut()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:text-white bg-[#192332] hover:bg-[#243247] rounded cursor-pointer"
+                      title="Cerrar sesión"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      Salir
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </aside>
+
+            {/* Center Tactical Google Map */}
+            <section
+              className={`${
+                mobileMapPane === 'mapa' ? 'block' : 'hidden'
+              } lg:block ${mapColSpanClass} h-full min-h-[380px]`}
+            >
+              <TacticalMap
+                commissions={filteredMapCommissions}
+                incidents={liveIncidents24h}
+                allIncidentsForHeatmap={incidents}
+                liveIncidentsWindowHours={24}
+                archivedIncidentsCount={archivedIncidentsCount}
+                onOpenIncidentHistory={handleOpenIncidentHistory}
+                patrolPoints={patrolPoints}
+                liveLocations={liveLocations}
+                gangZones={gangZones}
+                friendlyForces={effectiveFriendlyForces}
+                zoneUnits={filteredMapZoneUnits}
+                currentUserUid={user.uid}
+                myLiveGpsActive={myLiveGpsActive}
+                selectedCommissionId={selectedCommissionId}
+                patrolRadiusKm={patrolRadiusKm}
+                canOperate={canOperateField}
+                canModerateIntelligence={canEditCatalogs}
+                canConfigureStructure={isCommandAdmin}
+                onChangePatrolRadiusKm={handleChangePatrolRadiusKm}
+                focusTarget={focusTarget}
+                mapMode={mapMode}
+                layers={layers}
+                onToggleLayer={(key) =>
+                  setLayers((prev) => ({ ...prev, [key]: !prev[key] }))
+                }
+                onResetLayers={() => setLayers({ ...DEFAULT_MAP_LAYERS })}
+                onOpenCreateCommission={
+                  canOperateField
+                    ? () => setCommissionModal({ open: true, editing: null })
+                    : undefined
+                }
+                onSelectCommission={(id) => {
+                  setSelectedCommissionId(id);
+                }}
+                onMapModeChange={(nextMode) => {
+                  if (!canOperateField && nextMode !== 'inspect') return;
+                  if (nextMode !== 'relocate_unit') {
+                    setRelocatingUnit(null);
+                  }
+                  if (nextMode !== 'relocate_incident') {
+                    setRelocatingIncident(null);
+                  }
+                  setMapMode(nextMode);
+                }}
+                onToggleMyLiveGps={() => void handleToggleMyLiveGps()}
+                onMapClickForIncident={(coords, defaultTipo, cuadrante) => {
+                  if (!canOperateField) return;
+                  setIncidentModal({
+                    open: true,
+                    coords,
+                    commissionId: selectedCommissionId ?? '',
+                    editing: null,
+                    defaultTipo,
+                    defaultCuadrantePaz: cuadrante?.codigo,
+                    defaultMunicipio: cuadrante?.municipio,
+                    defaultSector: cuadrante?.sectores.split(',')[0]?.trim(),
+                  });
+                }}
+                onMapClickForPatrol={(coords, cuadrante) => {
+                  if (!canOperateField) return;
+                  setPatrolModal({
+                    open: true,
+                    coords,
+                    commissionId: myLiveCommissionId || selectedCommissionId || '',
+                    defaultCuadrantePaz: cuadrante?.codigo,
+                    defaultMunicipio: cuadrante?.municipio,
+                    defaultSector: cuadrante?.sectores.split(',')[0]?.trim(),
+                    defaultModalidad: cuadrante?.modalidad,
+                  });
+                }}
+                onMapClickForRelocate={(coords) => void handleRelocateCommission(coords)}
+                onOpenPublicOrderReport={(inc) =>
+                  setPublicOrderReportModal({
+                    incident: inc,
+                    phase: inc.estado === 'cerrada' ? 'finalizo' : 'en_proceso',
+                  })
+                }
+                relocatingUnit={relocatingUnit}
+                onMapClickForRelocateUnit={(coords) =>
+                  void handleRelocateZoneUnitCoords(coords)
+                }
+                relocatingIncident={relocatingIncident}
+                onMapClickForRelocateIncident={(coords) =>
+                  void handleRelocateIncidentCoords(coords)
+                }
+                onMapClickForCreateUnit={(coords) => {
+                  if (!canOperateField) return;
+                  setMapMode('inspect');
+                  setZoneUnitModal({
+                    open: true,
+                    editing: null,
+                    defaultDestacamento:
+                      selectedDestacamento === 'ALL' ? 'REG-CENTRAL' : selectedDestacamento,
+                    defaultNivel: 'puesto_pac',
+                    defaultCoords: coords,
+                  });
+                }}
+                onEditGangZone={
+                  canOperateField
+                    ? (zone) => setGangModal({ open: true, editing: zone })
+                    : undefined
+                }
+                onEditFriendlyForce={
+                  canOperateField
+                    ? (force) => setFriendlyModal({ open: true, editing: force })
+                    : undefined
+                }
+                onEditZoneUnit={
+                  canOperateField
+                    ? (unit) =>
+                        setZoneUnitModal({
+                          open: true,
+                          editing: unit,
+                          defaultDestacamento: unit.destacamento,
+                        })
+                    : undefined
+                }
+                onStartRelocateZoneUnit={
+                  canOperateField ? handleStartRelocateZoneUnit : undefined
+                }
+                onDeleteZoneUnit={
+                  canEditCatalogs ? handleRequestDeleteZoneUnit : undefined
+                }
+                onDeployCommissionAtUnit={
+                  canOperateField ? handleDeployCommissionFromUnit : undefined
+                }
+                onEditIncident={
+                  canOperateField ? handleStartEditIncident : undefined
+                }
+                onStartRelocateIncident={
+                  canOperateField ? handleStartRelocateIncident : undefined
+                }
+                isCommandAdmin={isCommandAdmin}
+                showLeftPanel={showLeftPanel}
+                showRightPanel={showRightPanel}
+                onToggleLeftPanel={() => setShowLeftPanel((v) => !v)}
+                onToggleRightPanel={() => setShowRightPanel((v) => !v)}
+                onToggleWideMap={() => {
+                  const shouldExpand = showLeftPanel || showRightPanel;
+                  setShowLeftPanel(!shouldExpand);
+                  setShowRightPanel(!shouldExpand);
+                }}
+                heatmapTimeRange={mainHeatmapRange}
+                onChangeHeatmapTimeRange={setMainHeatmapRange}
+                recentHeatmapBurst={recentHeatmapBurst}
+                activeOvsReport={activeOvsReport}
+                ovsMetric={ovsChoroplethMetric}
+                onChangeOvsMetric={setOvsChoroplethMetric}
+              />
+            </section>
+
+            {/* Right Real-Time Commission Inspector & Zone Intelligence */}
+            <div
+              className={`${
+                mobileMapPane === 'detalle' ? 'block' : 'hidden'
+              } ${
+                showRightPanel ? 'lg:block lg:col-span-3 xl:col-span-3' : 'lg:hidden'
+              } h-full overflow-hidden`}
+            >
+              <CommissionDetailDrawer
+                commission={selectedCommission}
+                allCommissions={commissions}
+                gangZones={gangZones}
+                friendlyForces={effectiveFriendlyForces}
+                incidents={incidents}
+                liveGpsCommissionId={liveGpsCommissionId}
+                patrolRadiusKm={patrolRadiusKm}
+                canOperate={canOperateField}
+                canFinalize={
+                  selectedCommission ? canUserFinalizeCommission(selectedCommission) : false
+                }
+                canGiveVistoBueno={canEditCatalogs}
+                inactivityInfo={
+                  selectedCommission ? (inactivityMap.get(selectedCommission.id) ?? null) : null
+                }
+                onToggleLiveGps={(id) => {
+                  if (!canOperateField) return;
+                  setLiveGpsCommissionId((curr) => (curr === id ? null : id));
+                }}
+                onStartRelocate={() => {
+                  if (!canOperateField) return;
+                  setMapMode('relocate_commission');
+                  setMobileMapPane('mapa');
+                }}
+                onMarkIncidentHere={(coords, commissionId) => {
+                  if (!canOperateField) return;
+                  setIncidentModal({ open: true, coords, commissionId });
+                }}
+                onOpenSupportModal={(comm) => {
+                  if (!canOperateField) return;
+                  setSupportModalCommission(comm);
+                }}
+                onFinalizeCommission={(comm) => {
+                  if (!canUserFinalizeCommission(comm)) return;
+                  setFinalizeModalCommission(comm);
+                }}
+                onGiveVistoBueno={(comm) => void handleGiveCommissionVistoBueno(comm)}
+                onEditCommission={(comm) => {
+                  if (!canOperateField) return;
+                  setCommissionModal({ open: true, editing: comm });
+                }}
+                onShareCommission={(comm) => setShareCommission(comm)}
+                onFocusCoords={(lat, lng, zoom) => focusOnCoords(lat, lng, zoom)}
+              />
+            </div>
+          </div>
+        </div>
+
+        {activeTab !== 'mapa' && (
+          <div className="h-full overflow-y-auto pb-16 md:pb-0">
+            {activeTab === 'comando' && (
+              <CommandDashboardView
+                commissions={commissions}
+                incidents={incidents}
+                zoneUnits={effectiveZoneUnits}
+                patrolPoints={patrolPoints}
+                verificationLogs={verificationLogs}
+                gangZones={gangZones}
+                friendlyForces={effectiveFriendlyForces}
+                shiftHandovers={shiftHandovers}
+                inactivityMap={inactivityMap}
+                selectedDestacamento={selectedDestacamento}
+                onSelectDestacamento={setSelectedDestacamento}
+                officerLabel={myOfficerDisplayLabel}
+                officerCedula={myOfficerProfile?.cedula || ''}
+                canOperate={canOperateField}
+                isCommandAdmin={isCommandAdmin}
+                onOpenDailyReport={() => setDailyReportOpen(true)}
+                onCreateShiftHandover={handleCreateShiftHandover}
+                onReceiveShiftHandover={handleReceiveShiftHandover}
+                onExportFullBackup={isCommandAdmin ? handleExportFullBackup : undefined}
+                onRunDataAudit={isCommandAdmin ? () => void handleRunDataAudit() : undefined}
+                onLocateCoords={focusOnCoords}
+                ovsReports={effectiveOvsReports}
+                selectedOvsYear={selectedOvsYear}
+                selectedOvsReportId={selectedOvsReportId}
+                onSelectOvsYear={handleSelectOvsYear}
+                onSelectOvsReportId={setSelectedOvsReportId}
+                canUploadOvs={canEditCatalogs}
+                onOpenOvsUploadModal={() => setOvsUploadModalOpen(true)}
+                onDeleteOvsReport={isCommandAdmin ? handleDeleteOvsReport : undefined}
+                onOpenOvsMap={handleOpenOvsMap}
+                onFocusOvsMunicipality={handleFocusOvsMunicipality}
+              />
+            )}
+
+            {activeTab === 'unidades' && (
+              <ZoneUnitsView
+                zoneUnits={effectiveZoneUnits}
+                commissions={commissions}
+                incidents={incidents}
+                currentUserUid={user.uid}
+                canOperate={canOperateField}
+                canModerate={canEditCatalogs}
+                isCommandAdmin={isCommandAdmin}
+                selectedDestacamento={selectedDestacamento}
+                onSelectDestacamento={setSelectedDestacamento}
+                onLocateUnitOnMap={handleLocateZoneUnitOnMap}
+                onRelocateUnitOnMap={handleStartRelocateZoneUnit}
+                onDeployCommissionFromUnit={handleDeployCommissionFromUnit}
+                onAddZoneUnit={(preset) =>
+                  setZoneUnitModal({
+                    open: true,
+                    editing: null,
+                    defaultDestacamento:
+                      preset?.destacamento ??
+                      (selectedDestacamento === 'ALL' ? 'REG-CENTRAL' : selectedDestacamento),
+                    defaultNivel: preset?.nivel ?? 'puesto_pac',
+                    defaultCompania: preset?.compania,
+                    defaultCoords: null,
+                  })
+                }
+                onEditZoneUnit={(unit) =>
+                  setZoneUnitModal({
+                    open: true,
+                    editing: unit,
+                    defaultDestacamento: unit.destacamento,
+                  })
+                }
+                onChangeUnitStatus={handleChangeZoneUnitStatus}
+                onDeleteZoneUnit={handleRequestDeleteZoneUnit}
+              />
+            )}
+
+            {activeTab === 'comisiones' && (
+              <CommissionsView
+                commissions={commissions}
+                canOperate={canOperateField}
+                canDelete={canDeleteRecords}
+                canFinalizeCommission={canUserFinalizeCommission}
+                canGiveVistoBueno={canEditCatalogs}
+                inactivityMap={inactivityMap}
+                selectedDestacamento={selectedDestacamento}
+                onSelectDestacamento={setSelectedDestacamento}
+                onNewCommission={() =>
+                  setCommissionModal({ open: true, editing: null, prefillUnit: null })
+                }
+                onEditCommission={(comm) =>
+                  setCommissionModal({ open: true, editing: comm, prefillUnit: null })
+                }
+                onFinalizeCommission={(comm) => {
+                  if (!canUserFinalizeCommission(comm)) return;
+                  setFinalizeModalCommission(comm);
+                }}
+                onGiveVistoBueno={(comm) => void handleGiveCommissionVistoBueno(comm)}
+                onOpenDailyReport={() => setDailyReportOpen(true)}
+                onLocateCommission={(comm) => {
+                  setSelectedCommissionId(comm.id);
+                  setLayers((prev) => ({ ...prev, commissions: true }));
+                  focusOnCoords(comm.lat, comm.lng, 14);
+                }}
+                onOpenSupportModal={(comm) => setSupportModalCommission(comm)}
+                onShareCommission={(comm) => setShareCommission(comm)}
+                onDeleteCommission={(comm) => void handleDeleteCommission(comm)}
+              />
+            )}
+
+            {activeTab === 'verificacion' && (
+              <VerificationView
+                wantedRecords={effectiveWantedRecords}
+                verificationLogs={verificationLogs}
+                commissions={commissions}
+                friendlyForces={effectiveFriendlyForces}
+                defaultOfficerName={myOfficerDisplayLabel}
+                myLivePos={myLivePos ? { lat: myLivePos.lat, lng: myLivePos.lng } : null}
+                canOperate={canOperateField}
+                canEditCatalogs={canEditCatalogs}
+                canDelete={canDeleteRecords}
+                onSaveVerificationLog={handleSaveVerificationLog}
+                onUpdateVerificationResult={handleUpdateVerificationResult}
+                onDeleteVerificationLog={handleDeleteVerificationLog}
+                onSaveWantedRecord={handleSaveWantedRecord}
+                onToggleWantedStatus={handleToggleWantedStatus}
+                onDeleteWantedRecord={handleDeleteWantedRecord}
+                onLocateCoords={(lat, lng, zoom) => focusOnCoords(lat, lng, zoom)}
+              />
+            )}
+
+            {activeTab === 'criminalidad' && (
+              <CrimeMapView
+                incidents={incidents}
+                patrolPoints={patrolPoints}
+                commissions={commissions}
+                zoneUnits={effectiveZoneUnits}
+                gangZones={gangZones}
+                friendlyForces={effectiveFriendlyForces}
+                liveLocations={liveLocations}
+                currentUserUid={user.uid}
+                canOperate={canOperateField}
+                canEditAll={canEditCatalogs}
+                isCommandAdmin={isCommandAdmin}
+                canDelete={canDeleteRecords}
+                requestedSection={crimeSectionRequest}
+                onOpenHeatmapInMainMap={(timeRange) => {
+                  setMainHeatmapRange(timeRange);
+                  setLayers((prev) => ({ ...prev, heatmap: true }));
+                  setActiveTab('mapa');
+                  setMobileMapPane('mapa');
+                }}
+                onStartMarkOnMap={() => {
+                  if (!canOperateField) return;
+                  setActiveTab('mapa');
+                  setMobileMapPane('mapa');
+                  setMapMode('mark_incident');
+                }}
+                onStartMarkPatrolOnMap={() => {
+                  if (!canOperateField) return;
+                  setActiveTab('mapa');
+                  setMobileMapPane('mapa');
+                  setMapMode('mark_patrol');
+                }}
+                onQuickRegisterIncident={(defaultTipo, cuadrante) => {
+                  if (!canOperateField) return;
+                  const baseCoords = cuadrante
+                    ? { lat: cuadrante.lat, lng: cuadrante.lng }
+                    : myLivePos
+                      ? { lat: myLivePos.lat, lng: myLivePos.lng }
+                      : { lat: 11.4045, lng: -69.6734 };
+                  setIncidentModal({
+                    open: true,
+                    coords: baseCoords,
+                    commissionId: selectedCommissionId ?? '',
+                    editing: null,
+                    defaultTipo,
+                    defaultCuadrantePaz: cuadrante?.codigo,
+                    defaultMunicipio: cuadrante?.municipio,
+                    defaultSector: cuadrante?.sectores.split(',')[0]?.trim(),
+                  });
+                }}
+                onQuickPatrolCuadrante={(cuadrante: CuadrantePaz) => {
+                  if (!canOperateField) return;
+                  setPatrolModal({
+                    open: true,
+                    coords: { lat: cuadrante.lat, lng: cuadrante.lng },
+                    commissionId: myLiveCommissionId || selectedCommissionId || '',
+                    defaultCuadrantePaz: cuadrante.codigo,
+                    defaultMunicipio: cuadrante.municipio,
+                    defaultSector: cuadrante.sectores.split(',')[0]?.trim(),
+                    defaultModalidad: cuadrante.modalidad,
+                  });
+                }}
+                onLocateCuadrante={(cuadrante: CuadrantePaz) => {
+                  setLayers((prev) => ({ ...prev, cuadrantesPaz: true }));
+                  focusOnCoords(cuadrante.lat, cuadrante.lng, 13);
+                }}
+                onLocateIncident={(inc) => {
+                  setLayers((prev) => ({ ...prev, incidents: true }));
+                  focusOnCoords(inc.lat, inc.lng, 14);
+                }}
+                onEditIncident={canOperateField ? handleStartEditIncident : undefined}
+                onRelocateIncident={canOperateField ? handleStartRelocateIncident : undefined}
+                onLocatePatrolPoint={(pt) => {
+                  setLayers((prev) => ({ ...prev, patrolPoints: true }));
+                  focusOnCoords(pt.lat, pt.lng, 15);
+                }}
+                onOpenPublicOrderReport={(inc) =>
+                  setPublicOrderReportModal({
+                    incident: inc,
+                    phase: inc.estado === 'cerrada' ? 'finalizo' : 'en_proceso',
+                  })
+                }
+                onUpdateStatus={handleUpdateIncidentStatus}
+                onDeleteIncident={(inc) => void handleDeleteIncident(inc)}
+                onDeletePatrolPoint={(pt) => void handleDeletePatrolPoint(pt)}
+                ovsReports={effectiveOvsReports}
+                selectedOvsYear={selectedOvsYear}
+                selectedOvsReportId={selectedOvsReportId}
+                onSelectOvsYear={handleSelectOvsYear}
+                onSelectOvsReportId={setSelectedOvsReportId}
+                canUploadOvs={canEditCatalogs}
+                canDeleteOvs={isCommandAdmin}
+                onOpenOvsUploadModal={() => setOvsUploadModalOpen(true)}
+                onDeleteOvsReport={isCommandAdmin ? handleDeleteOvsReport : undefined}
+                onOpenOvsMap={handleOpenOvsMap}
+                onFocusOvsMunicipality={handleFocusOvsMunicipality}
+              />
+            )}
+
+            {activeTab === 'inteligencia' && (
+              <IntelligenceView
+                gangZones={gangZones}
+                friendlyForces={effectiveFriendlyForces}
+                currentUserUid={user.uid}
+                canAdd={canOperateField}
+                canEditAll={canEditCatalogs}
+                canDeleteOwn={canEditCatalogs}
+                canDeleteAll={isCommandAdmin}
+                onAddGangZone={() => setGangModal({ open: true, editing: null })}
+                onEditGangZone={(z) => setGangModal({ open: true, editing: z })}
+                onAddFriendlyForce={() => setFriendlyModal({ open: true, editing: null })}
+                onEditFriendlyForce={(f) => setFriendlyModal({ open: true, editing: f })}
+                onToggleGangActive={handleToggleGangActive}
+                onToggleForceAvailable={handleToggleForceAvailable}
+                onDeleteGangZone={(z) => void handleDeleteGangZone(z)}
+                onDeleteFriendlyForce={(f) => void handleDeleteFriendlyForce(f)}
+                onLocateCoords={(lat, lng, zoom) => focusOnCoords(lat, lng, zoom)}
+              />
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Modern 5-Tab Mobile Bottom Thumb-Zone Navigation Dock */}
+      <nav
+        aria-label="Navegación principal móvil"
+        className={`${
+          isExpandedFallback ? 'hidden' : 'grid md:hidden'
+        } h-16 bg-[#0C131C]/95 backdrop-blur-md border-t border-slate-800/90 grid-cols-5 items-center shrink-0 z-30 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_rgba(0,0,0,0.4)]`}
+      >
+        {(
+          [
+            { id: 'mapa', label: 'Mapa', Icon: MapPin },
+            { id: 'comisiones', label: 'Comisiones', Icon: Users },
+            { id: 'criminalidad', label: 'Delitos', Icon: Flame },
+            { id: 'comando', label: 'Comando', Icon: BarChart3 },
+          ] as const
+        ).map(({ id, label, Icon }) => {
+          const active = activeTab === id && !mobileMoreSheetOpen;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setMobileMoreSheetOpen(false);
+                setActiveTab(id);
+              }}
+              className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors active:scale-[0.95] cursor-pointer ${
+                active ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0 w-7 h-0.5 rounded-full bg-emerald-400"
+                />
+              )}
+              <Icon className="w-[21px] h-[21px]" />
+              <span className="truncate max-w-full px-0.5">{label}</span>
+            </button>
+          );
+        })}
+
+        {(() => {
+          const isSecondaryActive =
+            activeTab === 'unidades' ||
+            activeTab === 'verificacion' ||
+            activeTab === 'inteligencia';
+          const active = mobileMoreSheetOpen || isSecondaryActive;
+          const secondaryLabel =
+            activeTab === 'unidades'
+              ? 'Polifalcón'
+              : activeTab === 'verificacion'
+                ? 'SIIPOL'
+                : activeTab === 'inteligencia'
+                  ? 'OSC'
+                  : 'Más';
+          return (
+            <button
+              type="button"
+              onClick={() => setMobileMoreSheetOpen((v) => !v)}
+              aria-expanded={mobileMoreSheetOpen}
+              className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors active:scale-[0.95] cursor-pointer ${
+                active ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0 w-7 h-0.5 rounded-full bg-emerald-400"
+                />
+              )}
+              <LayoutGrid className="w-[21px] h-[21px]" />
+              <span className="truncate max-w-full px-0.5">{secondaryLabel}</span>
+            </button>
+          );
+        })()}
+      </nav>
+
+      {/* Mobile "Más" Navigation & Quick Tools Bottom Sheet */}
+      {mobileMoreSheetOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-end justify-center"
+          onClick={() => setMobileMoreSheetOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg bg-[#101824] border-t border-slate-700/80 rounded-t-3xl shadow-2xl max-h-[82dvh] flex flex-col animate-sheet-up pb-[env(safe-area-inset-bottom)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="pt-3 pb-1 flex justify-center shrink-0">
+              <div className="w-10 h-1.5 rounded-full bg-slate-600/80" />
+            </div>
+
+            <div className="px-5 py-2.5 border-b border-slate-800/90 flex items-center justify-between gap-2 shrink-0">
+              <div>
+                <h3 className="font-display text-xl font-bold text-white leading-tight">
+                  Menú Operativo SSC Falcón
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Módulos de Secretaría de Seguridad Ciudadana y Polifalcón
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMoreSheetOpen(false)}
+                aria-label="Cerrar menú"
+                className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/80 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-4 overflow-y-auto flex-1">
+              {/* Secondary Operational Modules */}
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-slate-300">Módulos Operativos</p>
+                <div className="grid grid-cols-1 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'unidades',
+                        title: 'Unidades SSC / Polifalcón',
+                        subtitle: 'Ente Rector, Regiones CCP, Estaciones y PACs',
+                        Icon: Building2,
+                        accent: 'text-emerald-400 bg-emerald-500/12 border-emerald-500/30',
+                      },
+                      {
+                        id: 'verificacion',
+                        title: 'Verificación SIIPOL',
+                        subtitle: 'Chequeo de ciudadanos, vehículos y solicitados',
+                        Icon: UserCheck,
+                        accent: 'text-sky-400 bg-sky-500/12 border-sky-500/30',
+                      },
+                      {
+                        id: 'inteligencia',
+                        title: 'OSC e Inteligencia',
+                        subtitle: 'Directorio georreferenciado de OSC y zonas GEDO',
+                        Icon: Shield,
+                        accent: 'text-amber-400 bg-amber-500/12 border-amber-500/30',
+                      },
+                    ] as const
+                  ).map(({ id, title, subtitle, Icon, accent }) => {
+                    const isCurrent = activeTab === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(id);
+                          setMobileMoreSheetOpen(false);
+                        }}
+                        className={`min-h-[58px] px-3.5 py-2.5 rounded-2xl border flex items-center gap-3 text-left transition-all active:scale-[0.98] cursor-pointer ${
+                          isCurrent
+                            ? 'bg-[#19283B] border-emerald-500/70 text-white'
+                            : 'bg-[#0B1117] border-slate-800/90 text-slate-200'
+                        }`}
+                      >
+                        <div
+                          className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${accent}`}
+                        >
+                          <Icon className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-semibold text-white truncate">
+                            {title}
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate">
+                            {subtitle}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Quick Actions Grid */}
+              <div className="space-y-2 pt-2 border-t border-slate-800/90">
+                <p className="text-xs font-semibold text-slate-300">Acciones Rápidas</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {canOperateField && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMoreSheetOpen(false);
+                        setCommissionModal({ open: true, editing: null });
+                      }}
+                      className="min-h-[46px] px-3 py-2 rounded-xl bg-emerald-600/20 border border-emerald-500/50 text-emerald-100 text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.97] transition-transform cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span className="truncate">Nueva Comisión</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreSheetOpen(false);
+                      setDailyReportOpen(true);
+                    }}
+                    className="min-h-[46px] px-3 py-2 rounded-xl bg-[#0B1117] border border-slate-800 text-slate-200 text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.97] transition-transform cursor-pointer"
+                  >
+                    <FileText className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="truncate">Parte 24h</span>
+                  </button>
+
+                  <a
+                    href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.siipol.phone)}`}
+                    onClick={() => setMobileMoreSheetOpen(false)}
+                    className="min-h-[46px] px-3 py-2 rounded-xl bg-[#0B1117] border border-slate-800 text-sky-200 text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.97] transition-transform"
+                  >
+                    <Phone className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span className="truncate">Llamar SIIPOL</span>
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreSheetOpen(false);
+                      void handleToggleViewMode();
+                    }}
+                    className="min-h-[46px] px-3 py-2 rounded-xl bg-[#0B1117] border border-slate-800 text-slate-200 text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.97] transition-transform cursor-pointer"
+                  >
+                    {isFullscreen ? (
+                      <Minimize2 className="w-4 h-4 text-amber-300 shrink-0" />
+                    ) : (
+                      <Maximize2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    )}
+                    <span className="truncate">
+                      {isFullscreen ? 'Ver en ventana' : 'Pantalla completa'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreSheetOpen(false);
+                      setSettingsModal({ open: true, initialTab: 'notificaciones' });
+                    }}
+                    className="min-h-[46px] px-3 py-2 rounded-xl bg-[#0B1117] border border-slate-800 text-slate-200 text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.97] transition-transform cursor-pointer"
+                  >
+                    <Settings className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="truncate">Perfil y Ajustes</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreSheetOpen(false);
+                      setHelpModalOpen(true);
+                    }}
+                    className="min-h-[46px] px-3 py-2 rounded-xl bg-[#0B1117] border border-slate-800 text-slate-200 text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.97] transition-transform cursor-pointer"
+                  >
+                    <HelpCircle className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span className="truncate">Ayuda / Manual</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Real-Time Push Alert Toasts */}
+      <LiveAlertToastStack
+        toasts={liveToasts}
+        onDismiss={(id) => setLiveToasts((curr) => curr.filter((t) => t.id !== id))}
+        onLocate={focusAlertOnMap}
+        onOpenAccessControl={
+          isCommandAdmin ? () => openAuditModal('control_acceso') : undefined
+        }
+      />
+
+      {/* Offline Connectivity Indicator */}
+      <OfflineIndicator />
+
+      {/* Modals */}
+      {canOperateField && commissionModal.open && (
+        <CommissionFormModal
+          initial={commissionModal.editing}
+          nextCode={nextCommissionCode}
+          zoneUnits={effectiveZoneUnits}
+          existingCommissions={commissions}
+          prefillUnit={commissionModal.prefillUnit}
+          defaultDestacamento={
+            selectedDestacamento === 'ALL' ? 'REG-CENTRAL' : selectedDestacamento
+          }
+          defaultAuthorizer={myOfficerDisplayLabel}
+          onClose={() =>
+            setCommissionModal({ open: false, editing: null, prefillUnit: null })
+          }
+          onSave={handleSaveCommission}
+        />
+      )}
+
+      {canOperateField && zoneUnitModal.open && (
+        <ZoneUnitFormModal
+          open={zoneUnitModal.open}
+          existingUnit={zoneUnitModal.editing}
+          defaultDestacamento={zoneUnitModal.defaultDestacamento}
+          defaultNivel={zoneUnitModal.defaultNivel}
+          defaultCompania={zoneUnitModal.defaultCompania}
+          defaultCoords={zoneUnitModal.defaultCoords}
+          canDelete={Boolean(
+            zoneUnitModal.editing &&
+              !zoneUnitModal.editing.id.startsWith('cz23_ref_') &&
+              !zoneUnitModal.editing.id.startsWith('ssc_falcon_ref_') &&
+              zoneUnitModal.editing.nivel !== 'comando_zona' &&
+              (isCommandAdmin ||
+                (canEditCatalogs && zoneUnitModal.editing.ownerId === user.uid))
+          )}
+          allUnits={effectiveZoneUnits}
+          onClose={() =>
+            setZoneUnitModal({
+              open: false,
+              editing: null,
+              defaultDestacamento: 'REG-CENTRAL',
+              defaultNivel: 'puesto_pac',
+              defaultCompania: undefined,
+              defaultCoords: null,
+            })
+          }
+          onStartRelocateOnMap={handleStartRelocateZoneUnit}
+          onRequestDelete={handleRequestDeleteZoneUnit}
+          onSubmit={handleSaveZoneUnit}
+        />
+      )}
+
+      {/* Safe In-App Confirmation Modal for Deleting Estación Policial / PAC */}
+      {deleteUnitCandidate && (() => {
+        const linkedPuestosCount =
+          deleteUnitCandidate.nivel === 'compania'
+            ? effectiveZoneUnits.filter(
+                (u) =>
+                  u.nivel === 'puesto_pac' &&
+                  u.destacamento === deleteUnitCandidate.destacamento &&
+                  (u.compania === deleteUnitCandidate.compania ||
+                    u.compania === deleteUnitCandidate.nombre)
+              ).length
+            : 0;
+        return (
+          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="w-full max-w-md bg-[#111822] border border-red-500/50 rounded-lg shadow-2xl overflow-hidden">
+              <div className="px-4 py-3 bg-red-950/70 border-b border-red-500/40 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                <h3 className="text-sm font-bold text-white uppercase tracking-wide">
+                  Confirmar Eliminación de Unidad
+                </h3>
+              </div>
+              <div className="p-4 space-y-3 text-xs text-slate-200">
+                <p>
+                  ¿Confirmas eliminar{' '}
+                  <strong className="text-white">
+                    {deleteUnitCandidate.codigo} — {deleteUnitCandidate.nombre}
+                  </strong>{' '}
+                  ({ZONE_UNIT_LEVEL_LABELS[deleteUnitCandidate.nivel]} ·{' '}
+                  {getDestacamentoMeta(deleteUnitCandidate.destacamento).shortLabel}) del
+                  despliegue orgánico de SSC Falcón / Polifalcón?
+                </p>
+                {linkedPuestosCount > 0 && (
+                  <div className="p-2.5 bg-amber-950/60 border border-amber-500/50 rounded text-amber-200 text-[11px]">
+                    Esta estación/coordinación tiene <strong>{linkedPuestosCount}</strong> PAC(s)/puesto(s)
+                    adscritos. No se borrarán automáticamente y seguirán visibles
+                    para ser reasignados o eliminados por separado.
+                  </div>
+                )}
+                <p className="text-[11px] text-slate-400">
+                  Esta acción se sincroniza de inmediato para todos los usuarios autorizados y
+                  queda registrada en la auditoría.
+                </p>
+              </div>
+              <div className="px-4 py-3 bg-[#0E151E] border-t border-slate-800 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={deletingUnitBusy}
+                  onClick={() => setDeleteUnitCandidate(null)}
+                  className="px-3.5 py-1.5 text-xs font-semibold text-slate-300 hover:text-white bg-slate-800 rounded cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingUnitBusy}
+                  onClick={async () => {
+                    setDeletingUnitBusy(true);
+                    try {
+                      await handleDeleteZoneUnit(deleteUnitCandidate);
+                      setDeleteUnitCandidate(null);
+                    } finally {
+                      setDeletingUnitBusy(false);
+                    }
+                  }}
+                  className="px-4 py-1.5 text-xs font-bold text-white bg-red-600 hover:bg-red-500 disabled:opacity-50 rounded cursor-pointer"
+                >
+                  {deletingUnitBusy ? 'Eliminando...' : 'Eliminar Definitivamente'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {canOperateField && incidentModal?.open && (
+        <IncidentFormModal
+          key={incidentModal.editing?.id ?? 'new-incident'}
+          initialCoords={incidentModal.coords}
+          commissions={commissions}
+          existingIncident={incidentModal.editing ?? null}
+          defaultCommissionId={incidentModal.commissionId}
+          defaultTipo={incidentModal.defaultTipo}
+          defaultCuadrantePaz={incidentModal.defaultCuadrantePaz}
+          defaultMunicipio={incidentModal.defaultMunicipio}
+          defaultSector={incidentModal.defaultSector}
+          onStartRelocateOnMap={handleStartRelocateIncident}
+          onClose={() => setIncidentModal(null)}
+          onSave={handleSaveIncident}
+        />
+      )}
+
+      {canOperateField && patrolModal?.open && (
+        <PatrolPointFormModal
+          initialCoords={patrolModal.coords}
+          commissions={commissions}
+          defaultCommissionId={patrolModal.commissionId}
+          defaultOfficerName={myOfficerDisplayLabel}
+          defaultCuadrantePaz={patrolModal.defaultCuadrantePaz}
+          defaultMunicipio={patrolModal.defaultMunicipio}
+          defaultSector={patrolModal.defaultSector}
+          defaultModalidad={patrolModal.defaultModalidad}
+          onClose={() => setPatrolModal(null)}
+          onSave={handleSavePatrolPoint}
+        />
+      )}
+
+      {canOperateField && supportModalCommission && (
+        <SupportAlertModal
+          commission={supportModalCommission}
+          friendlyForces={effectiveFriendlyForces}
+          onClose={() => setSupportModalCommission(null)}
+          onConfirm={(activate, motivo) =>
+            handleConfirmSupportAlert(supportModalCommission, activate, motivo)
+          }
+        />
+      )}
+
+      {canOperateField && finalizeModalCommission && (
+        <FinalizeCommissionModal
+          commission={finalizeModalCommission}
+          defaultCloserName={myOfficerDisplayLabel}
+          onClose={() => setFinalizeModalCommission(null)}
+          onConfirm={(payload) =>
+            handleConfirmFinalizeCommission(finalizeModalCommission, payload)
+          }
+        />
+      )}
+
+      {canOperateField && gangModal.open && (
+        <GangZoneFormModal
+          initial={gangModal.editing}
+          onClose={() => setGangModal({ open: false, editing: null })}
+          onSave={handleSaveGangZone}
+        />
+      )}
+
+      {canOperateField && friendlyModal.open && (
+        <FriendlyForceFormModal
+          initial={friendlyModal.editing}
+          onClose={() => setFriendlyModal({ open: false, editing: null })}
+          onSave={handleSaveFriendlyForce}
+        />
+      )}
+
+      {shareCommission && (
+        <ShareModal
+          title={
+            shareCommission.alertaApoyo || shareCommission.estado === 'apoyo_requerido'
+              ? `Reporte Alerta SOS — ${shareCommission.codigo}`
+              : `Reporte de Comisión — ${shareCommission.codigo}`
+          }
+          subtitle={`${shareCommission.jefeGrado} ${shareCommission.jefeNombre} · ${shareCommission.sector}`}
+          shareText={formatCommissionShareText(shareCommission)}
+          commission={shareCommission}
+          canEditShareLink={isCommandAdmin}
+          onClose={() => setShareCommission(null)}
+        />
+      )}
+
+      {isCommandAdmin && auditModalOpen && (
+        <AuditRegistryModal
+          officers={officers}
+          auditLogs={auditLogs}
+          accessCodes={accessCodes}
+          currentUserUid={user.uid}
+          currentUserEmail={user.email || ''}
+          isCommandAdmin={isCommandAdmin}
+          isPrimaryAdmin={isPrimaryAdmin}
+          canUseGeminiAi={canUseGeminiAi}
+          myProfile={myOfficerProfile}
+          initialTab={auditModalInitialTab}
+          onUpdateMyProfile={handleSaveOfficerProfile}
+          onApproveOfficer={handleApproveOfficer}
+          onChangeOfficerPrivilege={handleChangeOfficerPrivilege}
+          onExpelOfficer={handleExpelOfficer}
+          onRehabilitateOfficer={handleRehabilitateOfficer}
+          onCreateAccessCode={handleCreateAccessCode}
+          onUpdateAccessCodeMaxUses={handleUpdateAccessCodeMaxUses}
+          onToggleAccessCodeActive={handleToggleAccessCodeActive}
+          onDeleteAccessCode={handleDeleteAccessCode}
+          onClose={() => {
+            setAuditModalOpen(false);
+            setAuditModalInitialTab(undefined);
+          }}
+        />
+      )}
+
+      {isCommandAdmin && dataAuditModalOpen && (
+        <DataAuditModal
+          report={dataAuditReport}
+          running={dataAuditRunning}
+          executedBy={myOfficerDisplayLabel}
+          onReRunAudit={handleRunDataAudit}
+          onDeleteOrphanLiveLocation={handleDeleteOrphanLiveLocation}
+          onCleanAllOrphanLiveLocations={handleCleanAllOrphanLiveLocations}
+          onLocateCoords={focusOnCoords}
+          onClose={() => setDataAuditModalOpen(false)}
+        />
+      )}
+
+      {helpModalOpen && (
+        <HelpGuideModal
+          isCommandAdmin={isCommandAdmin}
+          onClose={() => setHelpModalOpen(false)}
+          onNavigateTab={(tab) => {
+            setActiveTab(tab);
+            if (tab === 'mapa') {
+              setMobileMapPane('mapa');
+            }
+            setHelpModalOpen(false);
+          }}
+        />
+      )}
+
+      {publicOrderReportModal && isAccessAuthorized && (
+        <PublicOrderReportModal
+          incident={publicOrderReportModal.incident}
+          initialPhase={publicOrderReportModal.phase}
+          onClose={() => setPublicOrderReportModal(null)}
+        />
+      )}
+
+      {ovsUploadModalOpen && isAccessAuthorized && canEditCatalogs && (
+        <OvsUploadModal
+          open={ovsUploadModalOpen}
+          existingReports={effectiveOvsReports}
+          onClose={() => setOvsUploadModalOpen(false)}
+          onSaveReport={handleSaveOvsReport}
+        />
+      )}
+
+      {dailyReportOpen && isAccessAuthorized && (
+        <DailyCommandReportModal
+          commissions={commissions}
+          incidents={incidents}
+          patrolPoints={patrolPoints}
+          verificationLogs={verificationLogs}
+          initialDestacamento={selectedDestacamento}
+          officerLabel={myOfficerDisplayLabel}
+          onClose={() => setDailyReportOpen(false)}
+        />
+      )}
+
+      {settingsModal.open && isAccessAuthorized && (
+        <UserSettingsModal
+          initialTab={settingsModal.initialTab}
+          email={user.email || ''}
+          displayLabel={myOfficerDisplayLabel}
+          officerProfile={myOfficerProfile}
+          privilege={myPrivilege}
+          isPrimaryAdmin={isPrimaryAdmin}
+          isCommandAdmin={isCommandAdmin}
+          pushPermission={pushPermission}
+          pushPrefs={pushPrefs}
+          onRequestPushPermission={handleRequestPushPermission}
+          onUpdatePushPrefs={handleUpdatePushPrefs}
+          onSendTestAlert={handleSendTestPushAlert}
+          onEditOfficerProfile={() => setProfileModalOpen(true)}
+          onOpenAdminUsers={
+            isCommandAdmin ? () => openAuditModal('usuarios') : undefined
+          }
+          demoSeedTotal={demoSeedSummary.total}
+          demoSeedBreakdown={demoSeedBreakdownText}
+          onPurgeDemoData={isCommandAdmin ? handlePurgeDemoData : undefined}
+          onSignOut={handleSignOut}
+          onClose={() =>
+            setSettingsModal({ open: false, initialTab: 'notificaciones' })
+          }
+        />
+      )}
+
+      {profileModalOpen && isAccessAuthorized && (
+        <OfficerRegistrationModal
+          email={user.email || ''}
+          initialProfile={myOfficerProfile}
+          defaultDisplayName={user.displayName || ''}
+          mandatory={false}
+          onClose={() => setProfileModalOpen(false)}
+          onSave={async (payload) => {
+            await handleSaveOfficerProfile(payload);
+            setProfileModalOpen(false);
+          }}
+        />
+      )}
+
+      {isAccessAuthorized &&
+        officerProfileLoaded &&
+        myOfficerProfile &&
+        !myOfficerProfile.perfilCompleto && (
+          <OfficerRegistrationModal
+            email={user.email || ''}
+            initialProfile={myOfficerProfile}
+            defaultDisplayName={user.displayName || ''}
+            mandatory
+            onSave={handleSaveOfficerProfile}
+          />
+        )}
+    </div>
+  );
+
+  if (!GOOGLE_MAPS_API_KEY) {
+    return appShell;
+  }
+
+  return (
+    <APIProvider
+      apiKey={GOOGLE_MAPS_API_KEY}
+      language="es"
+      region="VE"
+      libraries={GOOGLE_MAPS_LIBRARIES}
+    >
+      {appShell}
+    </APIProvider>
+  );
+}

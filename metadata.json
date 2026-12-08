@@ -1,0 +1,10 @@
+{
+  "name": "Secretaria de Seguridad Ciudadana del Estado Falcon",
+  "description": "Sistema de comando, control y rastreo en tiempo real de comisiones militares y policiales (terrestres y lacustres) del de estado Falcon, Venezuela.",
+  "requestFramePermissions": [
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

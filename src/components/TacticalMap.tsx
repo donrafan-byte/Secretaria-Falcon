@@ -351,6 +351,7 @@ interface TacticalMapProps {
 }
 
 const DEFAULT_CENTER = { lat: 11.24, lng: -69.72 };
+const DEFAULT_CENTER_TUPLE: [number, number] = [DEFAULT_CENTER.lat, DEFAULT_CENTER.lng];
 const DEFAULT_ZOOM = 8;
 
 type ActivePopup =
@@ -403,12 +404,19 @@ function CameraController({
   liveLocations: LiveLocation[];
 }) {
   const map = useLeafletMap();
-useEffect(() => {
+  const lastHandledFocusSeqRef = useRef<number | null>(null);
+  const lastHandledFitSeqRef = useRef<number>(0);
+  const commissionsRef = useRef<Commission[]>(commissions);
+  commissionsRef.current = commissions;
+  const liveLocationsRef = useRef<LiveLocation[]>(liveLocations);
+  liveLocationsRef.current = liveLocations;
+
+  useEffect(() => {
     if (!map) return;
     const container = map.getContainer();
-    const timer = setTimeout(() => map.invalidateSize(), 200);
+    const timer = setTimeout(() => map.invalidateSize({ pan: false }), 200);
     const observer = new ResizeObserver(() => {
-      map.invalidateSize();
+      map.invalidateSize({ pan: false });
     });
     observer.observe(container);
     return () => {
@@ -416,8 +424,11 @@ useEffect(() => {
       observer.disconnect();
     };
   }, [map]);
+
   useEffect(() => {
     if (!map || !focusTarget) return;
+    if (lastHandledFocusSeqRef.current === focusTarget.seq) return;
+    lastHandledFocusSeqRef.current = focusTarget.seq;
     if (focusTarget.zoom) {
       map.setView([focusTarget.lat, focusTarget.lng], focusTarget.zoom, { animate: true });
     } else {
@@ -426,13 +437,14 @@ useEffect(() => {
   }, [map, focusTarget]);
 
   useEffect(() => {
-    if (!map || fitAllSeq === 0) return;
-    const active = commissions.filter((c) => c.estado !== 'finalizada');
-    const activeUsers = liveLocations.filter((l) => l.enComision);
+    if (!map || fitAllSeq === 0 || lastHandledFitSeqRef.current === fitAllSeq) return;
+    lastHandledFitSeqRef.current = fitAllSeq;
+    const active = commissionsRef.current.filter((c) => c.estado !== 'finalizada');
+    const activeUsers = liveLocationsRef.current.filter((l) => l.enComision);
     const totalPoints = active.length + activeUsers.length;
 
     if (totalPoints === 0) {
-      map.setView([DEFAULT_CENTER.lat, DEFAULT_CENTER.lng], DEFAULT_ZOOM, { animate: true });
+      map.setView(DEFAULT_CENTER_TUPLE, DEFAULT_ZOOM, { animate: true });
       return;
     }
     if (totalPoints === 1) {
@@ -444,7 +456,7 @@ useEffect(() => {
     active.forEach((c) => pts.push([c.lat, c.lng]));
     activeUsers.forEach((u) => pts.push([u.lat, u.lng]));
     map.fitBounds(L.latLngBounds(pts), { padding: [64, 64], maxZoom: 15 });
-  }, [map, fitAllSeq, commissions, liveLocations]);
+  }, [map, fitAllSeq]);
 
   return null;
 }
@@ -1252,7 +1264,10 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     setSectorJumpTarget({ lat, lng, zoom: 13, seq: Date.now() });
   };
 
-  const activeLiveLocations = liveLocations.filter((l) => l.enComision);
+  const activeLiveLocations = useMemo(
+    () => liveLocations.filter((l) => l.enComision),
+    [liveLocations]
+  );
   const activeLayerCount = Object.values(layers).filter(Boolean).length;
   const isOnlyStateBoundaryActive = activeLayerCount === 1 && layers.boundaries;
 
@@ -1879,7 +1894,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         }`}
       >
         <LeafletMap
-          center={DEFAULT_CENTER}
+          center={DEFAULT_CENTER_TUPLE}
           zoom={DEFAULT_ZOOM}
           style={{ height: '100%', minHeight: '450px', width: '100%' }}
         >

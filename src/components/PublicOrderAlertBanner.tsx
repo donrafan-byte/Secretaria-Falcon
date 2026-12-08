@@ -174,7 +174,7 @@ export const PublicOrderAlertBanner: React.FC<PublicOrderAlertBannerProps> = ({
                       Telegram
                     </button>
                   )}
-                  {canOperate && (
+                  {canOperate && (!canEditIncident || canEditIncident(inc)) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -262,7 +262,7 @@ export const PublicOrderAlertBanner: React.FC<PublicOrderAlertBannerProps> = ({
                 Telegram
               </button>
             )}
-            {canOperate && (
+            {canOperate && (!canEditIncident || canEditIncident(primary)) && (
               <button
                 type="button"
                 onClick={() => void onMarkRoadCleared(primary)}
@@ -355,7 +355,7 @@ export const PublicOrderAlertBanner: React.FC<PublicOrderAlertBannerProps> = ({
                       Telegram
                     </button>
                   )}
-                  {canOperate && (
+                  {canOperate && (!canEditIncident || canEditIncident(inc)) && (
                     <button
                       type="button"
                       onClick={() => void onMarkRoadCleared(inc)}

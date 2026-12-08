@@ -43,6 +43,8 @@ interface ZoneUnitFormModalProps {
   defaultCompania?: string;
   defaultCoords?: { lat: number; lng: number } | null;
   canDelete?: boolean;
+  canEditCatalogs?: boolean;
+  isCommandAdmin?: boolean;
   allUnits: ZoneUnit[];
   onClose: () => void;
   onStartRelocateOnMap?: (unit: ZoneUnit) => void;
@@ -58,6 +60,8 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
   defaultCompania,
   defaultCoords,
   canDelete = false,
+  canEditCatalogs = false,
+  isCommandAdmin = false,
   allUnits,
   onClose,
   onStartRelocateOnMap,
@@ -310,14 +314,25 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
               </label>
               <select
                 value={nivel}
+                disabled={existingUnit?.nivel === 'comando_zona' && !isCommandAdmin}
                 onChange={(e) => setNivel(e.target.value as ZoneUnitLevel)}
-                className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white focus:outline-none focus:border-emerald-500"
+                className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white disabled:opacity-60 focus:outline-none focus:border-emerald-500"
               >
-                {Object.entries(ZONE_UNIT_LEVEL_LABELS).map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
+                {Object.entries(ZONE_UNIT_LEVEL_LABELS)
+                  .filter(([k]) => {
+                    if (k === 'comando_zona') {
+                      return isCommandAdmin || existingUnit?.nivel === 'comando_zona';
+                    }
+                    if (k === 'destacamento') {
+                      return canEditCatalogs || existingUnit?.nivel === 'destacamento';
+                    }
+                    return true;
+                  })
+                  .map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
               </select>
             </div>
 

@@ -1404,7 +1404,7 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
                     list="trujillo-roads-list"
                     type="text"
                     maxLength={120}
-                    placeholder="Ej. Troncal 001 — Agua Viva"
+                    placeholder="Ej. Troncal 003 — Coro / Punto Fijo"
                     value={viaAfectada}
                     onChange={(e) => setViaAfectada(e.target.value)}
                     className="w-full bg-[#0B1117] border border-sky-700/60 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400"
@@ -1591,7 +1591,7 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
                     list="public-order-parroquias-list"
                     type="text"
                     maxLength={80}
-                    placeholder="Ej. Granados..."
+                    placeholder="Ej. San Gabriel, Carirubana..."
                     value={parroquia}
                     onChange={(e) => setParroquia(e.target.value)}
                     className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-2.5 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
@@ -1612,7 +1612,7 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
                   required
                   minLength={2}
                   maxLength={100}
-                  placeholder="Ej. Sector Agua Viva / Km 14"
+                  placeholder="Ej. Sector Los Médanos / Km 14"
                   value={sector}
                   onChange={(e) => setSector(e.target.value)}
                   className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-2.5 py-2 text-xs text-white focus:outline-none focus:border-amber-500"

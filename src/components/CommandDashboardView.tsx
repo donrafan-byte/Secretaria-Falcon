@@ -84,6 +84,7 @@ interface CommandDashboardViewProps {
   onSelectDestacamento: (d: DestacamentoId | 'ALL') => void;
   officerLabel: string;
   officerCedula: string;
+  currentUserUid?: string;
   canOperate: boolean;
   isCommandAdmin: boolean;
   onOpenDailyReport: () => void;
@@ -134,6 +135,7 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
   onSelectDestacamento,
   officerLabel,
   officerCedula,
+  currentUserUid = '',
   canOperate,
   isCommandAdmin,
   onOpenDailyReport,
@@ -933,7 +935,7 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {!isReceived && canOperate && (
+                      {!isReceived && canOperate && (isCommandAdmin || !currentUserUid || ho.ownerId !== currentUserUid) && (
                         <button
                           type="button"
                           disabled={signingHandoverId === ho.id}
@@ -952,6 +954,11 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
                             ? 'Firmando...'
                             : 'Firmar Recepción'}
                         </button>
+                      )}
+                      {!isReceived && !isCommandAdmin && Boolean(currentUserUid) && ho.ownerId === currentUserUid && (
+                        <span className="px-2 py-1 text-[10px] font-medium bg-slate-900 border border-slate-700 text-slate-400 rounded">
+                          Esperando recepción de otro oficial
+                        </span>
                       )}
                       <button
                         type="button"

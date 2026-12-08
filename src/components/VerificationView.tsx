@@ -58,6 +58,8 @@ interface VerificationViewProps {
   friendlyForces: FriendlyForce[];
   defaultOfficerName: string;
   myLivePos: { lat: number; lng: number } | null;
+  currentUserUid?: string;
+  isCommandAdmin?: boolean;
   canOperate?: boolean;
   canEditCatalogs?: boolean;
   canDelete?: boolean;
@@ -223,6 +225,8 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
   friendlyForces,
   defaultOfficerName,
   myLivePos,
+  currentUserUid = '',
+  isCommandAdmin = false,
   canOperate = true,
   canEditCatalogs = true,
   canDelete = true,
@@ -2142,7 +2146,7 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {canOperate ? (
+                      {isCommandAdmin || canEditCatalogs || (canOperate && log.ownerId === currentUserUid) ? (
                         <select
                           aria-label="Cambiar resultado de verificación"
                           value={log.resultado}
@@ -2186,7 +2190,7 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
                         Mapa
                       </button>
 
-                      {canDelete && (
+                      {(isCommandAdmin || (canDelete && log.ownerId === currentUserUid)) && (
                         <button
                           type="button"
                           onClick={() => void onDeleteVerificationLog(log)}
@@ -2344,14 +2348,16 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
                         >
                           {isActive ? 'Marcar Capturado / Recuperado' : 'Reactivar Orden'}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void onDeleteWantedRecord(rec)}
-                          className="p-1.5 text-slate-400 hover:text-red-400 bg-[#162231] rounded cursor-pointer"
-                          title="Eliminar orden"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {(isCommandAdmin || (canEditCatalogs && rec.ownerId === currentUserUid)) && (
+                          <button
+                            type="button"
+                            onClick={() => void onDeleteWantedRecord(rec)}
+                            className="p-1.5 text-slate-400 hover:text-red-400 bg-[#162231] rounded cursor-pointer"
+                            title="Eliminar orden"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -2518,7 +2524,7 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
                     maxLength={80}
                     value={wExpediente}
                     onChange={(e) => setWExpediente(e.target.value.toUpperCase())}
-                    placeholder="Ej: EXP-TRJ-2025-00912"
+                    placeholder="Ej: EXP-FAL-2026-00912"
                     className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs font-mono-tabular text-white focus:outline-none focus:border-red-500"
                   />
                 </div>

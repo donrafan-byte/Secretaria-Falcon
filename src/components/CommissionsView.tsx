@@ -36,9 +36,12 @@ import type { CommissionInactivityInfo } from '../hooks/useCommissionInactivity'
 
 interface CommissionsViewProps {
   commissions: Commission[];
+  currentUserUid?: string;
   selectedDestacamento?: DestacamentoId | 'ALL';
   onSelectDestacamento?: (dest: DestacamentoId | 'ALL') => void;
   canOperate?: boolean;
+  canEditAll?: boolean;
+  isCommandAdmin?: boolean;
   canDelete?: boolean;
   canGiveVistoBueno?: boolean;
   inactivityMap?: Map<string, CommissionInactivityInfo>;
@@ -95,9 +98,12 @@ function sanitizeCsvCell(value: string | number | undefined | null): string {
 
 export const CommissionsView: React.FC<CommissionsViewProps> = ({
   commissions,
+  currentUserUid = '',
   selectedDestacamento = 'ALL',
   onSelectDestacamento,
   canOperate = true,
+  canEditAll = false,
+  isCommandAdmin = false,
   canDelete = true,
   canGiveVistoBueno = false,
   inactivityMap,
@@ -821,7 +827,9 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
                             Finalizar
                           </button>
                         )}
-                        {canOperate && (
+                        {canOperate &&
+                          comm.estado !== 'finalizada' &&
+                          (isCommandAdmin || canEditAll || comm.ownerId === currentUserUid) && (
                           <>
                             <button
                               type="button"
@@ -845,7 +853,7 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
                             </button>
                           </>
                         )}
-                        {canDelete && (
+                        {(isCommandAdmin || (canDelete && comm.ownerId === currentUserUid)) && (
                           <button
                             type="button"
                             onClick={() => onDeleteCommission(comm)}
@@ -1042,7 +1050,7 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
                             Finalizar
                           </button>
                         )}
-                        {canDelete && (
+                        {(isCommandAdmin || (canDelete && comm.ownerId === currentUserUid)) && (
                           <button
                             type="button"
                             onClick={() => onDeleteCommission(comm)}

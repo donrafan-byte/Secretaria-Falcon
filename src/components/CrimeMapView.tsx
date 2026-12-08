@@ -1677,7 +1677,7 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                           {formatCoords(inc.lat, inc.lng)}
                         </td>
                         <td className="py-3 px-4">
-                          {inc.estado === 'cerrada' || !canOperate ? (
+                          {!(isCommandAdmin || (canOperate && inc.estado !== 'cerrada' && (canEditAll || inc.ownerId === currentUserUid))) ? (
                             <span className="text-slate-300 font-medium">
                               {INCIDENT_STATUS_LABELS[inc.estado]}
                             </span>
@@ -1746,7 +1746,7 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                               <MapPin className="w-3.5 h-3.5" />
                               Mapa
                             </button>
-                            {canDelete && (
+                            {(isCommandAdmin || (canDelete && inc.ownerId === currentUserUid)) && (
                               <button
                                 type="button"
                                 onClick={() => onDeleteIncident(inc)}
@@ -2322,7 +2322,7 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                               <MapPin className="w-3.5 h-3.5" />
                               Ver Mapa
                             </button>
-                            {canDelete && (
+                            {(isCommandAdmin || (canDelete && inc.ownerId === currentUserUid)) && (
                               <button
                                 type="button"
                                 onClick={() => onDeleteIncident(inc)}
@@ -2871,7 +2871,7 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                           <MapPin className="w-3.5 h-3.5" />
                           Ver en Mapa
                         </button>
-                        {canDelete && (
+                        {(isCommandAdmin || (canDelete && pt.ownerId === currentUserUid)) && (
                           <button
                             type="button"
                             onClick={() => onDeletePatrolPoint(pt)}

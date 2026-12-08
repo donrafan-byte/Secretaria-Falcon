@@ -267,6 +267,27 @@ function makeSafeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${rand}`;
 }
 
+function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
+  const clean: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(obj)) {
+    if (val !== undefined) {
+      clean[key] = val;
+    }
+  }
+  return clean as T;
+}
+
+function isInsideFalconBounds(lat: number, lng: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= TRUJILLO_BOUNDS.minLat &&
+    lat <= TRUJILLO_BOUNDS.maxLat &&
+    lng >= TRUJILLO_BOUNDS.minLng &&
+    lng <= TRUJILLO_BOUNDS.maxLng
+  );
+}
+
 function getShortDeviceSummary(): string {
   if (typeof navigator === 'undefined') return 'Web';
   const ua = navigator.userAgent || '';
@@ -708,27 +729,25 @@ export default function App() {
   const effectiveZoneUnits = useMemo<ZoneUnit[]>(() => {
     // Filter out any legacy Trujillo seed documents so only Estado Falcón units display
     const falconUnits = zoneUnits.filter((u) => !u.id.startsWith('seed_cz23_'));
-    if (falconUnits.length > 0) {
-      const hasVial = falconUnits.some(
-        (u) =>
-          u.destacamento === 'VIAL-FALCON' ||
-          u.codigo === UESV_DESTACAMENTO_UNIT.codigo
-      );
-      if (hasVial) return falconUnits;
-      return [
-        ...falconUnits,
-        {
-          ...UESV_DESTACAMENTO_UNIT,
-          id: 'ssc_falcon_ref_vial_hq',
-          ownerId: 'system_ref',
-        },
-      ];
-    }
-    return INITIAL_ZONE_UNITS.map((u, idx) => ({
-      ...u,
-      id: `ssc_falcon_ref_${idx + 1}`,
-      ownerId: 'system_ref',
-    }));
+    const byCode = new Map<string, ZoneUnit>();
+
+    INITIAL_ZONE_UNITS.forEach((u, idx) => {
+      const refId =
+        u.codigo === UESV_DESTACAMENTO_UNIT.codigo
+          ? 'ssc_falcon_ref_vial_hq'
+          : `ssc_falcon_ref_${idx + 1}`;
+      byCode.set(u.codigo.trim().toUpperCase(), {
+        ...u,
+        id: refId,
+        ownerId: 'system_ref',
+      });
+    });
+
+    falconUnits.forEach((unit) => {
+      byCode.set(unit.codigo.trim().toUpperCase(), unit);
+    });
+
+    return Array.from(byCode.values());
   }, [zoneUnits]);
 
   const filteredMapZoneUnits = useMemo<ZoneUnit[]>(() => {
@@ -1913,9 +1932,15 @@ export default function App() {
       (pos) => {
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
-        const accuracyMeters = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 25;
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        const accuracyMeters =
+          Number.isFinite(pos.coords.accuracy) && pos.coords.accuracy >= 0
+            ? pos.coords.accuracy
+            : 25;
         const speedKmh =
-          typeof pos.coords.speed === 'number' && pos.coords.speed > 0
+          typeof pos.coords.speed === 'number' &&
+          Number.isFinite(pos.coords.speed) &&
+          pos.coords.speed > 0
             ? pos.coords.speed * 3.6
             : 0;
 
@@ -2528,18 +2553,33 @@ export default function App() {
     payload: CommissionFormPayload,
     existingId?: string
   ) => {
-    if (!user || !canOperateField) return;
+    if (!user || !canOperateField) {
+      throw new Error('No tienes permisos operativos para desplegar o editar comisiones.');
+    }
+    if (!isInsideFalconBounds(payload.lat, payload.lng)) {
+      throw new Error('Las coordenadas de la comisión deben estar dentro del Estado Falcón.');
+    }
     if (existingId) {
       const targetComm = commissions.find((c) => c.id === existingId);
+      if (targetComm && !isCommandAdmin && targetComm.estado === 'finalizada') {
+        throw new Error('Esta comisión ya está finalizada; solo el Administrador puede modificarla.');
+      }
       if (targetComm && !canEditCatalogs && targetComm.ownerId !== user.uid) {
-        showNotice('Solo el creador de la comisión o un Supervisor/Administrador puede editarla.');
-        return;
+        throw new Error(
+          'Solo el creador de la comisión o un Supervisor/Administrador puede editarla.'
+        );
+      }
+      if (!isCommandAdmin && payload.estado === 'finalizada') {
+        throw new Error('Usa el botón "Finalizar Comisión" para cerrar una comisión con acta.');
       }
       try {
-        await updateDoc(doc(db, 'commissions', existingId), {
-          ...payload,
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(
+          doc(db, 'commissions', existingId),
+          stripUndefined({
+            ...payload,
+            updatedAt: serverTimestamp(),
+          })
+        );
         void writeAuditLog({
           accion: 'editar',
           entidad: 'commission',
@@ -2550,21 +2590,27 @@ export default function App() {
         showNotice(`Comisión ${payload.codigo} actualizada.`);
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `commissions/${existingId}`);
+        throw err;
       }
     } else {
       const id = makeSafeId('com');
       const startCoords = clampTrujilloCoords(payload.lat, payload.lng);
+      const initialEstado = payload.estado === 'finalizada' ? 'activa' : payload.estado;
       try {
-        await setDoc(doc(db, 'commissions', id), {
-          ...payload,
-          lat: startCoords.lat,
-          lng: startCoords.lng,
-          gpsTrail: [{ lat: startCoords.lat, lng: startCoords.lng, ts: Date.now() }],
-          autorizadaPor: (payload.autorizadaPor || myOfficerDisplayLabel).trim().slice(0, 120),
-          ownerId: user.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        await setDoc(
+          doc(db, 'commissions', id),
+          stripUndefined({
+            ...payload,
+            estado: initialEstado,
+            lat: startCoords.lat,
+            lng: startCoords.lng,
+            gpsTrail: [{ lat: startCoords.lat, lng: startCoords.lng, ts: Date.now() }],
+            autorizadaPor: (payload.autorizadaPor || myOfficerDisplayLabel).trim().slice(0, 120),
+            ownerId: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
         void writeAuditLog({
           accion: 'crear',
           entidad: 'commission',
@@ -2578,12 +2624,16 @@ export default function App() {
         showNotice(`Comisión ${payload.codigo} desplegada en el mapa.`);
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `commissions/${id}`);
+        throw err;
       }
     }
   };
 
   const handleDeleteCommission = async (comm: Commission) => {
-    if (!canDeleteRecords) return;
+    if (!user || (!isCommandAdmin && !(canDeleteRecords && comm.ownerId === user.uid))) {
+      showNotice('Solo el Administrador o el creador (Supervisor) puede eliminar esta comisión.');
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'commissions', comm.id));
       void writeAuditLog({
@@ -2603,7 +2653,7 @@ export default function App() {
   const handleRelocateCommission = async (coords: { lat: number; lng: number }) => {
     if (!user || !canOperateField || !selectedCommissionId) return;
     const comm = commissions.find((c) => c.id === selectedCommissionId);
-    if (!comm || comm.estado === 'finalizada') return;
+    if (!comm || (!isCommandAdmin && comm.estado === 'finalizada')) return;
     if (!canEditCatalogs && comm.ownerId !== user.uid) {
       setMapMode('inspect');
       showNotice('Solo el responsable de la comisión o un Supervisor/Administrador puede reubicarla.');
@@ -2638,10 +2688,16 @@ export default function App() {
     activate: boolean,
     motivo: string
   ) => {
-    if (!user || !canOperateField) return;
+    if (!user || !canOperateField) {
+      throw new Error('No tienes permisos para activar o resolver alertas de apoyo.');
+    }
+    if (!isCommandAdmin && comm.estado === 'finalizada') {
+      throw new Error('La comisión ya se encuentra finalizada.');
+    }
     if (!canEditCatalogs && comm.ownerId !== user.uid) {
-      showNotice('Solo el creador de la comisión o un Supervisor/Administrador puede activar/resolver el SOS.');
-      return;
+      throw new Error(
+        'Solo el creador de la comisión o un Supervisor/Administrador puede activar/resolver el SOS.'
+      );
     }
     try {
       await updateDoc(doc(db, 'commissions', comm.id), {
@@ -2666,6 +2722,7 @@ export default function App() {
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `commissions/${comm.id}`);
+      throw err;
     }
   };
 
@@ -2921,19 +2978,25 @@ export default function App() {
         showNotice(`Novedad "${payload.titulo}" modificada y actualizada correctamente.`);
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `incidents/${existingIncident.id}`);
+        throw err;
       }
       return;
     }
 
-    if (!canOperateField) return;
+    if (!canOperateField) {
+      throw new Error('No tienes permisos operativos para registrar novedades.');
+    }
     const id = makeSafeId('inc');
     try {
-      await setDoc(doc(db, 'incidents', id), {
-        ...payload,
-        ownerId: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(
+        doc(db, 'incidents', id),
+        stripUndefined({
+          ...payload,
+          ownerId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
       const auditResumen = `Registró novedad "${payload.titulo}" (${INCIDENT_TYPE_LABELS[payload.tipo]}) en ${payload.municipio} · ${payload.sector}${extraMeta ? ` (${extraMeta})` : ''}.`.slice(
         0,
         300
@@ -2974,6 +3037,7 @@ export default function App() {
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `incidents/${id}`);
+      throw err;
     }
   };
 
@@ -3072,6 +3136,10 @@ export default function App() {
 
   const handleUpdateIncidentStatus = async (inc: Incident, estado: IncidentStatus) => {
     if (!user || !canOperateField) return;
+    if (!isCommandAdmin && inc.estado === 'cerrada') {
+      showNotice('Esta novedad ya está cerrada; solo el Administrador puede modificarla.');
+      return;
+    }
     if (!canEditCatalogs && inc.ownerId !== user.uid) {
       showNotice('Solo el creador de la novedad o un Supervisor/Administrador puede cambiar su estado.');
       return;
@@ -3101,6 +3169,10 @@ export default function App() {
 
   const handleMarkPublicOrderCleared = async (inc: Incident) => {
     if (!user || !canOperateField) return;
+    if (!isCommandAdmin && inc.estado === 'cerrada') {
+      showNotice('Esta alerta ya fue cerrada; solo el Administrador puede modificarla.');
+      return;
+    }
     if (!canEditCatalogs && inc.ownerId !== user.uid) {
       showNotice('Solo el creador de la alerta o un Supervisor/Administrador puede marcar la vía despejada.');
       return;
@@ -3133,7 +3205,10 @@ export default function App() {
   };
 
   const handleDeleteIncident = async (inc: Incident) => {
-    if (!canDeleteRecords) return;
+    if (!user || (!isCommandAdmin && !(canDeleteRecords && inc.ownerId === user.uid))) {
+      showNotice('Solo el Administrador o el creador (Supervisor) puede eliminar esta novedad.');
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'incidents', inc.id));
       if (relocatingIncident?.id === inc.id) {
@@ -3157,7 +3232,9 @@ export default function App() {
     payload: PatrolPointFormPayload,
     existingId?: string
   ) => {
-    if (!user || !canOperateField) return;
+    if (!user || !canOperateField) {
+      throw new Error('No tienes permisos operativos para registrar o editar patrullajes.');
+    }
     if (existingId) {
       const target = patrolPoints.find((p) => p.id === existingId);
       if (!target || (!canEditCatalogs && target.ownerId !== user.uid)) {
@@ -3166,10 +3243,13 @@ export default function App() {
         );
       }
       try {
-        await updateDoc(doc(db, 'patrolPoints', existingId), {
-          ...payload,
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(
+          doc(db, 'patrolPoints', existingId),
+          stripUndefined({
+            ...payload,
+            updatedAt: serverTimestamp(),
+          })
+        );
         void writeAuditLog({
           accion: 'editar',
           entidad: 'patrolPoint',
@@ -3190,12 +3270,15 @@ export default function App() {
 
     const id = makeSafeId('pat');
     try {
-      await setDoc(doc(db, 'patrolPoints', id), {
-        ...payload,
-        ownerId: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(
+        doc(db, 'patrolPoints', id),
+        stripUndefined({
+          ...payload,
+          ownerId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
       void writeAuditLog({
         accion: 'crear',
         entidad: 'patrolPoint',
@@ -3240,7 +3323,10 @@ export default function App() {
   );
 
   const handleDeletePatrolPoint = async (pt: PatrolPoint) => {
-    if (!canDeleteRecords) return;
+    if (!user || (!isCommandAdmin && !(canDeleteRecords && pt.ownerId === user.uid))) {
+      showNotice('Solo el Administrador o el creador (Supervisor) puede eliminar este patrullaje.');
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'patrolPoints', pt.id));
       void writeAuditLog({
@@ -3260,19 +3346,25 @@ export default function App() {
     payload: CuadrantePazFormPayload,
     existingCuadrante?: CuadrantePaz | null
   ) => {
-    if (!user || !canEditCatalogs) return;
+    if (!user || !canEditCatalogs) {
+      throw new Error('Solo Supervisores o Administradores pueden gestionar Cuadrantes de Paz.');
+    }
+    if (!isInsideFalconBounds(payload.lat, payload.lng)) {
+      throw new Error('Las coordenadas del cuadrante deben estar dentro del Estado Falcón.');
+    }
     const normCode = payload.codigo.trim().toUpperCase();
-    const cleanPayload = {
+    const cleanPayload = stripUndefined({
       ...payload,
       codigo: normCode,
       activa: true,
-    };
+    });
     const existingDocId =
       existingCuadrante?.id && cuadrantesDocs.some((d) => d.id === existingCuadrante.id)
         ? existingCuadrante.id
         : cuadrantesDocs.find((d) => d.codigo.trim().toUpperCase() === normCode)?.id;
 
     if (existingCuadrante) {
+      const prevNormCode = existingCuadrante.codigo.trim().toUpperCase();
       const targetId =
         existingDocId || `cuad_${normCode.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
       try {
@@ -3288,6 +3380,44 @@ export default function App() {
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+        }
+        // If code changed and old code belongs to baseline catalog, deactivate old baseline so no duplicate appears
+        if (prevNormCode !== normCode) {
+          const prevBaseline = TRUJILLO_CUADRANTES_PAZ.find(
+            (b) => b.codigo.trim().toUpperCase() === prevNormCode
+          );
+          if (prevBaseline) {
+            const prevDoc = cuadrantesDocs.find(
+              (d) => d.codigo.trim().toUpperCase() === prevNormCode && d.id !== targetId
+            );
+            if (prevDoc?.id) {
+              await updateDoc(doc(db, 'cuadrantesPaz', prevDoc.id), {
+                activa: false,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              const prevDeactivateId = `cuad_${prevNormCode.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+              if (prevDeactivateId !== targetId) {
+                await setDoc(doc(db, 'cuadrantesPaz', prevDeactivateId), {
+                  codigo: prevNormCode,
+                  nombre: prevBaseline.nombre,
+                  tipo: prevBaseline.tipo,
+                  municipio: prevBaseline.municipio,
+                  sectores: prevBaseline.sectores,
+                  organismo: prevBaseline.organismo,
+                  telefonoVen911: prevBaseline.telefonoVen911,
+                  modalidad: prevBaseline.modalidad,
+                  lat: prevBaseline.lat,
+                  lng: prevBaseline.lng,
+                  radioKm: prevBaseline.radioKm,
+                  activa: false,
+                  ownerId: user.uid,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              }
+            }
+          }
         }
         void writeAuditLog({
           accion: 'editar',
@@ -3386,15 +3516,27 @@ export default function App() {
   };
 
   const handleSaveGangZone = async (payload: GangFormPayload, existingId?: string) => {
-    if (!user || !canOperateField) return;
+    if (!user || !canOperateField) {
+      throw new Error('No tienes permisos para registrar o editar zonas de amenaza.');
+    }
+    if (!isInsideFalconBounds(payload.lat, payload.lng)) {
+      throw new Error('Las coordenadas de la zona de amenaza deben estar dentro del Estado Falcón.');
+    }
     if (existingId) {
       const target = gangZones.find((z) => z.id === existingId);
-      if (!target || (!canEditCatalogs && target.ownerId !== user.uid)) return;
+      if (!target || (!canEditCatalogs && target.ownerId !== user.uid)) {
+        throw new Error(
+          'Solo el creador del registro o un Supervisor/Administrador puede editar esta zona.'
+        );
+      }
       try {
-        await updateDoc(doc(db, 'gangZones', existingId), {
-          ...payload,
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(
+          doc(db, 'gangZones', existingId),
+          stripUndefined({
+            ...payload,
+            updatedAt: serverTimestamp(),
+          })
+        );
         void writeAuditLog({
           accion: 'editar',
           entidad: 'gangZone',
@@ -3405,18 +3547,22 @@ export default function App() {
         showNotice(`Zona de amenaza "${payload.nombre}" actualizada para todos los usuarios.`);
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `gangZones/${existingId}`);
+        throw err;
       }
       return;
     }
 
     const id = makeSafeId('gz');
     try {
-      await setDoc(doc(db, 'gangZones', id), {
-        ...payload,
-        ownerId: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(
+        doc(db, 'gangZones', id),
+        stripUndefined({
+          ...payload,
+          ownerId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
       void writeAuditLog({
         accion: 'crear',
         entidad: 'gangZone',
@@ -3427,12 +3573,16 @@ export default function App() {
       showNotice(`Zona de amenaza "${payload.nombre}" registrada y visible para todos los usuarios.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `gangZones/${id}`);
+      throw err;
     }
   };
 
   const handleToggleGangActive = async (zone: GangZone) => {
     if (!user || !canOperateField) return;
-    if (!canEditCatalogs && zone.ownerId !== user.uid) return;
+    if (!canEditCatalogs && zone.ownerId !== user.uid) {
+      showNotice('Solo el creador o un Supervisor/Administrador puede cambiar el estado de esta zona.');
+      return;
+    }
     try {
       await updateDoc(doc(db, 'gangZones', zone.id), {
         activa: !zone.activa,
@@ -3452,7 +3602,10 @@ export default function App() {
 
   const handleDeleteGangZone = async (zone: GangZone) => {
     if (!user || !canEditCatalogs) return;
-    if (!isCommandAdmin && zone.ownerId !== user.uid) return;
+    if (!isCommandAdmin && zone.ownerId !== user.uid) {
+      showNotice('Solo el Administrador o el creador (Supervisor) puede eliminar esta zona.');
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'gangZones', zone.id));
       void writeAuditLog({
@@ -3471,24 +3624,39 @@ export default function App() {
     payload: FriendlyForceFormPayload,
     existingId?: string
   ) => {
-    if (!user || !canOperateField) return;
+    if (!user || !canOperateField) {
+      throw new Error('No tienes permisos para registrar o editar organismos OSC/FANB.');
+    }
+    if (!isInsideFalconBounds(payload.lat, payload.lng)) {
+      throw new Error('Las coordenadas del organismo deben estar dentro del Estado Falcón.');
+    }
     if (existingId) {
       const persistedTarget = friendlyForces.find((f) => f.id === existingId);
       const effectiveTarget = effectiveFriendlyForces.find((f) => f.id === existingId);
-      if (!effectiveTarget || (!canEditCatalogs && effectiveTarget.ownerId !== user.uid)) return;
+      if (!effectiveTarget || (!canEditCatalogs && effectiveTarget.ownerId !== user.uid)) {
+        throw new Error(
+          'Solo el creador del registro o un Supervisor/Administrador puede editar este organismo.'
+        );
+      }
       try {
         if (persistedTarget) {
-          await updateDoc(doc(db, 'friendlyForces', existingId), {
-            ...payload,
-            updatedAt: serverTimestamp(),
-          });
+          await updateDoc(
+            doc(db, 'friendlyForces', existingId),
+            stripUndefined({
+              ...payload,
+              updatedAt: serverTimestamp(),
+            })
+          );
         } else {
-          await setDoc(doc(db, 'friendlyForces', existingId), {
-            ...payload,
-            ownerId: user.uid,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+          await setDoc(
+            doc(db, 'friendlyForces', existingId),
+            stripUndefined({
+              ...payload,
+              ownerId: user.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            })
+          );
         }
         void writeAuditLog({
           accion: 'editar',
@@ -3500,18 +3668,22 @@ export default function App() {
         showNotice(`Organismo "${payload.nombre}" actualizado para todos los usuarios.`);
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `friendlyForces/${existingId}`);
+        throw err;
       }
       return;
     }
 
     const id = makeSafeId('ff');
     try {
-      await setDoc(doc(db, 'friendlyForces', id), {
-        ...payload,
-        ownerId: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(
+        doc(db, 'friendlyForces', id),
+        stripUndefined({
+          ...payload,
+          ownerId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
       void writeAuditLog({
         accion: 'crear',
         entidad: 'friendlyForce',
@@ -3522,12 +3694,16 @@ export default function App() {
       showNotice(`Organismo "${payload.nombre}" registrado y visible para todos los usuarios.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `friendlyForces/${id}`);
+      throw err;
     }
   };
 
   const handleToggleForceAvailable = async (force: FriendlyForce) => {
     if (!user || !canOperateField) return;
-    if (!canEditCatalogs && force.ownerId !== user.uid) return;
+    if (!canEditCatalogs && force.ownerId !== user.uid) {
+      showNotice('Solo el creador o un Supervisor/Administrador puede cambiar la disponibilidad.');
+      return;
+    }
     const isPersisted = friendlyForces.some((f) => f.id === force.id);
     try {
       if (isPersisted) {
@@ -3537,13 +3713,18 @@ export default function App() {
         });
       } else {
         const { id, createdAt: _c, updatedAt: _u, ...fields } = force;
-        await setDoc(doc(db, 'friendlyForces', id), {
-          ...fields,
-          ownerId: user.uid,
-          disponible: !force.disponible,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        void _c;
+        void _u;
+        await setDoc(
+          doc(db, 'friendlyForces', id),
+          stripUndefined({
+            ...fields,
+            ownerId: user.uid,
+            disponible: !force.disponible,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
       }
       void writeAuditLog({
         accion: 'cambio_estado',
@@ -3559,7 +3740,10 @@ export default function App() {
 
   const handleDeleteFriendlyForce = async (force: FriendlyForce) => {
     if (!user || !canEditCatalogs) return;
-    if (!isCommandAdmin && force.ownerId !== user.uid) return;
+    if (!isCommandAdmin && force.ownerId !== user.uid) {
+      showNotice('Solo el Administrador o el creador (Supervisor) puede eliminar este organismo.');
+      return;
+    }
     const isPersisted = friendlyForces.some((f) => f.id === force.id);
     try {
       if (isPersisted) {
@@ -3579,15 +3763,20 @@ export default function App() {
   };
 
   const handleSaveVerificationLog = async (payload: VerificationLogFormPayload) => {
-    if (!user || !canOperateField) return;
+    if (!user || !canOperateField) {
+      throw new Error('No tienes permisos operativos para registrar verificaciones.');
+    }
     const id = makeSafeId('ver');
     try {
-      await setDoc(doc(db, 'verificationLogs', id), {
-        ...payload,
-        ownerId: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(
+        doc(db, 'verificationLogs', id),
+        stripUndefined({
+          ...payload,
+          ownerId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
       void writeAuditLog({
         accion: 'crear',
         entidad: 'verificationLog',
@@ -3634,7 +3823,10 @@ export default function App() {
   };
 
   const handleDeleteVerificationLog = async (log: VerificationLog) => {
-    if (!canDeleteRecords) return;
+    if (!user || (!isCommandAdmin && !(canDeleteRecords && log.ownerId === user.uid))) {
+      showNotice('Solo el Administrador o el creador (Supervisor) puede eliminar esta verificación.');
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'verificationLogs', log.id));
       void writeAuditLog({
@@ -3654,13 +3846,18 @@ export default function App() {
     payload: WantedRecordFormPayload,
     existingId?: string
   ) => {
-    if (!user || !canEditCatalogs) return;
+    if (!user || !canEditCatalogs) {
+      throw new Error('Solo Supervisores o Administradores pueden gestionar registros judiciales.');
+    }
     if (existingId) {
       try {
-        await updateDoc(doc(db, 'wantedRecords', existingId), {
-          ...payload,
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(
+          doc(db, 'wantedRecords', existingId),
+          stripUndefined({
+            ...payload,
+            updatedAt: serverTimestamp(),
+          })
+        );
         void writeAuditLog({
           accion: 'editar',
           entidad: 'wantedRecord',
@@ -3678,12 +3875,15 @@ export default function App() {
 
     const id = makeSafeId('wnt');
     try {
-      await setDoc(doc(db, 'wantedRecords', id), {
-        ...payload,
-        ownerId: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(
+        doc(db, 'wantedRecords', id),
+        stripUndefined({
+          ...payload,
+          ownerId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
       void writeAuditLog({
         accion: 'crear',
         entidad: 'wantedRecord',
@@ -3728,7 +3928,10 @@ export default function App() {
   };
 
   const handleDeleteWantedRecord = async (record: WantedRecord) => {
-    if (!canEditCatalogs) return;
+    if (!user || (!isCommandAdmin && !(canEditCatalogs && record.ownerId === user.uid))) {
+      showNotice('Solo el Administrador o el creador (Supervisor) puede eliminar esta orden judicial.');
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'wantedRecords', record.id));
       void writeAuditLog({
@@ -3749,7 +3952,18 @@ export default function App() {
     values: ZoneUnitFormValues,
     editingId?: string
   ) => {
-    if (!user || !canOperateField) return;
+    if (!user || !canOperateField) {
+      throw new Error('No tienes permisos para registrar o editar unidades orgánicas.');
+    }
+    if (!isInsideFalconBounds(values.lat, values.lng)) {
+      throw new Error('Las coordenadas de la unidad deben estar dentro del Estado Falcón.');
+    }
+    if (!isCommandAdmin && values.nivel === 'comando_zona') {
+      throw new Error(
+        'Solo el Administrador de Comando puede crear o editar la sede principal (Comando de Zona).'
+      );
+    }
+
     const existingTarget = editingId
       ? zoneUnits.find((u) => u.id === editingId)
       : undefined;
@@ -3760,12 +3974,23 @@ export default function App() {
         existingTarget
     );
     if (isExistingRealDoc && editingId && existingTarget) {
-      if (!canEditCatalogs && existingTarget.ownerId !== user.uid) return;
+      if (!isCommandAdmin && existingTarget.nivel === 'comando_zona') {
+        throw new Error('Solo el Administrador puede editar la sede Comando de Zona.');
+      }
+      if (!canEditCatalogs && existingTarget.ownerId !== user.uid) {
+        throw new Error('Solo el creador de la unidad o un Supervisor/Administrador puede editarla.');
+      }
+      if (!canEditCatalogs && values.nivel !== existingTarget.nivel) {
+        throw new Error('Solo un Supervisor o Administrador puede cambiar el nivel de la unidad.');
+      }
       try {
-        await updateDoc(doc(db, 'zoneUnits', editingId), {
-          ...values,
-          updatedAt: serverTimestamp(),
-        });
+        await updateDoc(
+          doc(db, 'zoneUnits', editingId),
+          stripUndefined({
+            ...values,
+            updatedAt: serverTimestamp(),
+          })
+        );
         void writeAuditLog({
           accion: 'editar',
           entidad: 'zoneUnit',
@@ -3781,17 +4006,31 @@ export default function App() {
       return;
     }
 
+    if (!canEditCatalogs && values.nivel === 'destacamento') {
+      throw new Error(
+        'Solo un Supervisor o Administrador puede registrar una Región / Destacamento.'
+      );
+    }
+
+    const refSuffix = editingId?.startsWith('ssc_falcon_ref_')
+      ? editingId.replace('ssc_falcon_ref_', '')
+      : '';
     const id =
       editingId === 'ssc_falcon_ref_vial_hq'
         ? 'seed_ssc_falcon_vial_hq'
-        : makeSafeId('sscf');
+        : refSuffix
+          ? `seed_ssc_falcon_${refSuffix.padStart(2, '0')}`
+          : makeSafeId('sscf');
     try {
-      await setDoc(doc(db, 'zoneUnits', id), {
-        ...values,
-        ownerId: user.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(
+        doc(db, 'zoneUnits', id),
+        stripUndefined({
+          ...values,
+          ownerId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
       void writeAuditLog({
         accion: 'crear',
         entidad: 'zoneUnit',
@@ -3812,11 +4051,18 @@ export default function App() {
     nextStatus: ZoneUnitStatus
   ) => {
     if (!user || !canOperateField) return;
+    if (unit.nivel === 'comando_zona' && !isCommandAdmin) {
+      showNotice('Solo el Administrador puede cambiar el estado operativo del Comando de Zona.');
+      return;
+    }
+    if (!canEditCatalogs && unit.ownerId !== user.uid) {
+      showNotice('Solo el creador o un Supervisor/Administrador puede cambiar el estado operativo.');
+      return;
+    }
     if (unit.id.startsWith('cz23_ref_') || unit.id.startsWith('ssc_falcon_ref_')) {
       showNotice('Sincronizando estructura inicial de SSC Falcón / Polifalcón, intenta en unos segundos.');
       return;
     }
-    if (!canEditCatalogs && unit.ownerId !== user.uid) return;
     try {
       await updateDoc(doc(db, 'zoneUnits', unit.id), {
         estadoOperativo: nextStatus,
@@ -3837,8 +4083,17 @@ export default function App() {
 
   const handleDeleteZoneUnit = async (unit: ZoneUnit) => {
     if (!user || !canEditCatalogs) return;
-    if (unit.id.startsWith('cz23_ref_') || unit.id.startsWith('ssc_falcon_ref_')) return;
-    if (!isCommandAdmin && unit.ownerId !== user.uid) return;
+    if (
+      unit.id.startsWith('cz23_ref_') ||
+      unit.id.startsWith('ssc_falcon_ref_') ||
+      unit.nivel === 'comando_zona'
+    ) {
+      return;
+    }
+    if (!isCommandAdmin && unit.ownerId !== user.uid) {
+      showNotice('Solo el Administrador o el creador (Supervisor) puede eliminar esta unidad.');
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'zoneUnits', unit.id));
       void writeAuditLog({
@@ -3880,6 +4135,10 @@ export default function App() {
   const handleStartRelocateZoneUnit = useCallback(
     (unit: ZoneUnit) => {
       if (!user || !canOperateField) return;
+      if (unit.nivel === 'comando_zona' && !isCommandAdmin) {
+        showNotice('Solo el Administrador puede reubicar la sede Comando de Zona.');
+        return;
+      }
       if (unit.id.startsWith('cz23_ref_') || unit.id.startsWith('ssc_falcon_ref_')) {
         showNotice('Sincronizando estructura inicial de SSC Falcón / Polifalcón, intenta en unos segundos.');
         return;
@@ -3896,16 +4155,28 @@ export default function App() {
       setFocusTarget({ lat: unit.lat, lng: unit.lng, zoom: 13, seq: Date.now() });
       showNotice(`Toca en el mapa la nueva ubicación para ${unit.codigo} (${unit.nombre}).`);
     },
-    [user, canOperateField, canEditCatalogs, showNotice]
+    [user, canOperateField, isCommandAdmin, canEditCatalogs, showNotice]
   );
 
   const handleRelocateZoneUnitCoords = async (coords: { lat: number; lng: number }) => {
     if (!user || !canOperateField || !relocatingUnit) return;
     const target = zoneUnits.find((u) => u.id === relocatingUnit.id) ?? relocatingUnit;
-    if (target.id.startsWith('cz23_ref_') || target.id.startsWith('ssc_falcon_ref_')) return;
-    if (!canEditCatalogs && target.ownerId !== user.uid) {
+    if (target.id.startsWith('cz23_ref_') || target.id.startsWith('ssc_falcon_ref_')) {
       setRelocatingUnit(null);
       setMapMode('inspect');
+      return;
+    }
+    if (
+      (target.nivel === 'comando_zona' && !isCommandAdmin) ||
+      (!canEditCatalogs && target.ownerId !== user.uid)
+    ) {
+      setRelocatingUnit(null);
+      setMapMode('inspect');
+      showNotice('No tienes permisos para reubicar esta unidad.');
+      return;
+    }
+    if (!isInsideFalconBounds(coords.lat, coords.lng)) {
+      showNotice('Las coordenadas seleccionadas deben estar dentro del Estado Falcón.');
       return;
     }
     try {
@@ -3983,6 +4254,12 @@ export default function App() {
 
   const handleReceiveShiftHandover = async (handover: ShiftHandover) => {
     if (!user || !canOperateField || handover.recibidoPorUid) return;
+    if (!isCommandAdmin && handover.ownerId === user.uid) {
+      showNotice(
+        'Por doble custodia, otro oficial o el Administrador debe firmar la recepción del turno.'
+      );
+      return;
+    }
     try {
       await updateDoc(doc(db, 'shiftHandovers', handover.id), {
         recibidoPor: myOfficerDisplayLabel.slice(0, 120),
@@ -4000,7 +4277,6 @@ export default function App() {
       showNotice(`Recepción de guardia (${handover.destacamento}) firmada conforme.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `shiftHandovers/${handover.id}`);
-      throw err;
     }
   };
 
@@ -4763,6 +5039,9 @@ export default function App() {
         allCommissions={commissions}
         friendlyForces={effectiveFriendlyForces}
         canOperate={canOperateField}
+        canResolveSupport={(comm) =>
+          comm.estado !== 'finalizada' && (canEditCatalogs || comm.ownerId === user.uid)
+        }
         muted={alertMuted}
         onToggleMute={() => setAlertMuted((m) => !m)}
         onLocate={(comm) => {
@@ -4771,7 +5050,7 @@ export default function App() {
           focusOnCoords(comm.lat, comm.lng, 14);
         }}
         onResolveAlert={(comm) => {
-          void handleConfirmSupportAlert(comm, false, '');
+          void handleConfirmSupportAlert(comm, false, '').catch(() => {});
         }}
         onShareAlert={(comm) => setShareCommission(comm)}
       />
@@ -5565,6 +5844,13 @@ export default function App() {
                 liveGpsCommissionId={liveGpsCommissionId}
                 patrolRadiusKm={patrolRadiusKm}
                 canOperate={canOperateField}
+                canModifyCommission={Boolean(
+                  selectedCommission &&
+                    (isCommandAdmin ||
+                      (canOperateField &&
+                        selectedCommission.estado !== 'finalizada' &&
+                        (canEditCatalogs || selectedCommission.ownerId === user.uid)))
+                )}
                 canFinalize={
                   selectedCommission ? canUserFinalizeCommission(selectedCommission) : false
                 }
@@ -5622,6 +5908,7 @@ export default function App() {
                 onSelectDestacamento={setSelectedDestacamento}
                 officerLabel={myOfficerDisplayLabel}
                 officerCedula={myOfficerProfile?.cedula || ''}
+                currentUserUid={user.uid}
                 canOperate={canOperateField}
                 isCommandAdmin={isCommandAdmin}
                 onOpenDailyReport={() => setDailyReportOpen(true)}
@@ -5684,7 +5971,10 @@ export default function App() {
             {activeTab === 'comisiones' && (
               <CommissionsView
                 commissions={commissions}
+                currentUserUid={user.uid}
                 canOperate={canOperateField}
+                canEditAll={canEditCatalogs}
+                isCommandAdmin={isCommandAdmin}
                 canDelete={canDeleteRecords}
                 canFinalizeCommission={canUserFinalizeCommission}
                 canGiveVistoBueno={canEditCatalogs}
@@ -5722,8 +6012,10 @@ export default function App() {
                 friendlyForces={effectiveFriendlyForces}
                 defaultOfficerName={myOfficerDisplayLabel}
                 myLivePos={myLivePos ? { lat: myLivePos.lat, lng: myLivePos.lng } : null}
+                currentUserUid={user.uid}
                 canOperate={canOperateField}
                 canEditCatalogs={canEditCatalogs}
+                isCommandAdmin={isCommandAdmin}
                 canDelete={canDeleteRecords}
                 onSaveVerificationLog={handleSaveVerificationLog}
                 onUpdateVerificationResult={handleUpdateVerificationResult}
@@ -6209,6 +6501,8 @@ export default function App() {
           defaultNivel={zoneUnitModal.defaultNivel}
           defaultCompania={zoneUnitModal.defaultCompania}
           defaultCoords={zoneUnitModal.defaultCoords}
+          canEditCatalogs={canEditCatalogs}
+          isCommandAdmin={isCommandAdmin}
           canDelete={Boolean(
             zoneUnitModal.editing &&
               !zoneUnitModal.editing.id.startsWith('cz23_ref_') &&

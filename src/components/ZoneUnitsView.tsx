@@ -254,9 +254,12 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
   };
 
   const canEditUnit = (u: ZoneUnit) =>
-    canOperate && (canModerate || u.ownerId === currentUserUid);
+    canOperate &&
+    (u.nivel !== 'comando_zona' || isCommandAdmin) &&
+    (canModerate || u.ownerId === currentUserUid);
 
   const canDeleteUnit = (u: ZoneUnit) =>
+    !u.id.startsWith('ssc_falcon_ref_') &&
     !u.id.startsWith('ssc_fal_ref_') &&
     !u.id.startsWith('cz23_ref_') &&
     u.nivel !== 'comando_zona' &&

@@ -111,9 +111,9 @@ const MUNICIPALITY_ALIASES: Record<string, string[]> = {
 };
 
 /**
- * Resolves any GangZone or FriendlyForce record to its Trujillo Municipality
+ * Resolves any GangZone or FriendlyForce record to its Falcón Municipality
  * using exact point-in-polygon geometry first, then sector text matching
- * (useful for lacustre zones over Lake Maracaibo), then nearest municipality centroid.
+ * (useful for coastal/maritime zones), then nearest municipality centroid.
  */
 export function resolveTrujilloMunicipality(
   sector: string,

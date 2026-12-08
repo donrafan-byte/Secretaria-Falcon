@@ -31,8 +31,8 @@ export const GeoPhotoPicker: React.FC<GeoPhotoPickerProps> = ({
     setError(null);
     setProcessing(true);
     try {
-      const safeLat = Number.isFinite(lat) ? lat : 9.4685;
-      const safeLng = Number.isFinite(lng) ? lng : -71.0665;
+      const safeLat = Number.isFinite(lat) ? lat : 11.4045;
+      const safeLng = Number.isFinite(lng) ? lng : -69.6734;
       const stamped = await stampAndCompressGeoPhoto(file, {
         lat: safeLat,
         lng: safeLng,

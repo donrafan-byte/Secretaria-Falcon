@@ -19,6 +19,7 @@ interface EmergencyBannerProps {
   allCommissions: Commission[];
   friendlyForces: FriendlyForce[];
   canOperate?: boolean;
+  canResolveSupport?: (commission: Commission) => boolean;
   muted: boolean;
   onToggleMute: () => void;
   onLocate: (commission: Commission) => void;
@@ -31,6 +32,7 @@ export const EmergencyBanner: React.FC<EmergencyBannerProps> = ({
   allCommissions,
   friendlyForces,
   canOperate = true,
+  canResolveSupport,
   muted,
   onToggleMute,
   onLocate,
@@ -183,7 +185,7 @@ export const EmergencyBanner: React.FC<EmergencyBannerProps> = ({
                     <Share2 className="w-3.5 h-3.5" />
                     Compartir SOS
                   </button>
-                  {canOperate && (
+                  {canOperate && (!canResolveSupport || canResolveSupport(comm)) && (
                     <button
                       type="button"
                       onClick={() => onResolveAlert(comm)}

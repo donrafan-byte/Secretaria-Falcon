@@ -63,6 +63,7 @@ interface CommissionDetailDrawerProps {
   liveGpsCommissionId: string | null;
   patrolRadiusKm: number;
   canOperate?: boolean;
+  canModifyCommission?: boolean;
   canFinalize?: boolean;
   canGiveVistoBueno?: boolean;
   inactivityInfo?: CommissionInactivityInfo | null;
@@ -87,6 +88,7 @@ export const CommissionDetailDrawer: React.FC<CommissionDetailDrawerProps> = ({
   liveGpsCommissionId,
   patrolRadiusKm,
   canOperate = true,
+  canModifyCommission,
   canFinalize = false,
   canGiveVistoBueno = false,
   inactivityInfo = null,
@@ -145,6 +147,7 @@ export const CommissionDetailDrawer: React.FC<CommissionDetailDrawerProps> = ({
   const isSos = commission.alertaApoyo || commission.estado === 'apoyo_requerido';
   const isLacustre = commission.modalidad === 'lacustre';
   const isGpsActive = liveGpsCommissionId === commission.id;
+  const allowModify = canModifyCommission ?? (canOperate && commission.estado !== 'finalizada');
 
   const handleCopyPhone = () => {
     navigator.clipboard?.writeText(commission.jefeTelefono).catch(() => {});
@@ -211,7 +214,7 @@ export const CommissionDetailDrawer: React.FC<CommissionDetailDrawerProps> = ({
             >
               <Share2 className="w-4 h-4" />
             </button>
-            {canOperate && commission.estado !== 'finalizada' && (
+            {allowModify && (
               <button
                 type="button"
                 onClick={() => onEditCommission(commission)}
@@ -317,56 +320,64 @@ export const CommissionDetailDrawer: React.FC<CommissionDetailDrawerProps> = ({
         </div>
 
         {/* Tactical Actions Row */}
-        {canOperate && (
+        {(canOperate || allowModify) && (
           <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              disabled={commission.estado === 'finalizada'}
-              onClick={() => onOpenSupportModal(commission)}
-              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap ${
-                isSos
-                  ? 'bg-emerald-700 hover:bg-emerald-600 text-white'
-                  : 'bg-red-600 hover:bg-red-500 text-white'
-              }`}
-            >
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              {isSos ? 'Resolver Apoyo' : 'Pedir Apoyo (SOS)'}
-            </button>
+            {allowModify && (
+              <button
+                type="button"
+                disabled={commission.estado === 'finalizada'}
+                onClick={() => onOpenSupportModal(commission)}
+                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap ${
+                  isSos
+                    ? 'bg-emerald-700 hover:bg-emerald-600 text-white'
+                    : 'bg-red-600 hover:bg-red-500 text-white'
+                }`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                {isSos ? 'Resolver Apoyo' : 'Pedir Apoyo (SOS)'}
+              </button>
+            )}
 
-            <button
-              type="button"
-              disabled={commission.estado === 'finalizada'}
-              onClick={() => onToggleLiveGps(commission.id)}
-              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md border transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap ${
-                isGpsActive
-                  ? 'bg-sky-600/25 border-sky-400 text-sky-200'
-                  : 'bg-[#192332] border-slate-700 text-slate-200 hover:bg-[#223044]'
-              }`}
-            >
-              <Navigation className="w-3.5 h-3.5 shrink-0" />
-              {isGpsActive ? 'Detener GPS Vivo' : 'Transmitir GPS'}
-            </button>
+            {allowModify && (
+              <button
+                type="button"
+                disabled={commission.estado === 'finalizada'}
+                onClick={() => onToggleLiveGps(commission.id)}
+                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md border transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap ${
+                  isGpsActive
+                    ? 'bg-sky-600/25 border-sky-400 text-sky-200'
+                    : 'bg-[#192332] border-slate-700 text-slate-200 hover:bg-[#223044]'
+                }`}
+              >
+                <Navigation className="w-3.5 h-3.5 shrink-0" />
+                {isGpsActive ? 'Detener GPS Vivo' : 'Transmitir GPS'}
+              </button>
+            )}
 
-            <button
-              type="button"
-              disabled={commission.estado === 'finalizada'}
-              onClick={onStartRelocate}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-[#192332] hover:bg-[#223044] border border-slate-700/80 text-slate-200 transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
-            >
-              <Crosshair className="w-3.5 h-3.5 shrink-0" />
-              Mover en Mapa
-            </button>
+            {allowModify && (
+              <button
+                type="button"
+                disabled={commission.estado === 'finalizada'}
+                onClick={onStartRelocate}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-[#192332] hover:bg-[#223044] border border-slate-700/80 text-slate-200 transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+              >
+                <Crosshair className="w-3.5 h-3.5 shrink-0" />
+                Mover en Mapa
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() =>
-                onMarkIncidentHere({ lat: commission.lat, lng: commission.lng }, commission.id)
-              }
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-[#192332] hover:bg-[#223044] border border-slate-700/80 text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Flame className="w-3.5 h-3.5 shrink-0" />
-              Novedad Aquí
-            </button>
+            {canOperate && (
+              <button
+                type="button"
+                onClick={() =>
+                  onMarkIncidentHere({ lat: commission.lat, lng: commission.lng }, commission.id)
+                }
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-[#192332] hover:bg-[#223044] border border-slate-700/80 text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Flame className="w-3.5 h-3.5 shrink-0" />
+                Novedad Aquí
+              </button>
+            )}
           </div>
         )}
 

@@ -49,7 +49,9 @@ function normalizeUpper(text: string): string {
 }
 
 function parseEsInt(raw: string): number {
-  const cleaned = raw.replace(/\./g, '').replace(/,/g, '').replace(/[^\d-]/g, '');
+  const trimmed = raw.trim();
+  if (trimmed === '-' || trimmed === '–' || trimmed === '—') return 0;
+  const cleaned = trimmed.replace(/\./g, '').replace(/,/g, '').replace(/[^\d-]/g, '');
   const n = Number.parseInt(cleaned, 10);
   if (!Number.isFinite(n)) return 0;
   return n === 0 ? 0 : n;
@@ -335,7 +337,7 @@ function expandCompositeRowTokens(rowTokens: PdfTextToken[]): PdfTextToken[] {
   const expanded: PdfTextToken[] = [];
   for (const tok of rowTokens) {
     const parts = tok.str.split(/\s+/).filter(Boolean);
-    const hasNumPart = parts.some((p) => /^(?:\d{1,3}(?:[.,]\d{3})+|\d{1,6}|-)$/.test(p));
+    const hasNumPart = parts.some((p) => /^(?:\d{1,3}(?:[.,]\d{3})+|\d{1,6}|[-–—])$/.test(p));
     if (parts.length > 1 && hasNumPart) {
       const totalChars = tok.str.length || 1;
       let cursor = 0;
@@ -359,7 +361,7 @@ function expandCompositeRowTokens(rowTokens: PdfTextToken[]): PdfTextToken[] {
 }
 
 function isIntCellToken(str: string): boolean {
-  return /^(?:\d{1,3}(?:[.,]\d{3})+|\d{1,6})$/.test(str.trim());
+  return /^(?:\d{1,3}(?:[.,]\d{3})+|\d{1,6}|[-–—])$/.test(str.trim());
 }
 
 function parseMunicipalitiesPage(tokens: PdfTextToken[], rows: VisualRow[]): OvsMunicipalityRow[] {

@@ -19,7 +19,7 @@ const QUICK_REASONS = [
   'Enfrentamiento armado / Detonaciones en el sector',
   'Superioridad numérica de grupo delictivo',
   'Falla mecánica / Embarcación a la deriva en zona de riesgo',
-  'Persecución en caliente hacia Troncal 001 / Lago',
+  'Persecución en caliente hacia Troncal 003 / Costa',
   'Cierre perimetral y apoyo interinstitucional requerido',
 ];
 
@@ -34,6 +34,7 @@ export const SupportAlertModal: React.FC<SupportAlertModalProps> = ({
     commission.motivoAlerta || QUICK_REASONS[0]
   );
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const nearestForces = friendlyForces
     .filter((f) => f.disponible)
@@ -46,10 +47,17 @@ export const SupportAlertModal: React.FC<SupportAlertModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
     setSubmitting(true);
     try {
       await onConfirm(!isCurrentlyActive, isCurrentlyActive ? '' : motivo.trim().slice(0, 300));
       onClose();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo actualizar la alerta de apoyo. Verifica tus permisos.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -86,6 +94,11 @@ export const SupportAlertModal: React.FC<SupportAlertModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          {error && (
+            <div className="p-2.5 rounded bg-red-950/75 border border-red-500/60 text-xs text-red-200">
+              {error}
+            </div>
+          )}
           <div className="text-xs text-slate-300 space-y-1">
             <div>
               <span className="text-slate-400">Jefe de Comisión:</span>{' '}

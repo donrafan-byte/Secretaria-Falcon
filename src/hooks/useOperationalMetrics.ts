@@ -87,7 +87,6 @@ export function useOperationalMetrics({
   }, [commissions, railSearch, railModeFilter, selectedDestacamento]);
 
   const nextCommissionCode = useMemo(() => {
-    const num = commissions.length + 1;
     const prefix =
       selectedDestacamento === 'REG-CENTRAL'
         ? 'COM-CENT'
@@ -102,8 +101,20 @@ export function useOperationalMetrics({
                 : selectedDestacamento === 'VIAL-FALCON'
                   ? 'COM-VIAL'
                   : 'COM-SSC';
+    const pattern = new RegExp(`^${prefix}-(\\d+)$`, 'i');
+    let maxNum = 0;
+    for (const c of commissions) {
+      const match = (c.codigo || '').trim().match(pattern);
+      if (match) {
+        const parsed = parseInt(match[1], 10);
+        if (Number.isFinite(parsed) && parsed > maxNum) {
+          maxNum = parsed;
+        }
+      }
+    }
+    const num = Math.max(commissions.length + 1, maxNum + 1);
     return `${prefix}-${String(num).padStart(2, '0')}`;
-  }, [commissions.length, selectedDestacamento]);
+  }, [commissions, selectedDestacamento]);
 
   const demoSeedSummary = useMemo<DemoSeedSummary>(() => {
     const seedComm = commissions.filter((c) => c.id.startsWith('seed_')).length;

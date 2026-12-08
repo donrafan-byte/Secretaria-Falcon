@@ -61,13 +61,44 @@ export interface FirestoreErrorInfo {
   };
 }
 
-export function handleFirestoreError(
+function formatFirestoreUserMessage(
+  rawMessage: string,
+  operationType: OperationType,
+  fallbackMessage?: string
+): string {
+  const lower = rawMessage.toLowerCase();
+  if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
+    return fallbackMessage || 'Permisos insuficientes en Firestore para completar esta operación. Verifique que su sesión esté activa y autorizada.';
+  }
+  if (lower.includes('unavailable') || lower.includes('network') || lower.includes('offline')) {
+    return 'Error de conexión con la base de datos. Verifique su enlace de red e intente nuevamente.';
+  }
+  if (lower.includes('quota-exceeded') || lower.includes('resource-exhausted')) {
+    return 'Se alcanzó temporalmente el límite de consultas en la nube. Reintente en unos segundos.';
+  }
+  if (fallbackMessage) return fallbackMessage;
+  const opLabel =
+    operationType === OperationType.CREATE
+      ? 'crear'
+      : operationType === OperationType.UPDATE
+      ? 'actualizar'
+      : operationType === OperationType.DELETE
+      ? 'eliminar'
+      : operationType === OperationType.WRITE
+      ? 'guardar'
+      : 'consultar';
+  return `No se pudo ${opLabel} el registro en la nube (${rawMessage}).`;
+}
+
+export function logFirestoreError(
   error: unknown,
   operationType: OperationType,
-  path: string | null
-): never {
+  path: string | null,
+  fallbackMessage?: string
+): string {
+  const rawMessage = error instanceof Error ? error.message : String(error);
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: rawMessage,
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -84,7 +115,17 @@ export function handleFirestoreError(
     path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  return formatFirestoreUserMessage(rawMessage, operationType, fallbackMessage);
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null,
+  fallbackMessage?: string
+): never {
+  const userMessage = logFirestoreError(error, operationType, path, fallbackMessage);
+  throw new Error(userMessage);
 }
 
 // Mandatory startup connection check

@@ -304,14 +304,39 @@ function printHtmlDocument(title: string, bodyHtml: string): boolean {
     }, 1500);
   };
 
-  window.setTimeout(() => {
+  let printed = false;
+  const runPrint = () => {
+    if (printed) return;
+    printed = true;
     try {
       win.focus();
       win.print();
     } finally {
       cleanup();
     }
-  }, 350);
+  };
+
+  const images = Array.from(doc.images || []);
+  if (images.length === 0 || images.every((img) => img.complete)) {
+    window.setTimeout(runPrint, 250);
+  } else {
+    let remaining = images.length;
+    const onImgDone = () => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        window.setTimeout(runPrint, 120);
+      }
+    };
+    images.forEach((img) => {
+      if (img.complete) {
+        onImgDone();
+      } else {
+        img.addEventListener('load', onImgDone, { once: true });
+        img.addEventListener('error', onImgDone, { once: true });
+      }
+    });
+    window.setTimeout(runPrint, 1400);
+  }
 
   return true;
 }

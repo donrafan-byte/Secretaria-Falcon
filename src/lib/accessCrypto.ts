@@ -13,7 +13,7 @@ export function normalizeSecretCode(raw: string): string {
 export async function hashSecretCode(raw: string): Promise<string> {
   const normalized = normalizeSecretCode(raw);
   const bytes = new TextEncoder().encode(normalized);
-  const digest = await window.crypto.subtle.digest('SHA-256', bytes);
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
@@ -21,11 +21,11 @@ export async function hashSecretCode(raw: string): Promise<string> {
 
 export function generateRandomSecretCode(): string {
   const randomBytes = new Uint8Array(8);
-  window.crypto.getRandomValues(randomBytes);
+  globalThis.crypto.getRandomValues(randomBytes);
   const chars = Array.from(randomBytes).map(
     (byte) => CODE_ALPHABET[byte % CODE_ALPHABET.length]
   );
-  return `DCR231-${chars.slice(0, 4).join('')}-${chars.slice(4, 8).join('')}`;
+  return `SSCFAL-${chars.slice(0, 4).join('')}-${chars.slice(4, 8).join('')}`;
 }
 
 export function maskSecretCode(raw: string): string {
@@ -34,6 +34,9 @@ export function maskSecretCode(raw: string): string {
     return '••••';
   }
   const tail = normalized.slice(-4);
+  if (normalized.startsWith('SSCFAL-')) {
+    return `SSCFAL-••••-${tail}`;
+  }
   if (normalized.startsWith('DCR231-')) {
     return `DCR231-••••-${tail}`;
   }

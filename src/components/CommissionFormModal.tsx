@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Anchor, Plus, ShieldAlert, Trash2, Truck, X } from 'lucide-react';
 import {
   PHONE_REGEX,
+  TRUJILLO_BOUNDS,
   TRUJILLO_SECTORS,
   VEHICLE_PRESETS,
   WEAPON_PRESETS,
@@ -360,6 +361,36 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
     e.preventDefault();
     setError(null);
 
+    const cleanCodigo = codigo.trim().slice(0, 32);
+    const cleanNombre = nombre.trim().slice(0, 120);
+    const cleanJefeGrado = jefeGrado.trim().slice(0, 40);
+    const cleanJefeNombre = jefeNombre.trim().slice(0, 100);
+    const cleanJefeCedula = jefeCedula.trim().slice(0, 24);
+    const cleanVehiculoTipo = vehiculoTipo.trim().slice(0, 80);
+    const cleanVehiculoPlaca = vehiculoPlaca.trim().slice(0, 32);
+    const cleanSector = sector.trim().slice(0, 100);
+
+    if (cleanCodigo.length < 2) {
+      setError('El código de la comisión debe tener al menos 2 caracteres.');
+      return;
+    }
+    if (cleanNombre.length < 2) {
+      setError('Indica el nombre o misión de la comisión.');
+      return;
+    }
+    if (cleanJefeGrado.length < 1 || cleanJefeNombre.length < 2 || cleanJefeCedula.length < 4) {
+      setError('Completa los datos válidos del Jefe de Comisión (jerarquía, nombre y cédula).');
+      return;
+    }
+    if (cleanVehiculoTipo.length < 2 || cleanVehiculoPlaca.length < 2) {
+      setError('Indica el tipo de unidad y la placa o serial de patrulla/embarcación.');
+      return;
+    }
+    if (cleanSector.length < 2) {
+      setError('Indica el sector o punto táctico de despliegue.');
+      return;
+    }
+
     const trimmedPhone = jefeTelefono.trim();
     if (!PHONE_REGEX.test(trimmedPhone)) {
       setError('El teléfono del Jefe de Comisión debe tener entre 7 y 20 dígitos (ej. +58 414-6801840).');
@@ -368,8 +399,19 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
 
     const parsedLat = Number(lat);
     const parsedLng = Number(lng);
-    if (Number.isNaN(parsedLat) || Number.isNaN(parsedLng)) {
+    if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) {
       setError('Las coordenadas de latitud y longitud deben ser numéricas.');
+      return;
+    }
+    if (
+      parsedLat < TRUJILLO_BOUNDS.minLat ||
+      parsedLat > TRUJILLO_BOUNDS.maxLat ||
+      parsedLng < TRUJILLO_BOUNDS.minLng ||
+      parsedLng > TRUJILLO_BOUNDS.maxLng
+    ) {
+      setError(
+        `Las coordenadas (${parsedLat.toFixed(4)}, ${parsedLng.toFixed(4)}) están fuera del Estado Falcón (Lat ${TRUJILLO_BOUNDS.minLat} a ${TRUJILLO_BOUNDS.maxLat}, Lng ${TRUJILLO_BOUNDS.minLng} a ${TRUJILLO_BOUNDS.maxLng}).`
+      );
       return;
     }
 
@@ -392,7 +434,7 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
         tipo: w.tipo.trim().slice(0, 80),
         serial: w.serial.trim().slice(0, 48),
         municion: (w.municion.trim() || 'Reglamentaria').slice(0, 40),
-        asignadoA: (w.asignadoA.trim() || `${jefeGrado.trim()} ${jefeNombre.trim()}`).slice(0, 100),
+        asignadoA: (w.asignadoA.trim() || `${cleanJefeGrado} ${cleanJefeNombre}`).slice(0, 100),
       }))
       .filter((w) => w.tipo.length >= 2 && w.serial.length >= 2);
 
@@ -422,19 +464,19 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
     const coords = clampTrujilloCoords(parsedLat, parsedLng);
 
     const payload: CommissionFormPayload = {
-      codigo: codigo.trim().slice(0, 32),
-      nombre: nombre.trim().slice(0, 120),
+      codigo: cleanCodigo,
+      nombre: cleanNombre,
       modalidad,
       estado,
-      jefeGrado: jefeGrado.trim().slice(0, 40),
-      jefeNombre: jefeNombre.trim().slice(0, 100),
-      jefeCedula: jefeCedula.trim().slice(0, 24),
+      jefeGrado: cleanJefeGrado,
+      jefeNombre: cleanJefeNombre,
+      jefeCedula: cleanJefeCedula,
       jefeTelefono: trimmedPhone.slice(0, 24),
       efectivos: cleanEfectivos,
-      vehiculoTipo: vehiculoTipo.trim().slice(0, 80),
-      vehiculoPlaca: vehiculoPlaca.trim().slice(0, 32),
+      vehiculoTipo: cleanVehiculoTipo,
+      vehiculoPlaca: cleanVehiculoPlaca,
       armamento: cleanArmamento,
-      sector: sector.trim().slice(0, 100),
+      sector: cleanSector,
       cuadrantePaz: cuadrantePaz.trim().slice(0, 40),
       destacamento,
       compania: compania.trim().slice(0, 100),
@@ -783,13 +825,13 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
                 <GeoCoordInput
                   axis="lat"
                   label="Latitud Geográfica"
-                  value={Number(lat)}
+                  value={Number.isFinite(Number(lat)) ? Number(lat) : 11.4045}
                   onChange={(next) => setLat(next.toFixed(6))}
                 />
                 <GeoCoordInput
                   axis="lng"
                   label="Longitud Geográfica"
-                  value={Number(lng)}
+                  value={Number.isFinite(Number(lng)) ? Number(lng) : -69.6734}
                   onChange={(next) => setLng(next.toFixed(6))}
                 />
               </div>

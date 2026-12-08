@@ -1412,10 +1412,10 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
                   maxLength={100}
                   value={sector}
                   onChange={(e) => setSector(e.target.value)}
-                  list="trujillo-sectors-verif"
+                  list="falcon-sectors-verif"
                   className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
                 />
-                <datalist id="trujillo-sectors-verif">
+                <datalist id="falcon-sectors-verif">
                   {TRUJILLO_SECTORS.map((s) => (
                     <option key={s.label} value={s.label} />
                   ))}

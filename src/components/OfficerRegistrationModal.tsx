@@ -129,9 +129,9 @@ export const OfficerRegistrationModal: React.FC<OfficerRegistrationModalProps> =
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-      <div className="w-full max-w-lg bg-[#111822] border border-slate-700/80 rounded-lg shadow-2xl overflow-hidden my-auto">
-        <div className="px-5 py-4 bg-[#0E151E] border-b border-slate-800 flex items-center justify-between gap-3">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+      <div className="w-full max-w-lg max-h-[92dvh] flex flex-col bg-[#111822] border border-slate-700/80 rounded-lg shadow-2xl overflow-hidden my-auto">
+        <div className="px-5 py-4 bg-[#0E151E] border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <img
               src="/assets/aistudio/images_84cfc499.jpeg"
@@ -161,7 +161,7 @@ export const OfficerRegistrationModal: React.FC<OfficerRegistrationModalProps> =
           )}
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="p-5 space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="p-5 space-y-4 overflow-y-auto">
           <div className="bg-[#0B1117] border border-emerald-500/30 rounded-md px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-slate-300">
             <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
             <div className="space-y-1">

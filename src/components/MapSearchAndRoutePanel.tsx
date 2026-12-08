@@ -552,7 +552,10 @@ const PlaceAutocompleteInput: React.FC<PlaceAutocompleteInputProps> = ({
                   Math.abs(north - south) > 0.0005 &&
                   Math.abs(east - west) > 0.0005
                 ) {
-                  viewport = { north, south, east, west };
+                  viewport = [
+                    [south, west],
+                    [north, east],
+                  ];
                 }
               }
 
@@ -822,6 +825,15 @@ export const MapSearchAndRoutePanel: React.FC<MapSearchAndRoutePanelProps> = ({
   const [gpsLocating, setGpsLocating] = useState(false);
   const [stepsExpanded, setStepsExpanded] = useState(false);
 
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = panelRef.current;
+    if (!el || !open) return;
+    L.DomEvent.disableClickPropagation(el);
+    L.DomEvent.disableScrollPropagation(el);
+  }, [open]);
+
   // Keep text inputs synced when origin/destination are set externally (e.g. from map popup)
   useEffect(() => {
     setOriginText(routeOrigin?.label ?? '');
@@ -836,10 +848,7 @@ export const MapSearchAndRoutePanel: React.FC<MapSearchAndRoutePanelProps> = ({
       onSelectSearchedPlace(point);
       if (map) {
         if (point.viewport) {
-          const bounds = L.latLngBounds(
-            [point.viewport.south, point.viewport.west],
-            [point.viewport.north, point.viewport.east]
-          );
+          const bounds = L.latLngBounds(point.viewport);
           map.fitBounds(bounds, { padding: [48, 48], maxZoom: 16 });
         } else {
           map.setView([point.lat, point.lng], 15, { animate: true });
@@ -923,7 +932,11 @@ export const MapSearchAndRoutePanel: React.FC<MapSearchAndRoutePanelProps> = ({
       : null;
 
   return (
-    <div className="absolute top-3 left-3 z-20 w-[min(360px,calc(100%-24px))] bg-[#111822]/96 backdrop-blur-md border border-slate-700/90 rounded-lg shadow-2xl overflow-visible">
+    <div
+      ref={panelRef}
+      onClick={(e) => e.stopPropagation()}
+      className="absolute top-3 left-3 z-[1005] w-[min(360px,calc(100%-24px))] bg-[#111822]/96 backdrop-blur-md border border-slate-700/90 rounded-lg shadow-2xl overflow-visible"
+    >
       {/* Mode Header Tabs */}
       <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800 bg-[#0E151E]/95 rounded-t-lg">
         <div className="flex items-center gap-1 bg-[#0B1117] border border-slate-800 rounded p-0.5">

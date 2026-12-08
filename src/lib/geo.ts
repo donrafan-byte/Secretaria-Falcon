@@ -68,9 +68,11 @@ export function estimateResponseMinutes(
 }
 
 export function clampTrujilloCoords(lat: number, lng: number): { lat: number; lng: number } {
+  const safeLat = Number.isFinite(lat) ? lat : TRUJILLO_SECTORS[0].lat;
+  const safeLng = Number.isFinite(lng) ? lng : TRUJILLO_SECTORS[0].lng;
   return {
-    lat: Math.min(TRUJILLO_BOUNDS.maxLat, Math.max(TRUJILLO_BOUNDS.minLat, Number(lat.toFixed(6)))),
-    lng: Math.min(TRUJILLO_BOUNDS.maxLng, Math.max(TRUJILLO_BOUNDS.minLng, Number(lng.toFixed(6)))),
+    lat: Math.min(TRUJILLO_BOUNDS.maxLat, Math.max(TRUJILLO_BOUNDS.minLat, Number(safeLat.toFixed(6)))),
+    lng: Math.min(TRUJILLO_BOUNDS.maxLng, Math.max(TRUJILLO_BOUNDS.minLng, Number(safeLng.toFixed(6)))),
   };
 }
 

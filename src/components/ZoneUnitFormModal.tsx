@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Crosshair, MapPin, Shield, Trash2, X } from 'lucide-react';
 import {
   PHONE_REGEX,
@@ -92,6 +92,9 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
     [allUnits, destacamento]
   );
 
+  const allUnitsRef = useRef(allUnits);
+  allUnitsRef.current = allUnits;
+
   useEffect(() => {
     if (!open) return;
     setError(null);
@@ -114,7 +117,7 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
       setNotas(existingUnit.notas);
     } else {
       const meta = getDestacamentoMeta(defaultDestacamento);
-      const comps = getCompaniasForDestacamento(allUnits, defaultDestacamento);
+      const comps = getCompaniasForDestacamento(allUnitsRef.current, defaultDestacamento);
       const levelPrefix =
         defaultNivel === 'compania'
           ? 'CIA'
@@ -152,7 +155,15 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
       setLng((defaultCoords?.lng ?? meta.lng).toFixed(6));
       setNotas('');
     }
-  }, [open, existingUnit, defaultDestacamento, defaultNivel, defaultCompania, defaultCoords, allUnits]);
+  }, [
+    open,
+    existingUnit?.id,
+    defaultDestacamento,
+    defaultNivel,
+    defaultCompania,
+    defaultCoords?.lat,
+    defaultCoords?.lng,
+  ]);
 
   if (!open) return null;
 
@@ -531,13 +542,13 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
               <GeoCoordInput
                 axis="lat"
                 label="Latitud Geográfica (Falcón) *"
-                value={Number(lat)}
+                value={Number.isFinite(Number(lat)) ? Number(lat) : 11.4045}
                 onChange={(next) => setLat(next.toFixed(6))}
               />
               <GeoCoordInput
                 axis="lng"
                 label="Longitud Geográfica (Falcón) *"
-                value={Number(lng)}
+                value={Number.isFinite(Number(lng)) ? Number(lng) : -69.6734}
                 onChange={(next) => setLng(next.toFixed(6))}
               />
             </div>

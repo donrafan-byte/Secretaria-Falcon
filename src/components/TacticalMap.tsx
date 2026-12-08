@@ -27,38 +27,100 @@ function LeafletMarker({
   title?: string;
   clickable?: boolean;
 }) {
-  const icon = useMemo(() => {
-    const html = children
-      ? `<div style="display:inline-block;transform:translate(-50%,-50%);">${renderToStaticMarkup(
-          <>{children}</>
-        )}</div>`
-      : '';
-    return L.divIcon({
+  const lat = Array.isArray(position) ? position[0] : position.lat;
+  const lng = Array.isArray(position) ? position[1] : position.lng;
+  const isValidCoords = Number.isFinite(lat) && Number.isFinite(lng);
+
+  const stablePosition = useMemo<[number, number]>(
+    () => [isValidCoords ? lat : 0, isValidCoords ? lng : 0],
+    [isValidCoords, lat, lng]
+  );
+
+  const iconCacheRef = useRef<{ html: string; icon: L.DivIcon } | null>(null);
+  const html = children
+    ? `<div style="display:inline-block;transform:translate(-50%,-50%);">${renderToStaticMarkup(
+        <>{children}</>
+      )}</div>`
+    : '';
+
+  if (!iconCacheRef.current || iconCacheRef.current.html !== html) {
+    iconCacheRef.current = {
       html,
-      className: 'bg-transparent border-0',
-      iconSize: [0, 0],
-      iconAnchor: [0, 0],
-    });
-  }, [children]);
+      icon: L.divIcon({
+        html,
+        className: 'ssc-leaflet-div-icon',
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+      }),
+    };
+  }
+
+  const onClickRef = useRef(onClick);
+  onClickRef.current = onClick;
+  const hasOnClick = Boolean(onClick);
+
+  const eventHandlers = useMemo(
+    () =>
+      hasOnClick
+        ? {
+            click: (e: L.LeafletMouseEvent) => {
+              L.DomEvent.stopPropagation(e);
+              onClickRef.current?.();
+            },
+          }
+        : undefined,
+    [hasOnClick]
+  );
+
+  if (!isValidCoords) return null;
 
   return (
     <RawLeafletMarker
-      position={position}
-      icon={icon}
+      position={stablePosition}
+      icon={iconCacheRef.current.icon}
       zIndexOffset={zIndex * 10}
       title={title}
       interactive={clickable}
-      eventHandlers={
-        onClick
-          ? {
-              click: (e) => {
-                L.DomEvent.stopPropagation(e);
-                onClick();
-              },
-            }
-          : undefined
-      }
+      eventHandlers={eventHandlers}
     />
+  );
+}
+
+function SafeLeafletPopup({
+  popupKey,
+  lat,
+  lng,
+  onClose,
+  children,
+}: {
+  popupKey: string;
+  lat: number;
+  lng: number;
+  onClose: (closedKey: string) => void;
+  children: React.ReactNode;
+}) {
+  const position = useMemo<[number, number]>(() => [lat, lng], [lat, lng]);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const eventHandlers = useMemo(
+    () => ({
+      remove: () => {
+        onCloseRef.current(popupKey);
+      },
+    }),
+    [popupKey]
+  );
+
+  return (
+    <LeafletPopup
+      position={position}
+      maxWidth={310}
+      className="ssc-leaflet-popup"
+      eventHandlers={eventHandlers}
+    >
+      {children}
+    </LeafletPopup>
   );
 }
 import {
@@ -303,6 +365,17 @@ type ActivePopup =
   | { kind: 'friendly'; item: FriendlyForce }
   | { kind: 'search_place'; item: MapPlacePoint }
   | null;
+
+function getActivePopupKey(popup: Exclude<ActivePopup, null>): string {
+  switch (popup.kind) {
+    case 'cuadrante':
+      return `cuadrante:${popup.item.codigo}`;
+    case 'search_place':
+      return `search_place:${popup.item.label}:${popup.item.lat}:${popup.item.lng}`;
+    default:
+      return `${popup.kind}:${popup.item.id}`;
+  }
+}
 
 const SEVERITY_RADIUS_M: Record<Incident['severidad'], number> = {
   baja: 1600,
@@ -840,6 +913,10 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 }) => {
   const [mapTypeId, setMapTypeId] = useState<TacticalBaseMapStyle>('roadmap');
   const [activePopup, setActivePopup] = useState<ActivePopup>(null);
+  const activePopupKey = activePopup ? getActivePopupKey(activePopup) : '';
+  const handleClosePopupKey = useCallback((closedKey: string) => {
+    setActivePopup((prev) => (prev && getActivePopupKey(prev) === closedKey ? null : prev));
+  }, []);
   const [deviationBannerCollapsed, setDeviationBannerCollapsed] = useState(false);
   const [showLegend, setShowLegend] = useState(false);
   const [mobileLayersOpen, setMobileLayersOpen] = useState(false);
@@ -1797,7 +1874,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
       {/* Map Canvas */}
       <div
-        className={`relative flex-1 min-h-[220px] lg:min-h-[480px] w-full ${
+        className={`relative z-0 isolate flex-1 min-h-[220px] lg:min-h-[480px] w-full ${
           mapMode !== 'inspect' ? 'cursor-crosshair' : ''
         }`}
       >
@@ -2319,16 +2396,20 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             })}
 
           {/* Interactive Popup for Selected Map Entity */}
-          {activePopup && (
-            <LeafletPopup
-              position={{
-                lat: activePopup.item.lat,
-                lng: activePopup.item.lng,
-              }}
-              onCloseClick={() => setActivePopup(null)}
-              maxWidth={310}
+          {activePopup &&
+            Number.isFinite(activePopup.item.lat) &&
+            Number.isFinite(activePopup.item.lng) && (
+            <SafeLeafletPopup
+              key={activePopupKey}
+              popupKey={activePopupKey}
+              lat={activePopup.item.lat}
+              lng={activePopup.item.lng}
+              onClose={handleClosePopupKey}
             >
-              <div className="text-slate-900 p-1 space-y-1.5 text-xs">
+              <div
+                className="text-slate-900 p-1 space-y-1.5 text-xs"
+                onClick={(e) => e.stopPropagation()}
+              >
                 {activePopup.kind === 'commission' && (() => {
                   const dev = deviationByCommissionId.get(activePopup.item.id);
                   return (
@@ -3333,7 +3414,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   </div>
                 )}
               </div>
-            </LeafletPopup>
+            </SafeLeafletPopup>
           )}
 
           <MapSearchAndRoutePanel
@@ -3513,7 +3594,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
         {/* Toggleable Compact Map Legend Overlay */}
         {showLegend && (
-          <div className="absolute bottom-3 left-3 bg-[#0B1117]/94 backdrop-blur-sm border border-slate-700/80 rounded-md px-3 py-2 text-[11px] text-slate-300 space-y-1.5 pointer-events-auto max-w-[92%] shadow-xl">
+          <div className="absolute bottom-3 left-3 z-20 bg-[#0B1117]/94 backdrop-blur-sm border border-slate-700/80 rounded-md px-3 py-2 text-[11px] text-slate-300 space-y-1.5 pointer-events-auto max-w-[92%] shadow-xl">
             <div className="flex items-center justify-between gap-3 pb-1 border-b border-slate-800">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white">
                 <BookOpen className="w-3.5 h-3.5 text-sky-400" />
@@ -3742,7 +3823,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
         {/* Compact Floating Thermal Scale & Time Range Control */}
         {layers.heatmap && (
-          <div className="absolute bottom-3 right-3 bg-[#0B1117]/94 backdrop-blur-sm border border-orange-500/45 rounded-md px-3 py-2 text-[11px] text-slate-200 space-y-1.5 pointer-events-auto shadow-xl max-w-[92%]">
+          <div className="absolute bottom-3 right-3 z-20 bg-[#0B1117]/94 backdrop-blur-sm border border-orange-500/45 rounded-md px-3 py-2 text-[11px] text-slate-200 space-y-1.5 pointer-events-auto shadow-xl max-w-[92%]">
             <div className="flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-1.5 font-semibold text-orange-300">
                 <Flame className="w-3.5 h-3.5 text-orange-400" />

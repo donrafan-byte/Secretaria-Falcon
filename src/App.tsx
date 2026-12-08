@@ -54,6 +54,7 @@ import {
   auth,
   db,
   handleFirestoreError,
+  logFirestoreError,
   OperationType,
 } from './lib/firebase';
 import { canAccessGeminiAi } from './lib/aiPermissions';
@@ -475,7 +476,10 @@ export default function App() {
   }, [isFullscreen]);
   const [patrolRadiusKm, setPatrolRadiusKm] = useState<number>(() => {
     try {
-      const saved = Number(window.localStorage.getItem('dcr231_patrol_radius_km'));
+      const saved = Number(
+        window.localStorage.getItem('sscfalcon_patrol_radius_km') ??
+          window.localStorage.getItem('dcr231_patrol_radius_km')
+      );
       return Number.isFinite(saved) && saved >= 1 && saved <= 50 ? saved : 5;
     } catch {
       return 5;
@@ -702,7 +706,7 @@ export default function App() {
       if (!isCommandAdmin) return;
       setPatrolRadiusKm(km);
       try {
-        window.localStorage.setItem('dcr231_patrol_radius_km', String(km));
+        window.localStorage.setItem('sscfalcon_patrol_radius_km', String(km));
       } catch {
         // Ignore storage quota errors
       }
@@ -817,6 +821,13 @@ export default function App() {
     }
     return (user?.displayName || 'Oficial de Guardia SSC Falcón').slice(0, 100);
   }, [myOfficerProfile, user?.displayName]);
+
+  const commissionsRef = useRef<Commission[]>(commissions);
+  commissionsRef.current = commissions;
+  const myOfficerDisplayLabelRef = useRef<string>(myOfficerDisplayLabel);
+  myOfficerDisplayLabelRef.current = myOfficerDisplayLabel;
+  const canEditCatalogsRef = useRef<boolean>(canEditCatalogs);
+  canEditCatalogsRef.current = canEditCatalogs;
 
   const writeAuditLog = useCallback(
     async (params: {
@@ -1411,7 +1422,7 @@ export default function App() {
 
     // Shared Real-Time Operational Picture: ALL authorized CZGNB-23 officers see live updates
     const unsubComm = onSnapshot(
-      collection(db, 'commissions'),
+      query(collection(db, 'commissions'), limit(300)),
       (snap) => {
         const list = snap.docs
           .map((d) => {
@@ -1671,7 +1682,7 @@ export default function App() {
     );
 
     const unsubLiveUsers = onSnapshot(
-      collection(db, 'liveLocations'),
+      query(collection(db, 'liveLocations'), limit(250)),
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<LiveLocation, 'id'>) }))
@@ -1682,7 +1693,7 @@ export default function App() {
     );
 
     const unsubWanted = onSnapshot(
-      collection(db, 'wantedRecords'),
+      query(collection(db, 'wantedRecords'), limit(500)),
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<WantedRecord, 'id'>) }))
@@ -1791,8 +1802,8 @@ export default function App() {
 
     const unsubAuditLogs = onSnapshot(
       adminUser
-        ? collection(db, 'auditLogs')
-        : query(collection(db, 'auditLogs'), where('ownerId', '==', user.uid)),
+        ? query(collection(db, 'auditLogs'), orderBy('createdAt', 'desc'), limit(400))
+        : query(collection(db, 'auditLogs'), where('ownerId', '==', user.uid), limit(150)),
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<AuditLog, 'id'>) }))
@@ -1804,7 +1815,7 @@ export default function App() {
 
     const unsubAccessCodes = adminUser
       ? onSnapshot(
-          collection(db, 'accessCodes'),
+          query(collection(db, 'accessCodes'), limit(200)),
           (snap) => {
             const list = snap.docs
               .map((d) => ({ id: d.id, ...(d.data() as Omit<AccessCodeRecord, 'id'>) }))
@@ -1867,9 +1878,9 @@ export default function App() {
       accuracyMeters: number,
       speedKmh: number
     ) => {
-      const linkedComm = commissions.find((c) => c.id === myLiveCommissionId);
+      const linkedComm = commissionsRef.current.find((c) => c.id === myLiveCommissionId);
       const docRef = doc(db, 'liveLocations', user.uid);
-      const displayName = myOfficerDisplayLabel.slice(0, 100);
+      const displayName = myOfficerDisplayLabelRef.current.slice(0, 100);
       const payload = {
         displayName,
         commissionId: linkedComm?.id || '',
@@ -1902,7 +1913,7 @@ export default function App() {
         // Also update linked commission marker if inside Trujillo bounds and officer has write rights
         if (
           linkedComm &&
-          (canEditCatalogs || linkedComm.ownerId === user.uid) &&
+          (canEditCatalogsRef.current || linkedComm.ownerId === user.uid) &&
           linkedComm.estado !== 'finalizada' &&
           lat >= TRUJILLO_BOUNDS.minLat &&
           lat <= TRUJILLO_BOUNDS.maxLat &&
@@ -1924,7 +1935,7 @@ export default function App() {
           });
         }
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `liveLocations/${user.uid}`);
+        logFirestoreError(err, OperationType.WRITE, `liveLocations/${user.uid}`);
       }
     };
 
@@ -1970,7 +1981,7 @@ export default function App() {
       navigator.geolocation.clearWatch(watchId);
       myLiveWatchIdRef.current = null;
     };
-  }, [myLiveGpsActive, myLiveCommissionId, user, commissions, showNotice, myOfficerDisplayLabel, canEditCatalogs]);
+  }, [myLiveGpsActive, myLiveCommissionId, user, showNotice]);
 
   const handleToggleMyLiveGps = useCallback(async () => {
     if (!user || !canOperateField) return;
@@ -2055,7 +2066,7 @@ export default function App() {
         }
 
         const clamped = clampTrujilloCoords(rawLat, rawLng);
-        const target = commissions.find((c) => c.id === liveGpsCommissionId);
+        const target = commissionsRef.current.find((c) => c.id === liveGpsCommissionId);
         if (!target || target.estado === 'finalizada') return;
 
         const nextTrail = appendGpsTrailPoint(target.gpsTrail, clamped.lat, clamped.lng);
@@ -2066,9 +2077,9 @@ export default function App() {
           sector: target.sector,
           gpsTrail: nextTrail,
           updatedAt: serverTimestamp(),
-        }).catch((err) =>
-          handleFirestoreError(err, OperationType.UPDATE, `commissions/${liveGpsCommissionId}`)
-        );
+        }).catch((err) => {
+          logFirestoreError(err, OperationType.UPDATE, `commissions/${liveGpsCommissionId}`);
+        });
       },
       () => {
         showNotice('Permiso de GPS denegado o señal no disponible.');
@@ -2082,7 +2093,7 @@ export default function App() {
       navigator.geolocation.clearWatch(watchId);
       gpsWatchIdRef.current = null;
     };
-  }, [liveGpsCommissionId, user, commissions, showNotice]);
+  }, [liveGpsCommissionId, user, showNotice]);
 
   // Officer Registration & Audited Sign-Out
   const handleSaveOfficerProfile = async (payload: OfficerRegistrationPayload) => {
@@ -2265,7 +2276,7 @@ export default function App() {
         `Acceso aprobado para ${officer.displayName} (${OFFICER_PRIVILEGE_LABELS[safePrivilege]}).`
       );
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `officers/${officer.uid}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `officers/${officer.uid}`));
     }
   };
 
@@ -2306,7 +2317,7 @@ export default function App() {
         `Privilegio de ${officer.displayName} actualizado a ${OFFICER_PRIVILEGE_LABELS[nextPrivilege]}.`
       );
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `officers/${officer.uid}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `officers/${officer.uid}`));
     }
   };
 
@@ -2339,7 +2350,7 @@ export default function App() {
       });
       showNotice(`Usuario ${officer.displayName} expulsado y bloqueado en tiempo real.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `officers/${officer.uid}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `officers/${officer.uid}`));
     }
   };
 
@@ -2364,7 +2375,7 @@ export default function App() {
       });
       showNotice(`Acceso rehabilitado para ${officer.displayName}.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `officers/${officer.uid}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `officers/${officer.uid}`));
     }
   };
 
@@ -2435,8 +2446,9 @@ export default function App() {
       );
       return { ok: true };
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'accessCodes');
-      return { ok: false, message: 'No se pudo guardar el código secreto.' };
+      const msg = logFirestoreError(err, OperationType.CREATE, 'accessCodes');
+      showNotice(msg);
+      return { ok: false, message: msg };
     }
   };
 
@@ -2483,7 +2495,7 @@ export default function App() {
       });
       showNotice(`Código "${code.label}" actualizado: ${usesLabel}.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `accessCodes/${code.id}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `accessCodes/${code.id}`));
     }
   };
 
@@ -2517,7 +2529,7 @@ export default function App() {
           : `Código "${code.label}" revocado. Ya no permite nuevos ingresos.`
       );
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `accessCodes/${code.id}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `accessCodes/${code.id}`));
     }
   };
 
@@ -2535,7 +2547,7 @@ export default function App() {
       });
       showNotice(`Código "${code.label}" eliminado.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `accessCodes/${code.id}`);
+      showNotice(logFirestoreError(err, OperationType.DELETE, `accessCodes/${code.id}`));
     }
   };
 
@@ -2646,7 +2658,7 @@ export default function App() {
       if (selectedCommissionId === comm.id) setSelectedCommissionId(null);
       showNotice(`Comisión ${comm.codigo} eliminada.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `commissions/${comm.id}`);
+      showNotice(logFirestoreError(err, OperationType.DELETE, `commissions/${comm.id}`));
     }
   };
 
@@ -2679,7 +2691,7 @@ export default function App() {
       setMapMode('inspect');
       showNotice(`Posición en tiempo real de ${comm.codigo} actualizada.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `commissions/${comm.id}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `commissions/${comm.id}`));
     }
   };
 
@@ -2812,7 +2824,7 @@ export default function App() {
       });
       showNotice(`Visto Bueno de Comando registrado para ${comm.codigo}.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `commissions/${comm.id}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `commissions/${comm.id}`));
     }
   };
 
@@ -2846,7 +2858,7 @@ export default function App() {
       });
       showNotice(`Limpieza completada: ${targets.length} registros de demostración eliminados.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, 'seed_cleanup');
+      showNotice(logFirestoreError(err, OperationType.DELETE, 'seed_cleanup'));
     }
   };
 
@@ -3130,7 +3142,7 @@ export default function App() {
         `Novedad "${target.titulo}" reubicada en ${nextMunicipio}${nextCuadrante ? ` (${nextCuadrante})` : ''} · ${formatCoords(coords.lat, coords.lng)}.`
       );
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `incidents/${target.id}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `incidents/${target.id}`));
     }
   };
 
@@ -3163,7 +3175,7 @@ export default function App() {
         });
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `incidents/${inc.id}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `incidents/${inc.id}`));
     }
   };
 
@@ -3200,7 +3212,7 @@ export default function App() {
         phase: 'finalizo',
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `incidents/${inc.id}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `incidents/${inc.id}`));
     }
   };
 
@@ -3224,7 +3236,7 @@ export default function App() {
       });
       showNotice('Novedad eliminada del mapa de criminalidad.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `incidents/${inc.id}`);
+      showNotice(logFirestoreError(err, OperationType.DELETE, `incidents/${inc.id}`));
     }
   };
 
@@ -3338,7 +3350,7 @@ export default function App() {
       });
       showNotice('Punto patrullado eliminado.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `patrolPoints/${pt.id}`);
+      showNotice(logFirestoreError(err, OperationType.DELETE, `patrolPoints/${pt.id}`));
     }
   };
 
@@ -3436,7 +3448,15 @@ export default function App() {
       return;
     }
 
-    const id = makeSafeId('cuad');
+    if (
+      effectiveCuadrantes.some(
+        (c) => c.codigo.trim().toUpperCase() === normCode
+      )
+    ) {
+      throw new Error(`Ya existe un Cuadrante de Paz activo con el código ${normCode}.`);
+    }
+
+    const id = existingDocId || `cuad_${normCode.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
     try {
       await setDoc(doc(db, 'cuadrantesPaz', id), {
         ...cleanPayload,
@@ -3596,7 +3616,7 @@ export default function App() {
         severidad: 'sensible',
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `gangZones/${zone.id}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `gangZones/${zone.id}`));
     }
   };
 
@@ -3616,7 +3636,7 @@ export default function App() {
         severidad: 'alerta_mal_uso',
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `gangZones/${zone.id}`);
+      showNotice(logFirestoreError(err, OperationType.DELETE, `gangZones/${zone.id}`));
     }
   };
 
@@ -3734,7 +3754,7 @@ export default function App() {
         severidad: 'normal',
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `friendlyForces/${force.id}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `friendlyForces/${force.id}`));
     }
   };
 
@@ -3758,7 +3778,7 @@ export default function App() {
       });
       showNotice(`Organismo "${force.nombre}" eliminado.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `friendlyForces/${force.id}`);
+      showNotice(logFirestoreError(err, OperationType.DELETE, `friendlyForces/${force.id}`));
     }
   };
 
@@ -3818,7 +3838,7 @@ export default function App() {
         severidad: 'sensible',
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `verificationLogs/${log.id}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `verificationLogs/${log.id}`));
     }
   };
 
@@ -3838,7 +3858,7 @@ export default function App() {
       });
       showNotice(`Registro de verificación ${log.identificador} eliminado.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `verificationLogs/${log.id}`);
+      showNotice(logFirestoreError(err, OperationType.DELETE, `verificationLogs/${log.id}`));
     }
   };
 
@@ -3923,7 +3943,7 @@ export default function App() {
           : `Orden judicial reactivada para ${record.identificador}.`
       );
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `wantedRecords/${record.id}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `wantedRecords/${record.id}`));
     }
   };
 
@@ -3943,7 +3963,7 @@ export default function App() {
       });
       showNotice(`Registro de solicitado ${record.identificador} eliminado.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `wantedRecords/${record.id}`);
+      showNotice(logFirestoreError(err, OperationType.DELETE, `wantedRecords/${record.id}`));
     }
   };
 
@@ -4077,7 +4097,7 @@ export default function App() {
       });
       showNotice(`${unit.codigo} marcado como ${ZONE_UNIT_STATUS_LABELS[nextStatus]}.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `zoneUnits/${unit.id}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `zoneUnits/${unit.id}`));
     }
   };
 
@@ -4109,7 +4129,7 @@ export default function App() {
       }
       showNotice(`Unidad ${unit.codigo} eliminada del despliegue orgánico.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `zoneUnits/${unit.id}`);
+      showNotice(logFirestoreError(err, OperationType.DELETE, `zoneUnits/${unit.id}`));
     }
   };
 
@@ -4197,7 +4217,7 @@ export default function App() {
       setFocusTarget({ lat: coords.lat, lng: coords.lng, zoom: 14, seq: Date.now() });
       showNotice(`${target.codigo} (${target.nombre}) reubicada y actualizada para toda la SSC Falcón.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `zoneUnits/${target.id}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `zoneUnits/${target.id}`));
     }
   };
 
@@ -4276,7 +4296,7 @@ export default function App() {
       });
       showNotice(`Recepción de guardia (${handover.destacamento}) firmada conforme.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `shiftHandovers/${handover.id}`);
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `shiftHandovers/${handover.id}`));
     }
   };
 
@@ -4632,7 +4652,7 @@ export default function App() {
         showNotice(`Ubicación en vivo huérfana eliminada (${finding.displayName}).`);
         await handleRunDataAudit();
       } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, `liveLocations/${finding.locationId}`);
+        showNotice(logFirestoreError(err, OperationType.DELETE, `liveLocations/${finding.locationId}`));
       }
     },
     [user, isCommandAdmin, writeAuditLog, showNotice, handleRunDataAudit]
@@ -4657,7 +4677,7 @@ export default function App() {
         showNotice(`Se limpiaron ${findings.length} ubicaciones en vivo huérfanas.`);
         await handleRunDataAudit();
       } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, 'liveLocations');
+        showNotice(logFirestoreError(err, OperationType.DELETE, 'liveLocations'));
       }
     },
     [user, isCommandAdmin, writeAuditLog, showNotice, handleRunDataAudit]
@@ -5050,7 +5070,9 @@ export default function App() {
           focusOnCoords(comm.lat, comm.lng, 14);
         }}
         onResolveAlert={(comm) => {
-          void handleConfirmSupportAlert(comm, false, '').catch(() => {});
+          void handleConfirmSupportAlert(comm, false, '').catch((err) => {
+            showNotice(err instanceof Error ? err.message : 'No se pudo resolver la alerta SOS.');
+          });
         }}
         onShareAlert={(comm) => setShareCommission(comm)}
       />
@@ -5429,7 +5451,11 @@ export default function App() {
                     const isSos = comm.alertaApoyo || comm.estado === 'apoyo_requerido';
                     const isLacustre = comm.modalidad === 'lacustre';
                     const isGps = liveGpsCommissionId === comm.id;
-                    const deviation = evaluateCommissionDeviation(comm, patrolRadiusKm);
+                    const deviation = evaluateCommissionDeviation(
+                      comm,
+                      patrolRadiusKm,
+                      effectiveCuadrantes
+                    );
                     const isDeviated = Boolean(deviation?.isDeviated);
                     const inactivity = inactivityMap.get(comm.id);
 

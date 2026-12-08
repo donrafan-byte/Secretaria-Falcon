@@ -34,6 +34,7 @@ import {
   SECURITY_MODUS_PRESETS,
   TRAFFIC_CAUSE_PRESETS,
   TRAFFIC_INCIDENT_TYPES,
+  TRUJILLO_BOUNDS,
   TRUJILLO_MAIN_ROADS,
   TRUJILLO_MUNICIPALITIES,
   TRUJILLO_PARROQUIAS_BY_MUNICIPIO,
@@ -516,15 +517,19 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
 
     const parsedLat = Number(lat);
     const parsedLng = Number(lng);
-    if (
-      Number.isNaN(parsedLat) ||
-      Number.isNaN(parsedLng) ||
-      parsedLat < -90 ||
-      parsedLat > 90 ||
-      parsedLng < -180 ||
-      parsedLng > 180
-    ) {
+    if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) {
       setError('Coordenadas inválidas.');
+      return;
+    }
+    if (
+      parsedLat < TRUJILLO_BOUNDS.minLat ||
+      parsedLat > TRUJILLO_BOUNDS.maxLat ||
+      parsedLng < TRUJILLO_BOUNDS.minLng ||
+      parsedLng > TRUJILLO_BOUNDS.maxLng
+    ) {
+      setError(
+        `Las coordenadas (${parsedLat.toFixed(4)}, ${parsedLng.toFixed(4)}) están fuera del Estado Falcón (Lat ${TRUJILLO_BOUNDS.minLat} a ${TRUJILLO_BOUNDS.maxLat}, Lng ${TRUJILLO_BOUNDS.minLng} a ${TRUJILLO_BOUNDS.maxLng}).`
+      );
       return;
     }
 
@@ -684,8 +689,8 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
     }
   };
 
-  const numericLat = Number(lat);
-  const numericLng = Number(lng);
+  const numericLat = Number.isFinite(Number(lat)) ? Number(lat) : 11.4045;
+  const numericLng = Number.isFinite(Number(lng)) ? Number(lng) : -69.6734;
   const categoryTypes = TYPES_BY_CATEGORY[category];
   const requiresManualDescription =
     !isDrugs && !isFirearm && !isWanted && !isVehicleCrime && !isPublicOrder && !isTraffic && !isViolent;

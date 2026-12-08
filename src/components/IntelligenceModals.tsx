@@ -5,6 +5,7 @@ import {
   AGENCY_GROUP_ORDER,
   AGENCY_LABELS,
   PHONE_REGEX,
+  TRUJILLO_BOUNDS,
   TRUJILLO_SECTORS,
   getFriendlyAgencyGroup,
   type FriendlyAgency,
@@ -57,6 +58,23 @@ export const GangZoneFormModal: React.FC<{
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const cleanNombre = nombre.trim().slice(0, 100);
+    const cleanSector = sector.trim().slice(0, 100);
+    const cleanRecomendacion = recomendacionTactica.trim().slice(0, 600);
+
+    if (cleanNombre.length < 2) {
+      setError('El nombre del grupo o GEDO debe tener al menos 2 caracteres.');
+      return;
+    }
+    if (cleanSector.length < 2) {
+      setError('Indica el sector de operación (mínimo 2 caracteres).');
+      return;
+    }
+    if (cleanRecomendacion.length < 5) {
+      setError('La recomendación táctica debe tener al menos 5 caracteres.');
+      return;
+    }
+
     const delitos = delitosText
       .split(',')
       .map((d) => d.trim().slice(0, 80))
@@ -68,20 +86,38 @@ export const GangZoneFormModal: React.FC<{
       return;
     }
 
-    const coords = clampTrujilloCoords(Number(lat), Number(lng));
+    const parsedLat = Number(lat);
+    const parsedLng = Number(lng);
+    if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) {
+      setError('Las coordenadas geográficas deben ser numéricas.');
+      return;
+    }
+    if (
+      parsedLat < TRUJILLO_BOUNDS.minLat ||
+      parsedLat > TRUJILLO_BOUNDS.maxLat ||
+      parsedLng < TRUJILLO_BOUNDS.minLng ||
+      parsedLng > TRUJILLO_BOUNDS.maxLng
+    ) {
+      setError(
+        `Las coordenadas (${parsedLat.toFixed(4)}, ${parsedLng.toFixed(4)}) están fuera del Estado Falcón (Lat ${TRUJILLO_BOUNDS.minLat} a ${TRUJILLO_BOUNDS.maxLat}, Lng ${TRUJILLO_BOUNDS.minLng} a ${TRUJILLO_BOUNDS.maxLng}).`
+      );
+      return;
+    }
+
+    const coords = clampTrujilloCoords(parsedLat, parsedLng);
     const radius = Math.min(40, Math.max(1, Number(radioKm) || 10));
 
     setSaving(true);
     try {
       await onSave(
         {
-          nombre: nombre.trim().slice(0, 100),
+          nombre: cleanNombre,
           alias: alias.trim().slice(0, 100),
           nivelAmenaza,
           modalidad,
-          sector: sector.trim().slice(0, 100),
+          sector: cleanSector,
           delitos,
-          recomendacionTactica: recomendacionTactica.trim().slice(0, 600),
+          recomendacionTactica: cleanRecomendacion,
           lat: coords.lat,
           lng: coords.lng,
           radioKm: radius,
@@ -104,9 +140,9 @@ export const GangZoneFormModal: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-[#111822] border border-slate-700 rounded-lg max-w-xl w-full shadow-2xl overflow-hidden my-auto">
-        <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+      <div className="bg-[#111822] border border-slate-700 rounded-lg max-w-xl w-full max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden my-auto">
+        <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 text-amber-400">
             <Skull className="w-5 h-5" />
             <h2 className="font-display text-xl font-bold text-white">
@@ -120,7 +156,7 @@ export const GangZoneFormModal: React.FC<{
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto">
           {error && (
             <div className="p-3 rounded bg-red-950/70 border border-red-500/40 text-xs text-red-200">
               {error}
@@ -208,13 +244,13 @@ export const GangZoneFormModal: React.FC<{
               <GeoCoordInput
                 axis="lat"
                 label="Latitud Geográfica"
-                value={Number(lat)}
+                value={Number.isFinite(Number(lat)) ? Number(lat) : 11.4045}
                 onChange={(next) => setLat(next.toFixed(6))}
               />
               <GeoCoordInput
                 axis="lng"
                 label="Longitud Geográfica"
-                value={Number(lng)}
+                value={Number.isFinite(Number(lng)) ? Number(lng) : -69.6734}
                 onChange={(next) => setLng(next.toFixed(6))}
               />
             </div>
@@ -286,21 +322,56 @@ export const FriendlyForceFormModal: React.FC<{
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const cleanNombre = nombre.trim().slice(0, 120);
+    const cleanSector = sector.trim().slice(0, 100);
+    const cleanCapacidad = capacidad.trim().slice(0, 150);
+
+    if (cleanNombre.length < 2) {
+      setError('El nombre de la sede o estación debe tener al menos 2 caracteres.');
+      return;
+    }
+    if (cleanSector.length < 2) {
+      setError('Indica el sector o jurisdicción (mínimo 2 caracteres).');
+      return;
+    }
+    if (cleanCapacidad.length < 2) {
+      setError('Indica la capacidad operativa del organismo.');
+      return;
+    }
     if (!PHONE_REGEX.test(telefono.trim())) {
       setError('Teléfono inválido (ej. +58 268-2510911).');
       return;
     }
-    const coords = clampTrujilloCoords(Number(lat), Number(lng));
+
+    const parsedLat = Number(lat);
+    const parsedLng = Number(lng);
+    if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) {
+      setError('Las coordenadas geográficas deben ser numéricas.');
+      return;
+    }
+    if (
+      parsedLat < TRUJILLO_BOUNDS.minLat ||
+      parsedLat > TRUJILLO_BOUNDS.maxLat ||
+      parsedLng < TRUJILLO_BOUNDS.minLng ||
+      parsedLng > TRUJILLO_BOUNDS.maxLng
+    ) {
+      setError(
+        `Las coordenadas (${parsedLat.toFixed(4)}, ${parsedLng.toFixed(4)}) están fuera del Estado Falcón (Lat ${TRUJILLO_BOUNDS.minLat} a ${TRUJILLO_BOUNDS.maxLat}, Lng ${TRUJILLO_BOUNDS.minLng} a ${TRUJILLO_BOUNDS.maxLng}).`
+      );
+      return;
+    }
+
+    const coords = clampTrujilloCoords(parsedLat, parsedLng);
     setSaving(true);
     try {
       await onSave(
         {
-          nombre: nombre.trim().slice(0, 120),
+          nombre: cleanNombre,
           organismo,
-          sector: sector.trim().slice(0, 100),
+          sector: cleanSector,
           telefono: telefono.trim().slice(0, 24),
           frecuenciaRadio: frecuenciaRadio.trim().slice(0, 40),
-          capacidad: capacidad.trim().slice(0, 150),
+          capacidad: cleanCapacidad,
           lat: coords.lat,
           lng: coords.lng,
           disponible: initial ? initial.disponible : true,
@@ -322,9 +393,9 @@ export const FriendlyForceFormModal: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-[#111822] border border-slate-700 rounded-lg max-w-xl w-full shadow-2xl overflow-hidden my-auto">
-        <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+      <div className="bg-[#111822] border border-slate-700 rounded-lg max-w-xl w-full max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden my-auto">
+        <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 text-sky-400">
             <Shield className="w-5 h-5" />
             <h2 className="font-display text-xl font-bold text-white">
@@ -338,7 +409,7 @@ export const FriendlyForceFormModal: React.FC<{
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto">
           {error && (
             <div className="p-3 rounded bg-red-950/70 border border-red-500/40 text-xs text-red-200">
               {error}
@@ -424,13 +495,13 @@ export const FriendlyForceFormModal: React.FC<{
               <GeoCoordInput
                 axis="lat"
                 label="Latitud Geográfica"
-                value={Number(lat)}
+                value={Number.isFinite(Number(lat)) ? Number(lat) : 11.4045}
                 onChange={(next) => setLat(next.toFixed(6))}
               />
               <GeoCoordInput
                 axis="lng"
                 label="Longitud Geográfica"
-                value={Number(lng)}
+                value={Number.isFinite(Number(lng)) ? Number(lng) : -69.6734}
                 onChange={(next) => setLng(next.toFixed(6))}
               />
             </div>

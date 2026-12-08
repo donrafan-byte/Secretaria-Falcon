@@ -12,6 +12,7 @@ import {
   LIGHTING_CONDITION_LABELS,
   PATROL_CONDITION_LABELS,
   TRAFFIC_FLOW_LABELS,
+  TRUJILLO_BOUNDS,
   TRUJILLO_MUNICIPALITIES,
   type Commission,
   type LightingCondition,
@@ -199,19 +200,40 @@ export const PatrolPointFormModal: React.FC<PatrolPointFormModalProps> = ({
 
     const parsedLat = Number(lat);
     const parsedLng = Number(lng);
-    if (
-      Number.isNaN(parsedLat) ||
-      Number.isNaN(parsedLng) ||
-      parsedLat < -90 ||
-      parsedLat > 90 ||
-      parsedLng < -180 ||
-      parsedLng > 180
-    ) {
+    if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) {
       setError('Coordenadas geográficas inválidas.');
+      return;
+    }
+    if (
+      parsedLat < TRUJILLO_BOUNDS.minLat ||
+      parsedLat > TRUJILLO_BOUNDS.maxLat ||
+      parsedLng < TRUJILLO_BOUNDS.minLng ||
+      parsedLng > TRUJILLO_BOUNDS.maxLng
+    ) {
+      setError(
+        `Las coordenadas (${parsedLat.toFixed(4)}, ${parsedLng.toFixed(4)}) están fuera del Estado Falcón (Lat ${TRUJILLO_BOUNDS.minLat} a ${TRUJILLO_BOUNDS.maxLat}, Lng ${TRUJILLO_BOUNDS.minLng} a ${TRUJILLO_BOUNDS.maxLng}).`
+      );
       return;
     }
 
     const cleanSector = sector.trim().slice(0, 100);
+    if (cleanSector.length < 2) {
+      setError('Indica el sector o punto de referencia.');
+      return;
+    }
+
+    const cleanCaracteristicas = caracteristicasVistas.trim().slice(0, 700);
+    if (cleanCaracteristicas.length < 3) {
+      setError('Describe las características tácticas o situación observada en el punto (mínimo 3 caracteres).');
+      return;
+    }
+
+    const cleanPatrulladoPor = (patrulladoPor.trim() || defaultOfficerName).slice(0, 100);
+    if (cleanPatrulladoPor.length < 2) {
+      setError('Indica el funcionario o unidad que efectuó el patrullaje.');
+      return;
+    }
+
     const autoTitulo = (
       cuadrantePaz
         ? `Patrullaje ${cuadrantePaz} — ${cleanSector}`
@@ -224,15 +246,15 @@ export const PatrolPointFormModal: React.FC<PatrolPointFormModalProps> = ({
         {
           titulo: autoTitulo,
           sector: cleanSector,
-          municipio: municipio.trim().slice(0, 80),
+          municipio: municipio.trim().slice(0, 80) || 'Miranda',
           cuadrantePaz: cuadrantePaz.trim().slice(0, 40),
           modalidad,
           commissionId: commissionId.trim().slice(0, 128),
-          patrulladoPor: (patrulladoPor.trim() || defaultOfficerName).slice(0, 100),
+          patrulladoPor: cleanPatrulladoPor,
           condicionSector,
           flujoVehicular,
           iluminacion,
-          caracteristicasVistas: caracteristicasVistas.trim().slice(0, 700),
+          caracteristicasVistas: cleanCaracteristicas,
           lat: Number(parsedLat.toFixed(6)),
           lng: Number(parsedLng.toFixed(6)),
           fotoDataUrl,
@@ -254,8 +276,8 @@ export const PatrolPointFormModal: React.FC<PatrolPointFormModalProps> = ({
     }
   };
 
-  const numericLat = Number(lat);
-  const numericLng = Number(lng);
+  const numericLat = Number.isFinite(Number(lat)) ? Number(lat) : 11.4045;
+  const numericLng = Number.isFinite(Number(lng)) ? Number(lng) : -69.6734;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">

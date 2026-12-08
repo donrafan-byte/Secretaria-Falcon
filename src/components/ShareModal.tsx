@@ -28,7 +28,8 @@ import {
 } from '../lib/commissionReport';
 import { printCommissionActaOfficial } from '../lib/officialPrint';
 
-const CUSTOM_SHARE_URL_STORAGE_KEY = 'dcr231_public_share_url';
+const CUSTOM_SHARE_URL_STORAGE_KEY = 'sscfalcon_public_share_url';
+const LEGACY_CUSTOM_SHARE_URL_STORAGE_KEY = 'dcr231_public_share_url';
 
 function normalizeUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -46,7 +47,10 @@ function normalizeUrl(raw: string): string {
 export function getSavedCustomShareUrl(): string {
   if (typeof window === 'undefined') return '';
   try {
-    const saved = window.localStorage.getItem(CUSTOM_SHARE_URL_STORAGE_KEY) || '';
+    const saved =
+      window.localStorage.getItem(CUSTOM_SHARE_URL_STORAGE_KEY) ||
+      window.localStorage.getItem(LEGACY_CUSTOM_SHARE_URL_STORAGE_KEY) ||
+      '';
     return normalizeUrl(saved);
   } catch {
     return '';
@@ -61,6 +65,7 @@ export function saveCustomShareUrl(url: string): string {
         window.localStorage.setItem(CUSTOM_SHARE_URL_STORAGE_KEY, normalized);
       } else {
         window.localStorage.removeItem(CUSTOM_SHARE_URL_STORAGE_KEY);
+        window.localStorage.removeItem(LEGACY_CUSTOM_SHARE_URL_STORAGE_KEY);
       }
     } catch {
       // Ignore storage quota issues

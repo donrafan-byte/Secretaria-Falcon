@@ -48,6 +48,10 @@ export const SupportAlertModal: React.FC<SupportAlertModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!isCurrentlyActive && motivo.trim().length < 3) {
+      setError('Describe brevemente el motivo táctico de la solicitud de apoyo (mínimo 3 caracteres).');
+      return;
+    }
     setSubmitting(true);
     try {
       await onConfirm(!isCurrentlyActive, isCurrentlyActive ? '' : motivo.trim().slice(0, 300));
@@ -64,10 +68,10 @@ export const SupportAlertModal: React.FC<SupportAlertModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="bg-[#111822] border border-slate-700 rounded-lg max-w-lg w-full overflow-hidden shadow-2xl">
+    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2 sm:p-4">
+      <div className="bg-[#111822] border border-slate-700 rounded-lg max-w-lg w-full max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl">
         <div
-          className={`px-5 py-4 border-b flex items-center justify-between ${
+          className={`px-5 py-4 border-b flex items-center justify-between shrink-0 ${
             isCurrentlyActive
               ? 'bg-emerald-950/50 border-emerald-500/30'
               : 'bg-red-950/60 border-red-500/40'
@@ -93,7 +97,7 @@ export const SupportAlertModal: React.FC<SupportAlertModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto">
           {error && (
             <div className="p-2.5 rounded bg-red-950/75 border border-red-500/60 text-xs text-red-200">
               {error}

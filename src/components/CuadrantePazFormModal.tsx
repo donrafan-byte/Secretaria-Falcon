@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Crosshair, Shield, Trash2, X } from 'lucide-react';
 import {
   PHONE_REGEX,
+  TRUJILLO_BOUNDS,
   TRUJILLO_MUNICIPALITIES,
   TRUJILLO_SECTORS,
   type OperationMode,
@@ -28,6 +29,43 @@ interface CuadrantePazFormModalProps {
   onDelete?: (cuadrante: CuadrantePaz) => Promise<void>;
 }
 
+function normalizeMunicipioOption(
+  raw: string | undefined,
+  fallback: string
+): string {
+  const candidate = (raw ?? '').trim();
+  if (!candidate) return fallback;
+  const clean = (s: string) =>
+    s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+  const target = clean(candidate);
+  const match = TRUJILLO_MUNICIPALITIES.find((m) => clean(m) === target);
+  return match ?? candidate;
+}
+
+function formatCuadranteError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  const raw = err.message?.trim() ?? '';
+  if (!raw) return fallback;
+  if (raw.startsWith('{') && raw.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      if (parsed?.error) {
+        if (/permission-denied|insufficient permissions/i.test(parsed.error)) {
+          return 'No tienes permisos suficientes en el servidor para modificar este Cuadrante de Paz.';
+        }
+        return parsed.error;
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return raw;
+}
+
 export const CuadrantePazFormModal: React.FC<CuadrantePazFormModalProps> = ({
   existingCuadrante = null,
   defaultCoords = null,
@@ -38,11 +76,18 @@ export const CuadrantePazFormModal: React.FC<CuadrantePazFormModalProps> = ({
   onDelete,
 }) => {
   const isEditing = Boolean(existingCuadrante);
-  const initialLat =
-    existingCuadrante?.lat ?? defaultCoords?.lat ?? TRUJILLO_SECTORS[0].lat;
-  const initialLng =
-    existingCuadrante?.lng ?? defaultCoords?.lng ?? TRUJILLO_SECTORS[0].lng;
+  const rawLat = existingCuadrante?.lat ?? defaultCoords?.lat ?? TRUJILLO_SECTORS[0].lat;
+  const rawLng = existingCuadrante?.lng ?? defaultCoords?.lng ?? TRUJILLO_SECTORS[0].lng;
+  const initialLat = Number.isFinite(rawLat) ? rawLat : TRUJILLO_SECTORS[0].lat;
+  const initialLng = Number.isFinite(rawLng) ? rawLng : TRUJILLO_SECTORS[0].lng;
   const detectedMun = findTrujilloMunicipalityAtCoords(initialLat, initialLng);
+  const initialMunicipio = normalizeMunicipioOption(
+    existingCuadrante?.municipio,
+    detectedMun?.nombre ?? 'Miranda'
+  );
+  const initialRadius = Number.isFinite(existingCuadrante?.radioKm)
+    ? Number(existingCuadrante?.radioKm)
+    : 6;
 
   const [codigo, setCodigo] = useState(existingCuadrante?.codigo ?? 'CUPAZ-');
   const [nombre, setNombre] = useState(existingCuadrante?.nombre ?? '');
@@ -50,9 +95,7 @@ export const CuadrantePazFormModal: React.FC<CuadrantePazFormModalProps> = ({
   const [modalidad, setModalidad] = useState<OperationMode>(
     existingCuadrante?.modalidad ?? 'terrestre'
   );
-  const [municipio, setMunicipio] = useState(
-    existingCuadrante?.municipio ?? detectedMun?.nombre ?? 'Miranda'
-  );
+  const [municipio, setMunicipio] = useState(initialMunicipio);
   const [sectores, setSectores] = useState(existingCuadrante?.sectores ?? '');
   const [organismo, setOrganismo] = useState(
     existingCuadrante?.organismo ?? 'Polifalcón / PNB'
@@ -60,9 +103,7 @@ export const CuadrantePazFormModal: React.FC<CuadrantePazFormModalProps> = ({
   const [telefonoVen911, setTelefonoVen911] = useState(
     existingCuadrante?.telefonoVen911 ?? '+58 416-6680911'
   );
-  const [radioKm, setRadioKm] = useState(
-    String(existingCuadrante?.radioKm ?? 6)
-  );
+  const [radioKm, setRadioKm] = useState(String(initialRadius));
   const [lat, setLat] = useState(initialLat.toFixed(6));
   const [lng, setLng] = useState(initialLng.toFixed(6));
   const [locatingGps, setLocatingGps] = useState(false);
@@ -70,6 +111,16 @@ export const CuadrantePazFormModal: React.FC<CuadrantePazFormModalProps> = ({
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving && !deleting) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose, saving, deleting]);
 
   const handleTipoChange = (nextTipo: CuadranteType) => {
     setTipo(nextTipo);
@@ -151,6 +202,17 @@ export const CuadrantePazFormModal: React.FC<CuadrantePazFormModalProps> = ({
       setError('Coordenadas geográficas inválidas.');
       return;
     }
+    if (
+      parsedLat < TRUJILLO_BOUNDS.minLat ||
+      parsedLat > TRUJILLO_BOUNDS.maxLat ||
+      parsedLng < TRUJILLO_BOUNDS.minLng ||
+      parsedLng > TRUJILLO_BOUNDS.maxLng
+    ) {
+      setError(
+        `Las coordenadas (${parsedLat.toFixed(4)}, ${parsedLng.toFixed(4)}) están fuera del Estado Falcón (Lat ${TRUJILLO_BOUNDS.minLat} a ${TRUJILLO_BOUNDS.maxLat}, Lng ${TRUJILLO_BOUNDS.minLng} a ${TRUJILLO_BOUNDS.maxLng}).`
+      );
+      return;
+    }
     const coords = clampTrujilloCoords(parsedLat, parsedLng);
     const parsedRadius = Number(radioKm);
     const safeRadius = Number.isFinite(parsedRadius)
@@ -179,11 +241,12 @@ export const CuadrantePazFormModal: React.FC<CuadrantePazFormModalProps> = ({
       onClose();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : isEditing
+        formatCuadranteError(
+          err,
+          isEditing
             ? 'Error al actualizar el Cuadrante de Paz.'
             : 'Error al crear el Cuadrante de Paz.'
+        )
       );
     } finally {
       setSaving(false);
@@ -203,16 +266,30 @@ export const CuadrantePazFormModal: React.FC<CuadrantePazFormModalProps> = ({
       onClose();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'No se pudo eliminar el Cuadrante de Paz.'
+        formatCuadranteError(err, 'No se pudo eliminar el Cuadrante de Paz.')
       );
     } finally {
       setDeleting(false);
     }
   };
 
+  const municipioOptions = TRUJILLO_MUNICIPALITIES.includes(
+    municipio as (typeof TRUJILLO_MUNICIPALITIES)[number]
+  )
+    ? TRUJILLO_MUNICIPALITIES
+    : ([municipio, ...TRUJILLO_MUNICIPALITIES] as const);
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-[#111822] border border-slate-700 rounded-lg max-w-xl w-full shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col">
+    <div
+      className="fixed inset-0 z-[1100] bg-black/75 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      onClick={() => {
+        if (!saving && !deleting) onClose();
+      }}
+    >
+      <div
+        className="bg-[#111822] border border-slate-700 rounded-lg max-w-xl w-full shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 text-teal-400 min-w-0">
             <Shield className="w-5 h-5 shrink-0" />
@@ -301,7 +378,7 @@ export const CuadrantePazFormModal: React.FC<CuadrantePazFormModalProps> = ({
                 onChange={(e) => setMunicipio(e.target.value)}
                 className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-2.5 py-2 text-xs text-white focus:outline-none focus:border-teal-400"
               >
-                {TRUJILLO_MUNICIPALITIES.map((mun) => (
+                {municipioOptions.map((mun) => (
                   <option key={mun} value={mun}>
                     {mun}
                   </option>
@@ -390,7 +467,7 @@ export const CuadrantePazFormModal: React.FC<CuadrantePazFormModalProps> = ({
               <GeoCoordInput
                 axis="lat"
                 label="Latitud Geográfica"
-                value={Number(lat)}
+                value={Number.isFinite(Number(lat)) ? Number(lat) : initialLat}
                 onChange={(next) => setLat(next.toFixed(6))}
                 compact
                 bgClass="bg-[#111822]"
@@ -398,7 +475,7 @@ export const CuadrantePazFormModal: React.FC<CuadrantePazFormModalProps> = ({
               <GeoCoordInput
                 axis="lng"
                 label="Longitud Geográfica"
-                value={Number(lng)}
+                value={Number.isFinite(Number(lng)) ? Number(lng) : initialLng}
                 onChange={(next) => setLng(next.toFixed(6))}
                 compact
                 bgClass="bg-[#111822]"

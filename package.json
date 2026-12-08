@@ -20,7 +20,10 @@
     "dotenv": "^17.2.3",
     "eslint": "^10.15.0",
     "firebase": "^13.4.0",
-    "leaflet": "^1.9.4",
+        "leaflet": "^1.9.4",
+    "react-leaflet": "^5.0.0",
+    "lucide-react": "^0.546.0",
+
     "lucide-react": "^0.546.0",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.0.1",

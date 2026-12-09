@@ -5816,16 +5816,16 @@ export default function App() {
           aria-hidden={activeTab !== 'mapa'}
         >
           {/* Mobile Sub-View Switcher (compact, refined segmented control) */}
-            <div className="lg:hidden bg-[#0C131C] border-b border-slate-800/85 px-2.5 py-1.5 flex items-center justify-between gap-2 shrink-0">
+            <div className="lg:hidden bg-[#0C131C] border-b border-slate-800/85 px-2.5 py-1 flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center bg-[#0B1117] border border-slate-800/90 rounded-xl p-0.5 flex-1">
                 {(isStrictOperator
                   ? ([
                       { id: 'mapa', label: 'Mapa' },
-                      { id: 'lista', label: `Mi Patrullaje (${patrolPoints.length})` },
+                      { id: 'lista', label: `Patrullaje (${patrolPoints.length})` },
                     ] as const)
                   : ([
                       { id: 'mapa', label: 'Mapa' },
-                      { id: 'lista', label: `Lista (${commissions.length})` },
+                      { id: 'lista', label: `Comisiones (${commissions.length})` },
                       { id: 'detalle', label: 'Detalle' },
                     ] as const)
                 ).map((pane) => (
@@ -5833,7 +5833,7 @@ export default function App() {
                     key={pane.id}
                     type="button"
                     onClick={() => setMobileMapPane(pane.id)}
-                    className={`flex-1 min-h-[34px] text-xs font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                    className={`flex-1 min-h-[30px] text-[11px] font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
                       mobileMapPane === pane.id
                         ? 'bg-[#1B2B3F] text-white shadow-sm'
                         : 'text-slate-400 hover:text-slate-200'
@@ -5842,9 +5842,6 @@ export default function App() {
                     {pane.label}
                   </button>
                 ))}
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <ShareAppButton compact canEditShareLink={isCommandAdmin} />
               </div>
             </div>
 

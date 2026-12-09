@@ -184,6 +184,7 @@ import {
   Skull,
   Star,
   Sun,
+  Tag,
   Trash2,
   Truck,
   Video,
@@ -457,11 +458,13 @@ function CameraController({
   fitAllSeq,
   commissions,
   liveLocations,
+  onZoomChange,
 }: {
   focusTarget: { lat: number; lng: number; zoom?: number; seq: number } | null;
   fitAllSeq: number;
   commissions: Commission[];
   liveLocations: LiveLocation[];
+  onZoomChange?: (zoom: number) => void;
 }) {
   const map = useLeafletMap();
   const lastHandledFocusSeqRef = useRef<number | null>(null);
@@ -470,6 +473,20 @@ function CameraController({
   commissionsRef.current = commissions;
   const liveLocationsRef = useRef<LiveLocation[]>(liveLocations);
   liveLocationsRef.current = liveLocations;
+  const onZoomChangeRef = useRef(onZoomChange);
+  onZoomChangeRef.current = onZoomChange;
+
+  useEffect(() => {
+    if (!map) return;
+    onZoomChangeRef.current?.(map.getZoom());
+    const handleZoom = () => {
+      onZoomChangeRef.current?.(map.getZoom());
+    };
+    map.on('zoomend', handleZoom);
+    return () => {
+      map.off('zoomend', handleZoom);
+    };
+  }, [map]);
 
   useEffect(() => {
     if (!map) return;
@@ -1046,6 +1063,46 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     }
   });
   const [relocatingMuni, setRelocatingMuni] = useState<MunicipalityBoundary | null>(null);
+  const [currentZoom, setCurrentZoom] = useState<number>(DEFAULT_ZOOM);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+  const [labelDensityMode, setLabelDensityMode] = useState<'auto' | 'compact' | 'full'>(() => {
+    try {
+      const saved = window.localStorage.getItem('sscfalcon_label_density_v1');
+      if (saved === 'auto' || saved === 'compact' || saved === 'full') return saved;
+    } catch {
+      // ignore
+    }
+    return 'auto';
+  });
+
+  useEffect(() => {
+    const onResize = () => setIsMobileViewport(window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const handleSetLabelDensityMode = useCallback((mode: 'auto' | 'compact' | 'full') => {
+    setLabelDensityMode(mode);
+    try {
+      window.localStorage.setItem('sscfalcon_label_density_v1', mode);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleCycleLabelDensityMode = useCallback(() => {
+    setLabelDensityMode((prev) => {
+      const next = prev === 'auto' ? 'compact' : prev === 'compact' ? 'full' : 'auto';
+      try {
+        window.localStorage.setItem('sscfalcon_label_density_v1', next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   const handleSaveMuniLabelCoords = useCallback(
     (muniId: string, coords: { lat: number; lng: number } | null) => {
@@ -1098,6 +1155,28 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
   const canManageMapEntities = canOperate && !isRestrictedOperator;
   const ovsChoroplethActive = !isRestrictedOperator && Boolean(layers.ovsChoropleth && activeOvsReport);
+
+  const isRelocatingAnyLabel = mapMode.startsWith('relocate_');
+  const showMunicipalityTextLabels =
+    isRelocatingAnyLabel ||
+    ovsChoroplethActive ||
+    labelDensityMode === 'full' ||
+    (labelDensityMode === 'auto' && (isMobileViewport ? currentZoom >= 10 : currentZoom >= 9));
+  const useCompactUnitPins =
+    !isRelocatingAnyLabel &&
+    (labelDensityMode === 'compact' ||
+      (labelDensityMode === 'auto' &&
+        (isMobileViewport ? currentZoom < 11 : currentZoom < 10)));
+  const useCompactForcePins =
+    !isRelocatingAnyLabel &&
+    (labelDensityMode === 'compact' ||
+      (labelDensityMode === 'auto' &&
+        (isMobileViewport ? currentZoom < 12 : currentZoom < 10)));
+  const useCompactFieldPins =
+    !isRelocatingAnyLabel &&
+    (labelDensityMode === 'compact' ||
+      (labelDensityMode === 'auto' &&
+        (isMobileViewport ? currentZoom < 11 : currentZoom < 10)));
 
   useEffect(() => {
     if (agencyGroupFilter === 'fanb' && !layers.fanbForces) {
@@ -1494,77 +1573,6 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
   return (
     <div className="relative w-full h-full min-h-0 bg-[#0B1117] overflow-hidden flex flex-col">
-      {/* Compact Mobile Map Action Strip */}
-      <div className="md:hidden shrink-0 bg-[#0E1621]/95 backdrop-blur-md border-b border-slate-800/80 px-2.5 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar z-10">
-        <button
-          type="button"
-          onClick={() => setSearchPanelOpen((v) => !v)}
-          className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
-            searchPanelOpen || routeSummary
-              ? 'bg-emerald-600 border-emerald-400/70 text-white shadow-sm'
-              : 'bg-[#162130] border-slate-700/80 text-slate-100'
-          }`}
-        >
-          {routeSummary ? (
-            <RouteIcon className="w-3.5 h-3.5" />
-          ) : (
-            <Search className="w-3.5 h-3.5 text-emerald-400" />
-          )}
-          <span>{routeSummary ? routeSummary.distanceText : 'Buscar'}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setMobileLayersOpen(true)}
-          className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
-            activeLayerCount > 1
-              ? 'bg-indigo-700/85 border-indigo-400/70 text-white'
-              : 'bg-[#162130] border-slate-700/80 text-slate-100'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5 text-indigo-300" />
-          <span>Capas ({activeLayerCount})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={handleCycleBaseMap}
-          className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-[#162130] border border-slate-700/80 text-slate-200 active:scale-[0.97] transition-all whitespace-nowrap shrink-0 cursor-pointer"
-          title="Cambiar estilo de mapa base"
-        >
-          <MapPin className="w-3.5 h-3.5 text-sky-400" />
-          <span>{baseMapLabels[mapTypeId]}</span>
-        </button>
-
-        {canOperate ? (
-          <button
-            type="button"
-            onClick={onToggleMyLiveGps}
-            className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
-              myLiveGpsActive
-                ? 'bg-cyan-700/90 border-cyan-300 text-white'
-                : 'bg-[#162130] border-slate-700/80 text-cyan-200'
-            }`}
-          >
-            <Navigation className="w-3.5 h-3.5" />
-            <span>{myLiveGpsActive ? 'GPS Vivo' : 'Mi GPS'}</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setShowLegend((v) => !v)}
-            className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
-              showLegend
-                ? 'bg-sky-700/90 border-sky-400/70 text-white'
-                : 'bg-[#162130] border-slate-700/80 text-slate-200'
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span>Leyenda</span>
-          </button>
-        )}
-      </div>
-
       {/* Desktop Map Action & Layer Toolbar */}
       <div className="hidden md:flex shrink-0 bg-[#111822] border-b border-slate-800/90 px-3 py-2 flex-wrap items-center justify-between gap-2 z-10">
         <div className="flex items-center gap-1.5 shrink-0 md:shrink md:flex-wrap">
@@ -1919,6 +1927,26 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
           <button
             type="button"
+            onClick={handleCycleLabelDensityMode}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              labelDensityMode === 'compact'
+                ? 'bg-emerald-700/90 border-emerald-400/70 text-white'
+                : labelDensityMode === 'full'
+                  ? 'bg-indigo-700/90 border-indigo-400/70 text-white'
+                  : 'bg-[#192332] border-slate-700/80 text-slate-200 hover:bg-[#223044]'
+            }`}
+            title="Alternar densidad de etiquetas en el mapa (Auto según zoom / Pines limpios / Texto completo)"
+          >
+            <Tag className="w-3.5 h-3.5" />
+            {labelDensityMode === 'auto'
+              ? 'Etiquetas: Auto'
+              : labelDensityMode === 'compact'
+                ? 'Etiquetas: Pines'
+                : 'Etiquetas: Texto'}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowLegend((v) => !v)}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               showLegend
@@ -2179,6 +2207,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             fitAllSeq={fitAllSeq}
             commissions={commissions}
             liveLocations={activeLiveLocations}
+            onZoomChange={setCurrentZoom}
           />
 
           <TrujilloBoundariesOverlay
@@ -2193,8 +2222,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             ovsMaxVal={ovsMaxVal}
           />
 
-          {/* Subtle Translucent Municipality Name Labels */}
+          {/* Subtle Translucent Municipality Name Labels (Zoom-Adaptive on Mobile) */}
           {(layers.boundaries || ovsChoroplethActive) &&
+            showMunicipalityTextLabels &&
             TRUJILLO_MUNICIPALITY_BOUNDARIES.map((muni) => {
               const ovsVal = ovsChoroplethActive ? (ovsValuesByMuniId.get(muni.id) ?? 0) : null;
               const labelPos = muniLabelCoords[muni.id] ?? muni.center;
@@ -2223,7 +2253,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   title={`Municipio ${muni.nombre} (${muni.capital})`}
                 >
                   <div
-                    className={`select-none inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-950/80 backdrop-blur-[1px] border text-[9px] font-semibold tracking-wide text-slate-100/95 shadow whitespace-nowrap transition-transform ${
+                    className={`select-none inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-950/75 backdrop-blur-[1px] border text-[9px] font-semibold tracking-wide text-slate-100/95 shadow whitespace-nowrap transition-transform ${
                       isRelocatingThis
                         ? 'ring-2 ring-fuchsia-400 scale-110 animate-pulse'
                         : mapMode === 'relocate_any' && canManageMapEntities
@@ -2349,6 +2379,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 mapMode === 'relocate_unit' && relocatingUnit?.id === unit.id;
               const isSpecificRelocate =
                 mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
+              const isSelectedPopup =
+                activePopup?.kind === 'zone_unit' && activePopup.item.id === unit.id;
+              const renderIconPinOnly =
+                !isHq && !isRelocatingThis && !isSelectedPopup && useCompactUnitPins;
+
               return (
                 <LeafletMarker
                   key={unit.id}
@@ -2378,47 +2413,61 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   }}
                   title={`${meta.shortLabel} · ${unit.codigo} — ${unit.nombre}`}
                 >
-                  <div
-                    className={`flex items-center gap-1 rounded border shadow-lg hover:scale-105 transition-transform ${
-                      meta.markerClass
-                    } ${
-                      isHq
-                        ? 'px-2.5 py-1 border-2 ring-2 ring-white/30'
-                        : isCompania
-                          ? 'px-2 py-0.5 text-[10px]'
-                          : 'px-1.5 py-0.5 text-[9px] opacity-95'
-                    } ${unit.estadoOperativo === 'inactivo' ? 'opacity-50 grayscale' : ''} ${
-                      isRelocatingThis
-                        ? 'ring-4 ring-indigo-400 scale-110 animate-pulse'
-                        : mapMode === 'relocate_any' && canRelocateUnit
-                          ? 'ring-1 ring-fuchsia-400/80 cursor-move'
-                          : unit.estadoOperativo === 'alerta'
-                            ? 'ring-2 ring-amber-400 animate-pulse'
-                            : ''
-                    }`}
-                  >
-                    {unit.nivel === 'comando_zona' ? (
-                      <Sun className="w-3.5 h-3.5 shrink-0 text-amber-300 fill-amber-300/35" />
-                    ) : unit.nivel === 'destacamento' ? (
-                      unit.destacamento === 'VIAL-FALCON' ? (
-                        <Star className="w-3 h-3 shrink-0 fill-current text-slate-950" aria-hidden="true" />
+                  {renderIconPinOnly ? (
+                    <div
+                      className={`w-6 h-6 rounded-full border-2 flex items-center justify-center shadow-lg transition-transform hover:scale-110 ${
+                        meta.markerClass
+                      } ${unit.estadoOperativo === 'inactivo' ? 'opacity-50 grayscale' : ''} ${
+                        unit.estadoOperativo === 'alerta' ? 'ring-2 ring-amber-400 animate-pulse' : ''
+                      }`}
+                    >
+                      <Shield className="w-3 h-3 shrink-0" />
+                    </div>
+                  ) : (
+                    <div
+                      className={`flex items-center gap-1 rounded border shadow-lg hover:scale-105 transition-transform ${
+                        meta.markerClass
+                      } ${
+                        isHq
+                          ? 'px-2 py-0.5 border-2 ring-1 ring-white/30 text-[10px]'
+                          : isCompania
+                            ? 'px-2 py-0.5 text-[10px]'
+                            : 'px-1.5 py-0.5 text-[9px] opacity-95'
+                      } ${unit.estadoOperativo === 'inactivo' ? 'opacity-50 grayscale' : ''} ${
+                        isRelocatingThis
+                          ? 'ring-4 ring-indigo-400 scale-110 animate-pulse'
+                          : mapMode === 'relocate_any' && canRelocateUnit
+                            ? 'ring-1 ring-fuchsia-400/80 cursor-move'
+                            : unit.estadoOperativo === 'alerta'
+                              ? 'ring-2 ring-amber-400 animate-pulse'
+                              : ''
+                      }`}
+                    >
+                      {unit.nivel === 'comando_zona' ? (
+                        <Sun className="w-3.5 h-3.5 shrink-0 text-amber-300 fill-amber-300/35" />
+                      ) : unit.nivel === 'destacamento' ? (
+                        unit.destacamento === 'VIAL-FALCON' ? (
+                          <Star className="w-3 h-3 shrink-0 fill-current text-slate-950" aria-hidden="true" />
+                        ) : (
+                          <span className="inline-flex items-center gap-0.5 shrink-0" aria-hidden="true">
+                            <Star className="w-2.5 h-2.5 fill-current text-amber-300" />
+                            <Star className="w-2.5 h-2.5 fill-current text-amber-300" />
+                          </span>
+                        )
                       ) : (
-                        <span className="inline-flex items-center gap-0.5 shrink-0" aria-hidden="true">
-                          <Star className="w-3 h-3 fill-current text-amber-300" />
-                          <Star className="w-3 h-3 fill-current text-amber-300" />
-                        </span>
-                      )
-                    ) : (
-                      <Shield className="w-2.5 h-2.5 shrink-0" />
-                    )}
-                    <span className="font-mono-tabular font-bold tracking-tight whitespace-nowrap">
-                      {unit.nivel === 'comando_zona'
-                        ? 'SSC FALCÓN'
-                        : unit.nivel === 'destacamento'
-                          ? `CCP ${meta.shortLabel}`
-                          : `${unit.codigo.split('-').slice(-1)[0]} · ${shortName}`}
-                    </span>
-                  </div>
+                        <Shield className="w-2.5 h-2.5 shrink-0" />
+                      )}
+                      <span className="font-mono-tabular font-bold tracking-tight whitespace-nowrap">
+                        {unit.nivel === 'comando_zona'
+                          ? 'SSC FALCÓN'
+                          : unit.nivel === 'destacamento'
+                            ? useCompactUnitPins
+                              ? meta.shortLabel.replace(/^Eje\s+/i, '')
+                              : `CCP ${meta.shortLabel}`
+                            : `${unit.codigo.split('-').slice(-1)[0]} · ${shortName}`}
+                      </span>
+                    </div>
+                  )}
                 </LeafletMarker>
               );
             })}
@@ -2437,6 +2486,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 mapMode === 'relocate_friendly' && relocatingFriendly?.id === force.id;
               const isSpecificRelocate =
                 mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
+              const isSelectedPopup =
+                activePopup?.kind === 'friendly' && activePopup.item.id === force.id;
+              const renderPinOnly =
+                !isRelocatingThis && !isSelectedPopup && useCompactForcePins;
+
               return (
                 <LeafletMarker
                   key={force.id}
@@ -2460,22 +2514,32 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   }}
                   title={`${AGENCY_SHORT_LABELS[force.organismo]} — ${force.nombre}`}
                 >
-                  <div
-                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded border shadow-md hover:scale-105 transition-transform ${style.markerBg} ${
-                      !force.disponible ? 'opacity-60' : ''
-                    } ${
-                      isRelocatingThis
-                        ? 'ring-4 ring-sky-400 scale-110 animate-pulse'
-                        : mapMode === 'relocate_any' && canRelocateForce
-                          ? 'ring-1 ring-fuchsia-400/80 cursor-move'
-                          : ''
-                    }`}
-                  >
-                    {renderAgencyIcon(force.organismo, `w-3 h-3 shrink-0 ${style.markerIcon}`)}
-                    <span className="font-mono-tabular text-[10px] font-bold tracking-tight whitespace-nowrap">
-                      {AGENCY_SHORT_LABELS[force.organismo]}
-                    </span>
-                  </div>
+                  {renderPinOnly ? (
+                    <div
+                      className={`w-6 h-6 rounded-full border flex items-center justify-center shadow-md hover:scale-110 transition-transform ${style.markerBg} ${
+                        !force.disponible ? 'opacity-60' : ''
+                      }`}
+                    >
+                      {renderAgencyIcon(force.organismo, `w-3 h-3 shrink-0 ${style.markerIcon}`)}
+                    </div>
+                  ) : (
+                    <div
+                      className={`flex items-center gap-1 px-1.5 py-0.5 rounded border shadow-md hover:scale-105 transition-transform ${style.markerBg} ${
+                        !force.disponible ? 'opacity-60' : ''
+                      } ${
+                        isRelocatingThis
+                          ? 'ring-4 ring-sky-400 scale-110 animate-pulse'
+                          : mapMode === 'relocate_any' && canRelocateForce
+                            ? 'ring-1 ring-fuchsia-400/80 cursor-move'
+                            : ''
+                      }`}
+                    >
+                      {renderAgencyIcon(force.organismo, `w-3 h-3 shrink-0 ${style.markerIcon}`)}
+                      <span className="font-mono-tabular text-[10px] font-bold tracking-tight whitespace-nowrap">
+                        {AGENCY_SHORT_LABELS[force.organismo]}
+                      </span>
+                    </div>
+                  )}
                 </LeafletMarker>
               );
             })}
@@ -2493,6 +2557,10 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   mapMode === 'relocate_gang' && relocatingGang?.id === zone.id;
                 const isSpecificRelocate =
                   mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
+                const isSelectedPopup =
+                  activePopup?.kind === 'gang' && activePopup.item.id === zone.id;
+                const renderCompactGang =
+                  !isRelocatingThis && !isSelectedPopup && useCompactFieldPins;
                 return (
                   <LeafletMarker
                     key={zone.id}
@@ -2516,21 +2584,33 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     }}
                     title={`Zona de Amenaza: ${zone.nombre}`}
                   >
-                    <div
-                      className={`px-2 py-0.5 rounded border text-[10px] font-semibold shadow-md whitespace-nowrap transition-transform ${
-                        zone.nivelAmenaza === 'critico'
-                          ? 'bg-red-950/95 border-red-400/80 text-red-100'
-                          : 'bg-amber-950/95 border-amber-400/80 text-amber-100'
-                      } ${
-                        isRelocatingThis
-                          ? 'ring-4 ring-red-400 scale-110 animate-pulse'
-                          : mapMode === 'relocate_any' && canRelocateGang
-                            ? 'ring-1 ring-fuchsia-400/80 cursor-move'
-                            : ''
-                      }`}
-                    >
-                      GEDO · {zone.alias || zone.nombre}
-                    </div>
+                    {renderCompactGang ? (
+                      <div
+                        className={`w-6 h-6 rounded-full border flex items-center justify-center shadow-md hover:scale-110 transition-transform ${
+                          zone.nivelAmenaza === 'critico'
+                            ? 'bg-red-950/95 border-red-400 text-red-200'
+                            : 'bg-amber-950/95 border-amber-400 text-amber-200'
+                        }`}
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      </div>
+                    ) : (
+                      <div
+                        className={`px-2 py-0.5 rounded border text-[10px] font-semibold shadow-md whitespace-nowrap transition-transform ${
+                          zone.nivelAmenaza === 'critico'
+                            ? 'bg-red-950/95 border-red-400/80 text-red-100'
+                            : 'bg-amber-950/95 border-amber-400/80 text-amber-100'
+                        } ${
+                          isRelocatingThis
+                            ? 'ring-4 ring-red-400 scale-110 animate-pulse'
+                            : mapMode === 'relocate_any' && canRelocateGang
+                              ? 'ring-1 ring-fuchsia-400/80 cursor-move'
+                              : ''
+                        }`}
+                      >
+                        GEDO · {zone.alias || zone.nombre}
+                      </div>
+                    )}
                   </LeafletMarker>
                 );
               })}
@@ -2563,6 +2643,10 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   mapMode === 'relocate_patrol' && relocatingPatrol?.id === pt.id;
                 const isSpecificRelocate =
                   mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
+                const isSelectedPopup =
+                  activePopup?.kind === 'patrol' && activePopup.item.id === pt.id;
+                const renderPinOnly =
+                  !isRelocatingThis && !isSelectedPopup && useCompactFieldPins;
 
                 return (
                   <LeafletMarker
@@ -2591,29 +2675,41 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         : `Punto Patrullado: ${pt.titulo}`
                     }
                   >
-                    <div
-                      className={`flex items-center gap-1 px-2 py-1 rounded-md border shadow-md hover:scale-105 transition-transform ${styleClass} ${
-                        isRelocatingThis
-                          ? 'ring-4 ring-violet-300 scale-110 animate-pulse'
-                          : mapMode === 'relocate_any' && canRelocatePatrol
-                            ? 'ring-1 ring-fuchsia-400/80 cursor-move'
-                            : ''
-                      }`}
-                    >
-                      {isDronePt ? (
-                        <DroneIcon className="w-3.5 h-3.5 shrink-0 text-violet-300" />
-                      ) : (
-                        <ClipboardCheck className="w-3 h-3 shrink-0" />
-                      )}
-                      <span className="text-[10px] font-semibold whitespace-nowrap max-w-[115px] truncate">
-                        {isDronePt ? `DRON · ${pt.sector || pt.titulo}` : pt.sector || pt.titulo}
-                      </span>
-                      {pt.hasVideo ? (
-                        <Video className="w-2.5 h-2.5 shrink-0 text-fuchsia-300" />
-                      ) : pt.fotoDataUrl || (pt.mediaCount ?? 0) > 0 ? (
-                        <Camera className="w-2.5 h-2.5 shrink-0 opacity-90" />
-                      ) : null}
-                    </div>
+                    {renderPinOnly ? (
+                      <div
+                        className={`w-6 h-6 rounded-full border flex items-center justify-center shadow-md hover:scale-110 transition-transform ${styleClass}`}
+                      >
+                        {isDronePt ? (
+                          <DroneIcon className="w-3.5 h-3.5 shrink-0 text-violet-300" />
+                        ) : (
+                          <ClipboardCheck className="w-3 h-3 shrink-0" />
+                        )}
+                      </div>
+                    ) : (
+                      <div
+                        className={`flex items-center gap-1 px-2 py-1 rounded-md border shadow-md hover:scale-105 transition-transform ${styleClass} ${
+                          isRelocatingThis
+                            ? 'ring-4 ring-violet-300 scale-110 animate-pulse'
+                            : mapMode === 'relocate_any' && canRelocatePatrol
+                              ? 'ring-1 ring-fuchsia-400/80 cursor-move'
+                              : ''
+                        }`}
+                      >
+                        {isDronePt ? (
+                          <DroneIcon className="w-3.5 h-3.5 shrink-0 text-violet-300" />
+                        ) : (
+                          <ClipboardCheck className="w-3 h-3 shrink-0" />
+                        )}
+                        <span className="text-[10px] font-semibold whitespace-nowrap max-w-[115px] truncate">
+                          {isDronePt ? `DRON · ${pt.sector || pt.titulo}` : pt.sector || pt.titulo}
+                        </span>
+                        {pt.hasVideo ? (
+                          <Video className="w-2.5 h-2.5 shrink-0 text-fuchsia-300" />
+                        ) : pt.fotoDataUrl || (pt.mediaCount ?? 0) > 0 ? (
+                          <Camera className="w-2.5 h-2.5 shrink-0 opacity-90" />
+                        ) : null}
+                      </div>
+                    )}
                   </LeafletMarker>
                 );
               })}
@@ -2631,6 +2727,10 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 mapMode === 'relocate_cuadrante' && relocatingCuadrante?.codigo === q.codigo;
               const isSpecificRelocate =
                 mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
+              const isSelectedPopup =
+                activePopup?.kind === 'cuadrante' && activePopup.item.codigo === q.codigo;
+              const renderCompactCuad =
+                !isRelocatingThis && !isSelectedPopup && useCompactUnitPins;
               return (
                 <LeafletMarker
                   key={q.codigo}
@@ -2655,7 +2755,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   title={`${q.codigo} — ${q.nombre} (${q.municipio})`}
                 >
                   <div
-                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9px] font-mono-tabular font-bold shadow hover:scale-105 transition-transform whitespace-nowrap ${st.markerBg} ${
+                    className={`inline-flex items-center gap-1 ${
+                      renderCompactCuad ? 'px-1 py-0.5 text-[8px]' : 'px-1.5 py-0.5 text-[9px]'
+                    } rounded border font-mono-tabular font-bold shadow hover:scale-105 transition-transform whitespace-nowrap ${st.markerBg} ${
                       isRelocatingThis
                         ? 'ring-4 ring-emerald-300 scale-110 animate-pulse'
                         : mapMode === 'relocate_any' && canRelocateCuad
@@ -2663,8 +2765,12 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           : ''
                     }`}
                   >
-                    <span>{q.codigo.replace('CUPAZ-', 'CP-')}</span>
-                    {patrolsInQ > 0 && (
+                    <span>
+                      {renderCompactCuad
+                        ? q.codigo.replace('CUPAZ-', '')
+                        : q.codigo.replace('CUPAZ-', 'CP-')}
+                    </span>
+                    {!renderCompactCuad && patrolsInQ > 0 && (
                       <span className="px-1 rounded bg-black/40 text-emerald-300">
                         {patrolsInQ}✓
                       </span>
@@ -2695,6 +2801,24 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 mapMode === 'relocate_incident' && relocatingIncident?.id === inc.id;
               const isSpecificRelocate =
                 mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
+              const isSelectedPopup =
+                activePopup?.kind === 'incident' && activePopup.item.id === inc.id;
+              const renderPinOnly =
+                !isRelocatingThis && !isSelectedPopup && useCompactFieldPins;
+              const colorClass = isPublicOrder
+                ? 'bg-red-900/95 border-red-300 text-white'
+                : isTraffic
+                  ? 'bg-sky-950/95 border-sky-300 text-sky-50'
+                  : isViolent
+                    ? 'bg-[#4C0519]/95 border-rose-300 text-rose-50'
+                    : isEnv
+                      ? 'bg-emerald-950/95 border-lime-400 text-lime-100'
+                      : inc.severidad === 'critica'
+                        ? 'bg-red-900/95 border-red-300 text-white'
+                        : inc.severidad === 'alta'
+                          ? 'bg-orange-900/95 border-orange-300 text-orange-50'
+                          : 'bg-amber-950/95 border-amber-300 text-amber-50';
+
               return (
                 <LeafletMarker
                   key={inc.id}
@@ -2724,47 +2848,51 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   }}
                   title={`Novedad: ${inc.titulo}`}
                 >
-                  <div
-                    className={`flex items-center gap-1 px-1.5 py-1 rounded-md border shadow-lg hover:scale-105 transition-transform ${
-                      isRelocatingThis
-                        ? 'ring-2 ring-amber-300 animate-pulse'
-                        : mapMode === 'relocate_any' && canRelocateInc
-                          ? 'ring-1 ring-fuchsia-400/80 cursor-move'
-                          : ''
-                    } ${
-                      isPublicOrder
-                        ? 'bg-red-900/95 border-red-300 text-white'
-                        : isTraffic
-                          ? 'bg-sky-950/95 border-sky-300 text-sky-50'
-                          : isViolent
-                            ? 'bg-[#4C0519]/95 border-rose-300 text-rose-50'
-                            : isEnv
-                              ? 'bg-emerald-950/95 border-lime-400 text-lime-100'
-                              : inc.severidad === 'critica'
-                                ? 'bg-red-900/95 border-red-300 text-white'
-                                : inc.severidad === 'alta'
-                                  ? 'bg-orange-900/95 border-orange-300 text-orange-50'
-                                  : 'bg-amber-950/95 border-amber-300 text-amber-50'
-                    }`}
-                  >
-                    {isPublicOrder ? (
-                      <Megaphone className="w-3 h-3 text-red-200 shrink-0" />
-                    ) : isTraffic ? (
-                      <Car className="w-3 h-3 text-sky-300 shrink-0" />
-                    ) : isViolent ? (
-                      <Skull className="w-3 h-3 text-rose-300 shrink-0" />
-                    ) : isEnv ? (
-                      <Leaf className="w-3 h-3 text-lime-400 shrink-0" />
-                    ) : (
-                      <Flame className="w-3 h-3 shrink-0" />
-                    )}
-                    <span className="text-[10px] font-semibold whitespace-nowrap max-w-[115px] truncate">
-                      {isPublicOrder && inc.pasoHabilitado === 'cerrado_total'
-                        ? `CIERRE · ${shortLabel}`
-                        : shortLabel}
-                    </span>
-                    {inc.fotoDataUrl && <Camera className="w-2.5 h-2.5 shrink-0 opacity-90" />}
-                  </div>
+                  {renderPinOnly ? (
+                    <div
+                      className={`w-6 h-6 rounded-full border flex items-center justify-center shadow-lg hover:scale-110 transition-transform ${colorClass}`}
+                    >
+                      {isPublicOrder ? (
+                        <Megaphone className="w-3 h-3 text-red-200 shrink-0" />
+                      ) : isTraffic ? (
+                        <Car className="w-3 h-3 text-sky-300 shrink-0" />
+                      ) : isViolent ? (
+                        <Skull className="w-3 h-3 text-rose-300 shrink-0" />
+                      ) : isEnv ? (
+                        <Leaf className="w-3 h-3 text-lime-400 shrink-0" />
+                      ) : (
+                        <Flame className="w-3 h-3 shrink-0" />
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className={`flex items-center gap-1 px-1.5 py-1 rounded-md border shadow-lg hover:scale-105 transition-transform ${
+                        isRelocatingThis
+                          ? 'ring-2 ring-amber-300 animate-pulse'
+                          : mapMode === 'relocate_any' && canRelocateInc
+                            ? 'ring-1 ring-fuchsia-400/80 cursor-move'
+                            : ''
+                      } ${colorClass}`}
+                    >
+                      {isPublicOrder ? (
+                        <Megaphone className="w-3 h-3 text-red-200 shrink-0" />
+                      ) : isTraffic ? (
+                        <Car className="w-3 h-3 text-sky-300 shrink-0" />
+                      ) : isViolent ? (
+                        <Skull className="w-3 h-3 text-rose-300 shrink-0" />
+                      ) : isEnv ? (
+                        <Leaf className="w-3 h-3 text-lime-400 shrink-0" />
+                      ) : (
+                        <Flame className="w-3 h-3 shrink-0" />
+                      )}
+                      <span className="text-[10px] font-semibold whitespace-nowrap max-w-[115px] truncate">
+                        {isPublicOrder && inc.pasoHabilitado === 'cerrado_total'
+                          ? `CIERRE · ${shortLabel}`
+                          : shortLabel}
+                      </span>
+                      {inc.fotoDataUrl && <Camera className="w-2.5 h-2.5 shrink-0 opacity-90" />}
+                    </div>
+                  )}
                 </LeafletMarker>
               );
             })}
@@ -2818,6 +2946,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               const isRelocatingThis = mapMode === 'relocate_commission' && isSelected;
               const isSpecificRelocate =
                 mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
+              const renderCompactComm =
+                !isSelected && !isSos && !isDeviated && !isRelocatingThis && useCompactFieldPins;
 
               const bgClass = isSos
                 ? 'bg-red-600 border-white text-white ring-4 ring-red-500/60'
@@ -2865,36 +2995,53 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         DESVÍO · {deviation.distanceKm.toFixed(1)} km
                       </div>
                     )}
-                    <div
-                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border-2 shadow-xl transition-transform ${bgClass} ${
-                        isRelocatingThis
-                          ? 'scale-110 ring-4 ring-sky-300 animate-pulse'
-                          : isSelected
-                            ? 'scale-110 ring-2 ring-white/80'
-                            : mapMode === 'relocate_any' && canRelocateComm
-                              ? 'ring-2 ring-fuchsia-400/80 cursor-move'
-                              : 'hover:scale-105'
-                      }`}
-                    >
-                      {isSos || isDeviated ? (
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                      ) : isDroneComm ? (
-                        <DroneIcon className="w-3.5 h-3.5 shrink-0" />
-                      ) : isLacustre ? (
-                        <Anchor className="w-3.5 h-3.5 shrink-0" />
-                      ) : (
-                        <Truck className="w-3.5 h-3.5 shrink-0" />
-                      )}
-                      <div className="flex flex-col leading-none">
-                        <span className="font-mono-tabular text-[11px] font-bold whitespace-nowrap">
-                          {comm.codigo}
-                          {isSos ? ' · APOYO' : isDeviated ? ' · FUERA SECTOR' : ''}
-                        </span>
-                        <span className="text-[9px] opacity-90 whitespace-nowrap">
-                          {isLacustre ? 'Marítima' : 'Terrestre'} · {comm.efectivos.length} eff.
+                    {renderCompactComm ? (
+                      <div
+                        className={`flex items-center gap-1 px-1.5 py-1 rounded-md border shadow-lg transition-transform hover:scale-105 ${bgClass}`}
+                      >
+                        {isDroneComm ? (
+                          <DroneIcon className="w-3 h-3 shrink-0" />
+                        ) : isLacustre ? (
+                          <Anchor className="w-3 h-3 shrink-0" />
+                        ) : (
+                          <Truck className="w-3 h-3 shrink-0" />
+                        )}
+                        <span className="font-mono-tabular text-[10px] font-bold whitespace-nowrap">
+                          {comm.codigo.replace(/^COM-/, '')}
                         </span>
                       </div>
-                    </div>
+                    ) : (
+                      <div
+                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border-2 shadow-xl transition-transform ${bgClass} ${
+                          isRelocatingThis
+                            ? 'scale-110 ring-4 ring-sky-300 animate-pulse'
+                            : isSelected
+                              ? 'scale-110 ring-2 ring-white/80'
+                              : mapMode === 'relocate_any' && canRelocateComm
+                                ? 'ring-2 ring-fuchsia-400/80 cursor-move'
+                                : 'hover:scale-105'
+                        }`}
+                      >
+                        {isSos || isDeviated ? (
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        ) : isDroneComm ? (
+                          <DroneIcon className="w-3.5 h-3.5 shrink-0" />
+                        ) : isLacustre ? (
+                          <Anchor className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <Truck className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <div className="flex flex-col leading-none">
+                          <span className="font-mono-tabular text-[11px] font-bold whitespace-nowrap">
+                            {comm.codigo}
+                            {isSos ? ' · APOYO' : isDeviated ? ' · FUERA SECTOR' : ''}
+                          </span>
+                          <span className="text-[9px] opacity-90 whitespace-nowrap">
+                            {isLacustre ? 'Marítima' : 'Terrestre'} · {comm.efectivos.length} eff.
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </LeafletMarker>
               );
@@ -4200,13 +4347,95 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           />
         </LeafletMap>
 
-        {/* Live 24h Incidents Window Indicator */}
+        {/* Sleek Floating Mobile Map Control Pills (reclaims vertical viewport height) */}
+        <div className="md:hidden absolute top-2.5 left-12 right-2.5 z-[442] pointer-events-none">
+          <div className="inline-flex max-w-full items-center gap-1.5 overflow-x-auto no-scrollbar pointer-events-auto">
+            <button
+              type="button"
+              onClick={() => setSearchPanelOpen((v) => !v)}
+              className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-full border shadow-lg backdrop-blur-md transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
+                searchPanelOpen || routeSummary
+                  ? 'bg-emerald-600/95 border-emerald-300 text-white'
+                  : 'bg-[#0E1621]/92 border-slate-700/90 text-slate-100'
+              }`}
+            >
+              {routeSummary ? (
+                <RouteIcon className="w-3.5 h-3.5" />
+              ) : (
+                <Search className="w-3.5 h-3.5 text-emerald-400" />
+              )}
+              <span>{routeSummary ? routeSummary.distanceText : 'Buscar'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileLayersOpen(true)}
+              className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-full border shadow-lg backdrop-blur-md transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
+                activeLayerCount > 1
+                  ? 'bg-indigo-700/92 border-indigo-400/80 text-white'
+                  : 'bg-[#0E1621]/92 border-slate-700/90 text-slate-100'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5 text-indigo-300" />
+              <span>Capas ({activeLayerCount})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCycleLabelDensityMode}
+              className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-full border shadow-lg backdrop-blur-md transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
+                labelDensityMode === 'compact'
+                  ? 'bg-emerald-800/95 border-emerald-400/80 text-emerald-50'
+                  : labelDensityMode === 'full'
+                    ? 'bg-sky-800/95 border-sky-400/80 text-sky-50'
+                    : 'bg-[#0E1621]/92 border-slate-700/90 text-slate-200'
+              }`}
+              title="Cambiar visualización de etiquetas en el mapa"
+            >
+              <Tag className="w-3.5 h-3.5 text-emerald-400" />
+              <span>
+                {labelDensityMode === 'auto'
+                  ? 'Pines Auto'
+                  : labelDensityMode === 'compact'
+                    ? 'Solo Pines'
+                    : 'Con Texto'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCycleBaseMap}
+              className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-full bg-[#0E1621]/92 border border-slate-700/90 text-slate-200 shadow-lg backdrop-blur-md active:scale-[0.97] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+              title="Cambiar estilo de mapa base"
+            >
+              <MapPin className="w-3.5 h-3.5 text-sky-400" />
+              <span>{baseMapLabels[mapTypeId]}</span>
+            </button>
+
+            {canOperate && (
+              <button
+                type="button"
+                onClick={onToggleMyLiveGps}
+                className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-full border shadow-lg backdrop-blur-md transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
+                  myLiveGpsActive
+                    ? 'bg-cyan-700/95 border-cyan-300 text-white'
+                    : 'bg-[#0E1621]/92 border-slate-700/90 text-cyan-200'
+                }`}
+              >
+                <Navigation className="w-3.5 h-3.5" />
+                <span>{myLiveGpsActive ? 'GPS Vivo' : 'Mi GPS'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Live 24h Incidents Window Indicator (hidden on mobile to avoid top-bar clutter; available in layers sheet) */}
         {!isRestrictedOperator &&
           liveIncidentsWindowHours &&
           layers.incidents &&
           !searchPanelOpen &&
           !(layers.sectorGeofence && deviatedCommissions.length > 0) && (
-            <div className="absolute top-3 left-3 z-[445] max-w-[82%] sm:max-w-md bg-[#0B1117]/92 backdrop-blur-md border border-amber-500/45 rounded-xl px-3 py-1.5 text-[11px] text-slate-200 shadow-lg pointer-events-auto flex flex-wrap items-center gap-x-2 gap-y-1">
+            <div className="hidden md:flex absolute top-3 left-3 z-[445] max-w-md bg-[#0B1117]/92 backdrop-blur-md border border-amber-500/45 rounded-xl px-3 py-1.5 text-[11px] text-slate-200 shadow-lg pointer-events-auto flex-wrap items-center gap-x-2 gap-y-1">
               <span className="inline-flex items-center gap-1.5 font-semibold text-amber-200">
                 <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 Novedades en vivo ({liveIncidentsWindowHours}h):{' '}
@@ -4229,7 +4458,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
         {/* Floating Visual Alert Card for Sector Deviation */}
         {!isRestrictedOperator && layers.sectorGeofence && deviatedCommissions.length > 0 && (
-          <div className="absolute top-3 left-3 z-20 max-w-sm bg-[#1A1008]/95 backdrop-blur-sm border border-orange-500/80 rounded-md shadow-2xl overflow-hidden pointer-events-auto">
+          <div className="absolute top-14 md:top-3 left-3 z-20 max-w-sm bg-[#1A1008]/95 backdrop-blur-sm border border-orange-500/80 rounded-md shadow-2xl overflow-hidden pointer-events-auto">
             <div className="px-3 py-2 bg-orange-950/90 border-b border-orange-500/40 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-[11px] font-bold text-orange-200">
                 <AlertTriangle className="w-3.5 h-3.5 text-orange-400 shrink-0 animate-pulse" />
@@ -4883,6 +5112,57 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         }`}
                       >
                         {mt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-slate-300">
+                    Densidad de Etiquetas en Pantalla
+                  </p>
+                  <span className="text-[10px] text-emerald-400 font-medium">
+                    Zoom actual: {currentZoom}x
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'auto',
+                        label: 'Auto (Zoom)',
+                        hint: 'Pines al alejar · Texto al acercar',
+                      },
+                      {
+                        id: 'compact',
+                        label: 'Vista Limpia',
+                        hint: 'Solo pines e iconos tácticos',
+                      },
+                      {
+                        id: 'full',
+                        label: 'Texto Completo',
+                        hint: 'Mostrar todos los nombres',
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const active = labelDensityMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleSetLabelDensityMode(opt.id)}
+                        className={`min-h-[48px] px-2.5 py-2 rounded-xl border text-left transition-all active:scale-[0.97] cursor-pointer ${
+                          active
+                            ? 'bg-emerald-600/20 border-emerald-400 text-emerald-100'
+                            : 'bg-[#0B1117] border-slate-800 text-slate-400'
+                        }`}
+                      >
+                        <div className="text-xs font-bold leading-tight">{opt.label}</div>
+                        <div className="text-[10px] opacity-80 leading-tight mt-0.5">
+                          {opt.hint}
+                        </div>
                       </button>
                     );
                   })}

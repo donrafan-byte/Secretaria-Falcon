@@ -118,7 +118,6 @@ import {
   type CuadrantePaz,
   type CuadrantePazFormPayload,
 } from './data/trujilloCuadrantes';
-import { INITIAL_OVS_REPORTS } from './data/initialOvsReports';
 import { TRUJILLO_MUNICIPALITY_BOUNDARIES } from './data/trujilloBoundaries';
 import {
   clampTrujilloCoords,
@@ -1382,61 +1381,25 @@ export default function App() {
             logStepDiagnostic(OperationType.WRITE, 'friendlyForces', err);
           }
 
-          // 2c. Estado Falcón OVS Weekly Baseline Report
-          try {
-            const latestOvsSeedSnap = await getServerDocSafe(
-              doc(db, 'ovsWeeklyReports', '2026_SEM_47')
-            );
-            const isLegacyTrujilloOvs = Boolean(
-              latestOvsSeedSnap?.exists() &&
-                String(latestOvsSeedSnap.data()?.sourceFileName || '')
-                  .toUpperCase()
-                  .startsWith('TRUJILLO')
-            );
-            if (latestOvsSeedSnap && (!latestOvsSeedSnap.exists() || isLegacyTrujilloOvs) && !cancelled) {
-              await Promise.all(
-                INITIAL_OVS_REPORTS.map(async (seedRep) => {
-                  const cleanSeed = sanitizeOvsReportPayload(seedRep);
-                  const { id, ...fields } = cleanSeed;
-                  const ref = doc(db, 'ovsWeeklyReports', id);
-                  const existingSnap = await getServerDocSafe(ref);
-                  if (existingSnap && !existingSnap.exists() && !cancelled) {
-                    try {
-                      await setDoc(ref, {
-                        ...fields,
-                        ownerId: user.uid,
-                        uploadedBy: 'OVS Oficial Falcón',
-                        createdAt: serverTimestamp(),
-                        updatedAt: serverTimestamp(),
-                      });
-                    } catch (err) {
-                      logStepDiagnostic(OperationType.CREATE, `ovsWeeklyReports/${id}`, err);
-                    }
-                  } else if (
-                    existingSnap?.exists() &&
-                    String(existingSnap.data()?.sourceFileName || '')
-                      .toUpperCase()
-                      .startsWith('TRUJILLO') &&
-                    !cancelled
-                  ) {
-                    try {
-                      const { year: _y, weekNumber: _w, ...updatable } = fields;
-                      void _y;
-                      void _w;
-                      await updateDoc(ref, {
-                        ...updatable,
-                        uploadedBy: 'OVS Oficial Falcón',
-                        updatedAt: serverTimestamp(),
-                      });
-                    } catch (err) {
-                      logStepDiagnostic(OperationType.UPDATE, `ovsWeeklyReports/${id}`, err);
-                    }
-                  }
-                })
-              );
+          // 2c. Clean up any legacy auto-seeded synthetic OVS report (2026_SEM_47 / TRUJILLO) so deleted weeks never reappear on refresh
+          if (adminUser && !cancelled) {
+            try {
+              const autoSeedRef = doc(db, 'ovsWeeklyReports', '2026_SEM_47');
+              const autoSeedSnap = await getServerDocSafe(autoSeedRef);
+              if (autoSeedSnap?.exists() && !cancelled) {
+                const seedData = autoSeedSnap.data();
+                const isAutoSeeded =
+                  seedData?.uploadedBy === 'OVS Oficial Falcón' ||
+                  seedData?.ownerId === 'seed_ovs' ||
+                  String(seedData?.sourceFileName || '').toUpperCase() === 'FALCON_SEM_47_2026.PDF' ||
+                  String(seedData?.sourceFileName || '').toUpperCase().startsWith('TRUJILLO');
+                if (isAutoSeeded) {
+                  await deleteDoc(autoSeedRef);
+                }
+              }
+            } catch (err) {
+              logStepDiagnostic(OperationType.DELETE, 'ovsWeeklyReports/2026_SEM_47', err);
             }
-          } catch (err) {
-            logStepDiagnostic(OperationType.WRITE, 'ovsWeeklyReports', err);
           }
         }
       } finally {
@@ -4731,22 +4694,21 @@ export default function App() {
     }
   };
 
-  // Effective OVS Weekly Reports (filters legacy Trujillo docs and falls back to Falcón baseline)
+  // Effective OVS Weekly Reports (strictly persisted Firestore reports; never resurrects deleted weeks from static seed data)
   const effectiveOvsReports = useMemo<OvsWeeklyReport[]>(() => {
-    const falconOvs = ovsReports.filter(
+    return ovsReports.filter(
       (r) => !String(r.sourceFileName || '').toUpperCase().startsWith('TRUJILLO')
     );
-    if (falconOvs.length > 0) return falconOvs;
-    return INITIAL_OVS_REPORTS.map((r) => ({
-      ...r,
-      ownerId: 'seed_ovs',
-      uploadedBy: 'OVS Oficial Falcón',
-    })).sort((a, b) => b.year - a.year || b.weekNumber - a.weekNumber);
   }, [ovsReports]);
 
-  // Keep selectedOvsYear and selectedOvsReportId defaulted to the latest loaded week until user picks manually
+  // Keep selectedOvsYear and selectedOvsReportId synchronized with available persisted OVS weeks
   useEffect(() => {
-    if (effectiveOvsReports.length === 0) return;
+    if (effectiveOvsReports.length === 0) {
+      if (selectedOvsReportId !== '') {
+        setSelectedOvsReportId('');
+      }
+      return;
+    }
     const sortedAll = [...effectiveOvsReports].sort(
       (a, b) => b.year - a.year || b.weekNumber - a.weekNumber
     );
@@ -4774,6 +4736,7 @@ export default function App() {
   }, [effectiveOvsReports, selectedOvsYear, selectedOvsReportId]);
 
   const activeOvsReport = useMemo<OvsWeeklyReport | null>(() => {
+    if (effectiveOvsReports.length === 0) return null;
     const forYear = effectiveOvsReports
       .filter((r) => r.year === selectedOvsYear)
       .sort((a, b) => b.weekNumber - a.weekNumber);
@@ -4890,9 +4853,27 @@ export default function App() {
   };
 
   const handleDeleteOvsReport = async (report: OvsWeeklyReport) => {
-    if (!user || !isCommandAdmin || report.ownerId === 'seed_ovs') return;
+    if (!user || !canEditCatalogs) return;
     try {
       await deleteDoc(doc(db, 'ovsWeeklyReports', report.id));
+      setOvsReports((prev) => {
+        const remaining = prev.filter((r) => r.id !== report.id);
+        if (remaining.length === 0) {
+          setSelectedOvsReportId('');
+        } else if (selectedOvsReportId === report.id) {
+          const sameYear = remaining
+            .filter((r) => r.year === report.year)
+            .sort((a, b) => b.weekNumber - a.weekNumber);
+          const fallback =
+            sameYear[0] ??
+            [...remaining].sort((a, b) => b.year - a.year || b.weekNumber - a.weekNumber)[0];
+          if (fallback) {
+            setSelectedOvsYear(fallback.year);
+            setSelectedOvsReportId(fallback.id);
+          }
+        }
+        return remaining;
+      });
       void writeAuditLog({
         accion: 'eliminar',
         entidad: 'ovsWeeklyReport',
@@ -4900,9 +4881,9 @@ export default function App() {
         resumen: `Eliminó boletín oficial OVS ${report.weekLabel} (${report.dateRange}).`,
         severidad: 'sensible',
       });
-      showNotice(`Boletín OVS ${report.weekLabel} eliminado.`);
+      showNotice(`Boletín OVS ${report.weekLabel} eliminado permanentemente.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `ovsWeeklyReports/${report.id}`);
+      showNotice(logFirestoreError(err, OperationType.DELETE, `ovsWeeklyReports/${report.id}`));
       throw err;
     }
   };
@@ -6426,7 +6407,7 @@ export default function App() {
                 onSelectOvsReportId={handleSelectOvsReportId}
                 canUploadOvs={canEditCatalogs}
                 onOpenOvsUploadModal={() => setOvsUploadModalOpen(true)}
-                onDeleteOvsReport={isCommandAdmin ? handleDeleteOvsReport : undefined}
+                onDeleteOvsReport={canEditCatalogs ? handleDeleteOvsReport : undefined}
                 onOpenOvsMap={handleOpenOvsMap}
                 onFocusOvsMunicipality={handleFocusOvsMunicipality}
               />
@@ -6654,9 +6635,9 @@ export default function App() {
                 onSelectOvsYear={handleSelectOvsYear}
                 onSelectOvsReportId={handleSelectOvsReportId}
                 canUploadOvs={canEditCatalogs}
-                canDeleteOvs={isCommandAdmin}
+                canDeleteOvs={canEditCatalogs}
                 onOpenOvsUploadModal={() => setOvsUploadModalOpen(true)}
-                onDeleteOvsReport={isCommandAdmin ? handleDeleteOvsReport : undefined}
+                onDeleteOvsReport={canEditCatalogs ? handleDeleteOvsReport : undefined}
                 onOpenOvsMap={handleOpenOvsMap}
                 onFocusOvsMunicipality={handleFocusOvsMunicipality}
               />

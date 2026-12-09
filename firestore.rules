@@ -1419,7 +1419,7 @@ service cloud.firestore {
 
     // Weekly Official OVS Citizen Security Reports (Partitioned strictly by YYYY_SEM_WW)
     match /ovsWeeklyReports/{reportId} {
-      allow get: if isVerified() && isValidOvsReportId(reportId) && isAuthorizedOfficer();
+      allow get: if isVerified() && isValidId(reportId) && isAuthorizedOfficer();
       allow list: if isVerified() && isAuthorizedOfficer();
       allow create: if isVerified()
         && isValidOvsWeeklyReport(incoming(), reportId)
@@ -1435,7 +1435,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && canEditCatalogs();
-      allow delete: if isVerified() && isValidOvsReportId(reportId) && isAdmin();
+      allow delete: if isVerified() && isValidId(reportId) && canEditCatalogs();
     }
 
     // Dynamic Cuadrantes de Paz Catalog (Read: Authorized Officers | Create/Update: Admin/Supervisor | Delete: Admin or creator Supervisor)

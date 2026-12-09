@@ -190,9 +190,9 @@ export const OvsStatsPanel: React.FC<OvsStatsPanelProps> = ({
   }, [reports, selectedYear]);
 
   const activeReport = useMemo(() => {
-    if (yearReports.length === 0) return null;
+    if (yearReports.length === 0) return reports[0] ?? null;
     return yearReports.find((r) => r.id === selectedReportId) ?? yearReports[0];
-  }, [yearReports, selectedReportId]);
+  }, [reports, yearReports, selectedReportId]);
 
   // Within-year evolution data (chronological ascending, strictly within selectedYear)
   const withinYearTrend = useMemo(() => {
@@ -259,6 +259,8 @@ export const OvsStatsPanel: React.FC<OvsStatsPanelProps> = ({
     try {
       await onDeleteReport(activeReport);
       setConfirmDeleteId(null);
+    } catch {
+      // Notice is displayed by onDeleteReport
     } finally {
       setDeleting(false);
     }
@@ -295,8 +297,6 @@ export const OvsStatsPanel: React.FC<OvsStatsPanelProps> = ({
       </section>
     );
   }
-
-  const isSeedOnly = activeReport.ownerId === 'seed_ovs';
 
   return (
     <section
@@ -390,7 +390,7 @@ export const OvsStatsPanel: React.FC<OvsStatsPanelProps> = ({
             </button>
           )}
 
-          {canDelete && onDeleteReport && !isSeedOnly && (
+          {canDelete && onDeleteReport && (
             <button
               type="button"
               onClick={() => setConfirmDeleteId(activeReport.id)}

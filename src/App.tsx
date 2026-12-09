@@ -558,6 +558,10 @@ export default function App() {
   }>({ open: false, editing: null, defaultDestacamento: 'REG-CENTRAL' });
   const [relocatingUnit, setRelocatingUnit] = useState<ZoneUnit | null>(null);
   const [relocatingIncident, setRelocatingIncident] = useState<Incident | null>(null);
+  const [relocatingCuadrante, setRelocatingCuadrante] = useState<CuadrantePaz | null>(null);
+  const [relocatingFriendly, setRelocatingFriendly] = useState<FriendlyForce | null>(null);
+  const [relocatingGang, setRelocatingGang] = useState<GangZone | null>(null);
+  const [relocatingPatrol, setRelocatingPatrol] = useState<PatrolPoint | null>(null);
   const [deleteUnitCandidate, setDeleteUnitCandidate] = useState<ZoneUnit | null>(null);
   const [deletingUnitBusy, setDeletingUnitBusy] = useState(false);
   const [incidentModal, setIncidentModal] = useState<{
@@ -2662,9 +2666,47 @@ export default function App() {
     }
   };
 
-  const handleRelocateCommission = async (coords: { lat: number; lng: number }) => {
-    if (!user || !canOperateField || !selectedCommissionId) return;
-    const comm = commissions.find((c) => c.id === selectedCommissionId);
+  const handleStartRelocateCommission = useCallback(
+    (comm: Commission) => {
+      if (!user || !canOperateField) return;
+      const latest = commissions.find((c) => c.id === comm.id) ?? comm;
+      if (!isCommandAdmin && latest.estado === 'finalizada') {
+        showNotice('Esta comisión ya está finalizada; solo el Administrador puede reubicarla.');
+        return;
+      }
+      if (!canEditCatalogs && latest.ownerId !== user.uid) {
+        showNotice('Solo el responsable de la comisión o un Supervisor/Administrador puede reubicarla.');
+        return;
+      }
+      setLayers((prev) => ({ ...prev, commissions: true }));
+      setSelectedCommissionId(latest.id);
+      setRelocatingUnit(null);
+      setRelocatingIncident(null);
+      setRelocatingCuadrante(null);
+      setRelocatingFriendly(null);
+      setRelocatingGang(null);
+      setRelocatingPatrol(null);
+      if (activeTab !== 'mapa') {
+        setActiveTab('mapa');
+        setFocusTarget({ lat: latest.lat, lng: latest.lng, zoom: 13, seq: Date.now() });
+      }
+      setMobileMapPane('mapa');
+      setMapMode('relocate_commission');
+      showNotice(`Haz clic o arrastra en el mapa la nueva ubicación para la comisión ${latest.codigo}.`);
+    },
+    [user, canOperateField, commissions, isCommandAdmin, canEditCatalogs, activeTab, showNotice]
+  );
+
+  const handleRelocateCommission = async (
+    coords: { lat: number; lng: number },
+    commissionOverride?: Commission
+  ) => {
+    if (!user || !canOperateField) return;
+    const comm =
+      (commissionOverride
+        ? commissions.find((c) => c.id === commissionOverride.id) ?? commissionOverride
+        : undefined) ??
+      (selectedCommissionId ? commissions.find((c) => c.id === selectedCommissionId) : undefined);
     if (!comm || (!isCommandAdmin && comm.estado === 'finalizada')) return;
     if (!canEditCatalogs && comm.ownerId !== user.uid) {
       setMapMode('inspect');
@@ -2688,7 +2730,9 @@ export default function App() {
         resumen: `Reubicó en mapa la comisión ${comm.codigo} a ${formatCoords(clamped.lat, clamped.lng)}.`,
         severidad: 'normal',
       });
-      setMapMode('inspect');
+      if (mapMode === 'relocate_commission') {
+        setMapMode('inspect');
+      }
       showNotice(`Posición en tiempo real de ${comm.codigo} actualizada.`);
     } catch (err) {
       showNotice(logFirestoreError(err, OperationType.UPDATE, `commissions/${comm.id}`));
@@ -3087,25 +3131,35 @@ export default function App() {
       }
       setLayers((prev) => ({ ...prev, incidents: true }));
       setRelocatingUnit(null);
+      setRelocatingCuadrante(null);
+      setRelocatingFriendly(null);
+      setRelocatingGang(null);
+      setRelocatingPatrol(null);
       setRelocatingIncident(latest);
-      setActiveTab('mapa');
+      if (activeTab !== 'mapa') {
+        setActiveTab('mapa');
+        setFocusTarget({ lat: latest.lat, lng: latest.lng, zoom: 14, seq: Date.now() });
+      }
       setMobileMapPane('mapa');
       setMapMode('relocate_incident');
-      setFocusTarget({ lat: latest.lat, lng: latest.lng, zoom: 14, seq: Date.now() });
       showNotice(
         `Toca en el mapa el punto exacto para reubicar la novedad "${latest.titulo}".`
       );
     },
-    [incidents, canModifyIncident, showNotice]
+    [incidents, canModifyIncident, activeTab, showNotice]
   );
 
-  const handleRelocateIncidentCoords = async (coords: { lat: number; lng: number }) => {
-    if (!user || !relocatingIncident) return;
+  const handleRelocateIncidentCoords = async (
+    coords: { lat: number; lng: number },
+    incidentOverride?: Incident
+  ) => {
+    const baseIncident = incidentOverride ?? relocatingIncident;
+    if (!user || !baseIncident) return;
     const target =
-      incidents.find((item) => item.id === relocatingIncident.id) ?? relocatingIncident;
+      incidents.find((item) => item.id === baseIncident.id) ?? baseIncident;
     if (!canModifyIncident(target)) {
       setRelocatingIncident(null);
-      setMapMode('inspect');
+      if (mapMode === 'relocate_incident') setMapMode('inspect');
       return;
     }
 
@@ -3136,8 +3190,9 @@ export default function App() {
         severidad: 'sensible',
       });
       setRelocatingIncident(null);
-      setMapMode('inspect');
-      setFocusTarget({ lat: coords.lat, lng: coords.lng, zoom: 14, seq: Date.now() });
+      if (mapMode === 'relocate_incident') {
+        setMapMode('inspect');
+      }
       showNotice(
         `Novedad "${target.titulo}" reubicada en ${nextMunicipio}${nextCuadrante ? ` (${nextCuadrante})` : ''} · ${formatCoords(coords.lat, coords.lng)}.`
       );
@@ -3334,6 +3389,82 @@ export default function App() {
     [user, canOperateField, patrolPoints, canEditCatalogs, showNotice]
   );
 
+  const handleStartRelocatePatrolPoint = useCallback(
+    (pt: PatrolPoint) => {
+      if (!user || !canOperateField) return;
+      const latest = patrolPoints.find((p) => p.id === pt.id) ?? pt;
+      if (!canEditCatalogs && latest.ownerId !== user.uid) {
+        showNotice(
+          'Solo el creador del registro o un Supervisor/Administrador puede reubicar este punto patrullado.'
+        );
+        return;
+      }
+      setLayers((prev) => ({ ...prev, patrolPoints: true }));
+      setRelocatingUnit(null);
+      setRelocatingIncident(null);
+      setRelocatingCuadrante(null);
+      setRelocatingFriendly(null);
+      setRelocatingGang(null);
+      setRelocatingPatrol(latest);
+      if (activeTab !== 'mapa') {
+        setActiveTab('mapa');
+        setFocusTarget({ lat: latest.lat, lng: latest.lng, zoom: 14, seq: Date.now() });
+      }
+      setMobileMapPane('mapa');
+      setMapMode('relocate_patrol');
+      showNotice(`Toca en el mapa el nuevo punto para reubicar el patrullaje "${latest.titulo}".`);
+    },
+    [user, canOperateField, patrolPoints, canEditCatalogs, activeTab, showNotice]
+  );
+
+  const handleRelocatePatrolPointCoords = async (
+    coords: { lat: number; lng: number },
+    patrolOverride?: PatrolPoint
+  ) => {
+    const basePatrol = patrolOverride ?? relocatingPatrol;
+    if (!user || !canOperateField || !basePatrol) return;
+    const target = patrolPoints.find((p) => p.id === basePatrol.id) ?? basePatrol;
+    if (!canEditCatalogs && target.ownerId !== user.uid) {
+      setRelocatingPatrol(null);
+      if (mapMode === 'relocate_patrol') setMapMode('inspect');
+      showNotice('No tienes permisos para reubicar este patrullaje.');
+      return;
+    }
+    const clamped = clampTrujilloCoords(coords.lat, coords.lng);
+    const detectedMun = findTrujilloMunicipalityAtCoords(clamped.lat, clamped.lng);
+    const nearestQ = findNearestCuadrante(clamped.lat, clamped.lng, effectiveCuadrantes);
+    const nextCuadrante =
+      nearestQ?.cuadrante && nearestQ.distanceKm <= 30
+        ? nearestQ.cuadrante.codigo
+        : target.cuadrantePaz;
+    const nextMunicipio = detectedMun?.nombre ?? target.municipio;
+    try {
+      await updateDoc(doc(db, 'patrolPoints', target.id), {
+        lat: clamped.lat,
+        lng: clamped.lng,
+        municipio: nextMunicipio,
+        ...(nextCuadrante ? { cuadrantePaz: nextCuadrante } : {}),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'editar',
+        entidad: 'patrolPoint',
+        entidadId: target.id,
+        resumen: `Reubicó en mapa punto patrullado "${target.titulo}" a ${formatCoords(clamped.lat, clamped.lng)} (${nextMunicipio}).`,
+        severidad: 'normal',
+      });
+      setRelocatingPatrol(null);
+      if (mapMode === 'relocate_patrol') {
+        setMapMode('inspect');
+      }
+      showNotice(
+        `Punto patrullado "${target.titulo}" reubicado en ${nextMunicipio} · ${formatCoords(clamped.lat, clamped.lng)}.`
+      );
+    } catch (err) {
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `patrolPoints/${target.id}`));
+    }
+  };
+
   const handleDeletePatrolPoint = async (pt: PatrolPoint) => {
     if (!user || (!isCommandAdmin && !(canDeleteRecords && pt.ownerId === user.uid))) {
       showNotice('Solo el Administrador o el creador (Supervisor) puede eliminar este patrullaje.');
@@ -3480,6 +3611,102 @@ export default function App() {
     }
   };
 
+  const handleStartRelocateCuadrante = useCallback(
+    (cuadrante: CuadrantePaz) => {
+      if (!user || !canEditCatalogs) {
+        showNotice('Solo Supervisores o Administradores pueden reubicar Cuadrantes de Paz.');
+        return;
+      }
+      const latest =
+        effectiveCuadrantes.find((c) => c.codigo === cuadrante.codigo) ?? cuadrante;
+      setLayers((prev) => ({ ...prev, cuadrantesPaz: true }));
+      setRelocatingUnit(null);
+      setRelocatingIncident(null);
+      setRelocatingFriendly(null);
+      setRelocatingGang(null);
+      setRelocatingPatrol(null);
+      setRelocatingCuadrante(latest);
+      if (activeTab !== 'mapa') {
+        setActiveTab('mapa');
+        setFocusTarget({ lat: latest.lat, lng: latest.lng, zoom: 13, seq: Date.now() });
+      }
+      setMobileMapPane('mapa');
+      setMapMode('relocate_cuadrante');
+      showNotice(
+        `Toca en el mapa la nueva ubicación para el cuadrante ${latest.codigo} (${latest.nombre}).`
+      );
+    },
+    [user, canEditCatalogs, effectiveCuadrantes, activeTab, showNotice]
+  );
+
+  const handleRelocateCuadranteCoords = async (
+    coords: { lat: number; lng: number },
+    cuadranteOverride?: CuadrantePaz
+  ) => {
+    const baseCuad = cuadranteOverride ?? relocatingCuadrante;
+    if (!user || !canEditCatalogs || !baseCuad) return;
+    const target =
+      effectiveCuadrantes.find((c) => c.codigo === baseCuad.codigo) ?? baseCuad;
+    const clamped = clampTrujilloCoords(coords.lat, coords.lng);
+    if (!isInsideFalconBounds(clamped.lat, clamped.lng)) {
+      showNotice('Las coordenadas del cuadrante deben estar dentro del Estado Falcón.');
+      return;
+    }
+    const normCode = target.codigo.trim().toUpperCase();
+    const detectedMun = findTrujilloMunicipalityAtCoords(clamped.lat, clamped.lng);
+    const nextMunicipio = detectedMun?.nombre ?? target.municipio;
+    const existingDoc =
+      (target.id ? cuadrantesDocs.find((d) => d.id === target.id) : undefined) ??
+      cuadrantesDocs.find((d) => d.codigo.trim().toUpperCase() === normCode);
+    const targetId =
+      existingDoc?.id || `cuad_${normCode.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+
+    try {
+      if (existingDoc?.id) {
+        await updateDoc(doc(db, 'cuadrantesPaz', existingDoc.id), {
+          lat: clamped.lat,
+          lng: clamped.lng,
+          municipio: nextMunicipio,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'cuadrantesPaz', targetId), {
+          codigo: normCode,
+          nombre: target.nombre,
+          tipo: target.tipo,
+          municipio: nextMunicipio,
+          sectores: target.sectores,
+          organismo: target.organismo,
+          telefonoVen911: target.telefonoVen911,
+          modalidad: target.modalidad,
+          lat: clamped.lat,
+          lng: clamped.lng,
+          radioKm: target.radioKm,
+          activa: true,
+          ownerId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      void writeAuditLog({
+        accion: 'editar',
+        entidad: 'cuadrantePaz',
+        entidadId: targetId,
+        resumen: `Reubicó en mapa Cuadrante de Paz ${normCode} (${target.nombre}) a ${formatCoords(clamped.lat, clamped.lng)} (${nextMunicipio}).`,
+        severidad: 'sensible',
+      });
+      setRelocatingCuadrante(null);
+      if (mapMode === 'relocate_cuadrante') {
+        setMapMode('inspect');
+      }
+      showNotice(
+        `Cuadrante ${normCode} (${target.nombre}) reubicado en ${nextMunicipio} · ${formatCoords(clamped.lat, clamped.lng)}.`
+      );
+    } catch (err) {
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `cuadrantesPaz/${targetId}`));
+    }
+  };
+
   const handleDeleteCuadrante = async (cuadrante: CuadrantePaz) => {
     if (!user || !canEditCatalogs) return;
     const normCode = cuadrante.codigo.trim().toUpperCase();
@@ -3594,6 +3821,75 @@ export default function App() {
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `gangZones/${id}`);
       throw err;
+    }
+  };
+
+  const handleStartRelocateGangZone = useCallback(
+    (zone: GangZone) => {
+      if (!user || !canOperateField) return;
+      const latest = gangZones.find((g) => g.id === zone.id) ?? zone;
+      if (!canEditCatalogs && latest.ownerId !== user.uid) {
+        showNotice('Solo el creador o un Supervisor/Administrador puede reubicar esta zona de amenaza.');
+        return;
+      }
+      setLayers((prev) => ({ ...prev, gangZones: true }));
+      setRelocatingUnit(null);
+      setRelocatingIncident(null);
+      setRelocatingCuadrante(null);
+      setRelocatingFriendly(null);
+      setRelocatingPatrol(null);
+      setRelocatingGang(latest);
+      if (activeTab !== 'mapa') {
+        setActiveTab('mapa');
+        setFocusTarget({ lat: latest.lat, lng: latest.lng, zoom: 13, seq: Date.now() });
+      }
+      setMobileMapPane('mapa');
+      setMapMode('relocate_gang');
+      showNotice(`Toca en el mapa la nueva ubicación para la banda/GEDO "${latest.nombre}".`);
+    },
+    [user, canOperateField, gangZones, canEditCatalogs, activeTab, showNotice]
+  );
+
+  const handleRelocateGangZoneCoords = async (
+    coords: { lat: number; lng: number },
+    gangOverride?: GangZone
+  ) => {
+    const baseGang = gangOverride ?? relocatingGang;
+    if (!user || !canOperateField || !baseGang) return;
+    const target = gangZones.find((g) => g.id === baseGang.id) ?? baseGang;
+    if (!canEditCatalogs && target.ownerId !== user.uid) {
+      setRelocatingGang(null);
+      if (mapMode === 'relocate_gang') setMapMode('inspect');
+      showNotice('No tienes permisos para reubicar esta zona de amenaza.');
+      return;
+    }
+    const clamped = clampTrujilloCoords(coords.lat, coords.lng);
+    if (!isInsideFalconBounds(clamped.lat, clamped.lng)) {
+      showNotice('Las coordenadas deben estar dentro del Estado Falcón.');
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'gangZones', target.id), {
+        lat: clamped.lat,
+        lng: clamped.lng,
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'editar',
+        entidad: 'gangZone',
+        entidadId: target.id,
+        resumen: `Reubicó en mapa zona de amenaza "${target.nombre}" (${target.sector}) a ${formatCoords(clamped.lat, clamped.lng)}.`,
+        severidad: 'normal',
+      });
+      setRelocatingGang(null);
+      if (mapMode === 'relocate_gang') {
+        setMapMode('inspect');
+      }
+      showNotice(
+        `Zona de amenaza "${target.nombre}" reubicada a ${formatCoords(clamped.lat, clamped.lng)}.`
+      );
+    } catch (err) {
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `gangZones/${target.id}`));
     }
   };
 
@@ -3715,6 +4011,93 @@ export default function App() {
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `friendlyForces/${id}`);
       throw err;
+    }
+  };
+
+  const handleStartRelocateFriendlyForce = useCallback(
+    (force: FriendlyForce) => {
+      if (!user || !canOperateField) return;
+      const latest = effectiveFriendlyForces.find((f) => f.id === force.id) ?? force;
+      if (!canEditCatalogs && latest.ownerId !== user.uid) {
+        showNotice('Solo el creador o un Supervisor/Administrador puede reubicar este organismo.');
+        return;
+      }
+      setLayers((prev) => ({ ...prev, friendlyForces: true, fanbForces: true }));
+      setRelocatingUnit(null);
+      setRelocatingIncident(null);
+      setRelocatingCuadrante(null);
+      setRelocatingGang(null);
+      setRelocatingPatrol(null);
+      setRelocatingFriendly(latest);
+      if (activeTab !== 'mapa') {
+        setActiveTab('mapa');
+        setFocusTarget({ lat: latest.lat, lng: latest.lng, zoom: 13, seq: Date.now() });
+      }
+      setMobileMapPane('mapa');
+      setMapMode('relocate_friendly');
+      showNotice(`Toca en el mapa la nueva ubicación para "${latest.nombre}".`);
+    },
+    [user, canOperateField, effectiveFriendlyForces, canEditCatalogs, activeTab, showNotice]
+  );
+
+  const handleRelocateFriendlyForceCoords = async (
+    coords: { lat: number; lng: number },
+    forceOverride?: FriendlyForce
+  ) => {
+    const baseForce = forceOverride ?? relocatingFriendly;
+    if (!user || !canOperateField || !baseForce) return;
+    const target = effectiveFriendlyForces.find((f) => f.id === baseForce.id) ?? baseForce;
+    if (!canEditCatalogs && target.ownerId !== user.uid) {
+      setRelocatingFriendly(null);
+      if (mapMode === 'relocate_friendly') setMapMode('inspect');
+      showNotice('No tienes permisos para reubicar este organismo.');
+      return;
+    }
+    const clamped = clampTrujilloCoords(coords.lat, coords.lng);
+    if (!isInsideFalconBounds(clamped.lat, clamped.lng)) {
+      showNotice('Las coordenadas del organismo deben estar dentro del Estado Falcón.');
+      return;
+    }
+    const isPersisted = friendlyForces.some((f) => f.id === target.id);
+    try {
+      if (isPersisted) {
+        await updateDoc(doc(db, 'friendlyForces', target.id), {
+          lat: clamped.lat,
+          lng: clamped.lng,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const { id, createdAt: _c, updatedAt: _u, ...fields } = target;
+        void _c;
+        void _u;
+        await setDoc(
+          doc(db, 'friendlyForces', id),
+          stripUndefined({
+            ...fields,
+            lat: clamped.lat,
+            lng: clamped.lng,
+            ownerId: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+      void writeAuditLog({
+        accion: 'editar',
+        entidad: 'friendlyForce',
+        entidadId: target.id,
+        resumen: `Reubicó en mapa organismo "${target.nombre}" (${target.organismo}) a ${formatCoords(clamped.lat, clamped.lng)}.`,
+        severidad: 'normal',
+      });
+      setRelocatingFriendly(null);
+      if (mapMode === 'relocate_friendly') {
+        setMapMode('inspect');
+      }
+      showNotice(
+        `Organismo "${target.nombre}" reubicado a ${formatCoords(clamped.lat, clamped.lng)}.`
+      );
+    } catch (err) {
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `friendlyForces/${target.id}`));
     }
   };
 
@@ -4159,39 +4542,41 @@ export default function App() {
         showNotice('Solo el Administrador puede reubicar la sede Comando de Zona.');
         return;
       }
-      if (unit.id.startsWith('cz23_ref_') || unit.id.startsWith('ssc_falcon_ref_')) {
-        showNotice('Sincronizando estructura inicial de SSC Falcón / Polifalcón, intenta en unos segundos.');
-        return;
-      }
       if (!canEditCatalogs && unit.ownerId !== user.uid) {
         showNotice('Solo el creador o un Supervisor/Administrador puede reubicar esta unidad.');
         return;
       }
       setLayers((prev) => ({ ...prev, zoneUnits: true }));
+      setRelocatingIncident(null);
+      setRelocatingCuadrante(null);
+      setRelocatingFriendly(null);
+      setRelocatingGang(null);
+      setRelocatingPatrol(null);
       setRelocatingUnit(unit);
-      setActiveTab('mapa');
+      if (activeTab !== 'mapa') {
+        setActiveTab('mapa');
+        setFocusTarget({ lat: unit.lat, lng: unit.lng, zoom: 13, seq: Date.now() });
+      }
       setMobileMapPane('mapa');
       setMapMode('relocate_unit');
-      setFocusTarget({ lat: unit.lat, lng: unit.lng, zoom: 13, seq: Date.now() });
       showNotice(`Toca en el mapa la nueva ubicación para ${unit.codigo} (${unit.nombre}).`);
     },
-    [user, canOperateField, isCommandAdmin, canEditCatalogs, showNotice]
+    [user, canOperateField, isCommandAdmin, canEditCatalogs, activeTab, showNotice]
   );
 
-  const handleRelocateZoneUnitCoords = async (coords: { lat: number; lng: number }) => {
-    if (!user || !canOperateField || !relocatingUnit) return;
-    const target = zoneUnits.find((u) => u.id === relocatingUnit.id) ?? relocatingUnit;
-    if (target.id.startsWith('cz23_ref_') || target.id.startsWith('ssc_falcon_ref_')) {
-      setRelocatingUnit(null);
-      setMapMode('inspect');
-      return;
-    }
+  const handleRelocateZoneUnitCoords = async (
+    coords: { lat: number; lng: number },
+    unitOverride?: ZoneUnit
+  ) => {
+    const baseUnit = unitOverride ?? relocatingUnit;
+    if (!user || !canOperateField || !baseUnit) return;
+    const target = zoneUnits.find((u) => u.id === baseUnit.id) ?? baseUnit;
     if (
       (target.nivel === 'comando_zona' && !isCommandAdmin) ||
       (!canEditCatalogs && target.ownerId !== user.uid)
     ) {
       setRelocatingUnit(null);
-      setMapMode('inspect');
+      if (mapMode === 'relocate_unit') setMapMode('inspect');
       showNotice('No tienes permisos para reubicar esta unidad.');
       return;
     }
@@ -4199,25 +4584,49 @@ export default function App() {
       showNotice('Las coordenadas seleccionadas deben estar dentro del Estado Falcón.');
       return;
     }
+    const isRefUnit =
+      target.id.startsWith('cz23_ref_') || target.id.startsWith('ssc_falcon_ref_');
+    const docId = isRefUnit
+      ? `unit_${target.codigo.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+      : target.id;
     try {
-      await updateDoc(doc(db, 'zoneUnits', target.id), {
-        lat: coords.lat,
-        lng: coords.lng,
-        updatedAt: serverTimestamp(),
-      });
+      if (isRefUnit) {
+        const { id: _ignoreId, createdAt: _c, updatedAt: _u, ...fields } = target;
+        void _ignoreId;
+        void _c;
+        void _u;
+        await setDoc(
+          doc(db, 'zoneUnits', docId),
+          stripUndefined({
+            ...fields,
+            lat: coords.lat,
+            lng: coords.lng,
+            ownerId: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      } else {
+        await updateDoc(doc(db, 'zoneUnits', docId), {
+          lat: coords.lat,
+          lng: coords.lng,
+          updatedAt: serverTimestamp(),
+        });
+      }
       void writeAuditLog({
         accion: 'editar',
         entidad: 'zoneUnit',
-        entidadId: target.id,
+        entidadId: docId,
         resumen: `Reubicó en mapa ${target.codigo} (${target.nombre}) a ${formatCoords(coords.lat, coords.lng)}.`,
         severidad: 'normal',
       });
       setRelocatingUnit(null);
-      setMapMode('inspect');
-      setFocusTarget({ lat: coords.lat, lng: coords.lng, zoom: 14, seq: Date.now() });
+      if (mapMode === 'relocate_unit') {
+        setMapMode('inspect');
+      }
       showNotice(`${target.codigo} (${target.nombre}) reubicada y actualizada para toda la SSC Falcón.`);
     } catch (err) {
-      showNotice(logFirestoreError(err, OperationType.UPDATE, `zoneUnits/${target.id}`));
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `zoneUnits/${docId}`));
     }
   };
 
@@ -5693,6 +6102,18 @@ export default function App() {
                   if (nextMode !== 'relocate_incident') {
                     setRelocatingIncident(null);
                   }
+                  if (nextMode !== 'relocate_cuadrante') {
+                    setRelocatingCuadrante(null);
+                  }
+                  if (nextMode !== 'relocate_friendly') {
+                    setRelocatingFriendly(null);
+                  }
+                  if (nextMode !== 'relocate_gang') {
+                    setRelocatingGang(null);
+                  }
+                  if (nextMode !== 'relocate_patrol') {
+                    setRelocatingPatrol(null);
+                  }
                   setMapMode(nextMode);
                 }}
                 onToggleMyLiveGps={() => void handleToggleMyLiveGps()}
@@ -5722,7 +6143,12 @@ export default function App() {
                     defaultModalidad: cuadrante?.modalidad,
                   });
                 }}
-                onMapClickForRelocate={(coords) => void handleRelocateCommission(coords)}
+                onStartRelocateCommission={
+                  canOperateField ? handleStartRelocateCommission : undefined
+                }
+                onMapClickForRelocate={(coords, commOverride) =>
+                  void handleRelocateCommission(coords, commOverride)
+                }
                 onOpenPublicOrderReport={(inc) =>
                   setPublicOrderReportModal({
                     incident: inc,
@@ -5730,12 +6156,40 @@ export default function App() {
                   })
                 }
                 relocatingUnit={relocatingUnit}
-                onMapClickForRelocateUnit={(coords) =>
-                  void handleRelocateZoneUnitCoords(coords)
+                onMapClickForRelocateUnit={(coords, unitOverride) =>
+                  void handleRelocateZoneUnitCoords(coords, unitOverride)
                 }
                 relocatingIncident={relocatingIncident}
-                onMapClickForRelocateIncident={(coords) =>
-                  void handleRelocateIncidentCoords(coords)
+                onMapClickForRelocateIncident={(coords, incOverride) =>
+                  void handleRelocateIncidentCoords(coords, incOverride)
+                }
+                relocatingCuadrante={relocatingCuadrante}
+                onStartRelocateCuadrante={
+                  canEditCatalogs ? handleStartRelocateCuadrante : undefined
+                }
+                onMapClickForRelocateCuadrante={(coords, cuadOverride) =>
+                  void handleRelocateCuadranteCoords(coords, cuadOverride)
+                }
+                relocatingFriendly={relocatingFriendly}
+                onStartRelocateFriendlyForce={
+                  canOperateField ? handleStartRelocateFriendlyForce : undefined
+                }
+                onMapClickForRelocateFriendly={(coords, forceOverride) =>
+                  void handleRelocateFriendlyForceCoords(coords, forceOverride)
+                }
+                relocatingGang={relocatingGang}
+                onStartRelocateGangZone={
+                  canOperateField ? handleStartRelocateGangZone : undefined
+                }
+                onMapClickForRelocateGang={(coords, gangOverride) =>
+                  void handleRelocateGangZoneCoords(coords, gangOverride)
+                }
+                relocatingPatrol={relocatingPatrol}
+                onStartRelocatePatrolPoint={
+                  canOperateField ? handleStartRelocatePatrolPoint : undefined
+                }
+                onMapClickForRelocatePatrol={(coords, patrolOverride) =>
+                  void handleRelocatePatrolPointCoords(coords, patrolOverride)
                 }
                 onMapClickForCreateUnit={(coords) => {
                   if (!canOperateField) return;

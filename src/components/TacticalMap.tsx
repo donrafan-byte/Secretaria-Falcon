@@ -16,6 +16,8 @@ function LeafletMarker({
   position,
   children,
   onClick,
+  onDragEnd,
+  draggable = false,
   zIndex = 0,
   title,
   clickable = true,
@@ -23,6 +25,8 @@ function LeafletMarker({
   position: { lat: number; lng: number } | [number, number];
   children?: React.ReactNode;
   onClick?: () => void;
+  onDragEnd?: (coords: { lat: number; lng: number }) => void;
+  draggable?: boolean;
   zIndex?: number;
   title?: string;
   clickable?: boolean;
@@ -38,7 +42,7 @@ function LeafletMarker({
 
   const iconCacheRef = useRef<{ html: string; icon: L.DivIcon } | null>(null);
   const html = children
-    ? `<div style="display:inline-block;transform:translate(-50%,-50%);">${renderToStaticMarkup(
+    ? `<div style="display:inline-block;transform:translate(-50%,-50%);${draggable ? 'cursor:grab;' : ''}">${renderToStaticMarkup(
         <>{children}</>
       )}</div>`
     : '';
@@ -57,19 +61,38 @@ function LeafletMarker({
 
   const onClickRef = useRef(onClick);
   onClickRef.current = onClick;
+  const onDragEndRef = useRef(onDragEnd);
+  onDragEndRef.current = onDragEnd;
   const hasOnClick = Boolean(onClick);
+  const hasOnDragEnd = Boolean(onDragEnd);
 
   const eventHandlers = useMemo(
     () =>
-      hasOnClick
+      hasOnClick || hasOnDragEnd
         ? {
-            click: (e: L.LeafletMouseEvent) => {
-              L.DomEvent.stopPropagation(e);
-              onClickRef.current?.();
-            },
+            ...(hasOnClick
+              ? {
+                  click: (e: L.LeafletMouseEvent) => {
+                    L.DomEvent.stopPropagation(e);
+                    onClickRef.current?.();
+                  },
+                }
+              : {}),
+            ...(hasOnDragEnd
+              ? {
+                  dragend: (e: L.DragEndEvent) => {
+                    const marker = e.target as L.Marker;
+                    const ll = marker.getLatLng();
+                    onDragEndRef.current?.({
+                      lat: Number(ll.lat.toFixed(6)),
+                      lng: Number(ll.lng.toFixed(6)),
+                    });
+                  },
+                }
+              : {}),
           }
         : undefined,
-    [hasOnClick]
+    [hasOnClick, hasOnDragEnd]
   );
 
   if (!isValidCoords) return null;
@@ -80,7 +103,8 @@ function LeafletMarker({
       icon={iconCacheRef.current.icon}
       zIndexOffset={zIndex * 10}
       title={title}
-      interactive={clickable}
+      draggable={draggable}
+      interactive={clickable || draggable}
       eventHandlers={eventHandlers}
     />
   );
@@ -255,9 +279,15 @@ export type TacticalMapMode =
   | 'inspect'
   | 'mark_incident'
   | 'mark_patrol'
+  | 'relocate_any'
   | 'relocate_commission'
   | 'relocate_unit'
   | 'relocate_incident'
+  | 'relocate_cuadrante'
+  | 'relocate_friendly'
+  | 'relocate_gang'
+  | 'relocate_patrol'
+  | 'relocate_municipality'
   | 'create_unit'
   | 'create_cuadrante'
   | 'create_friendly'
@@ -305,11 +335,24 @@ interface TacticalMapProps {
   onToggleMyLiveGps: () => void;
   onMapClickForIncident: (coords: { lat: number; lng: number }, defaultTipo?: IncidentType, cuadrante?: CuadrantePaz) => void;
   onMapClickForPatrol: (coords: { lat: number; lng: number }, cuadrante?: CuadrantePaz) => void;
-  onMapClickForRelocate: (coords: { lat: number; lng: number }) => void;
+  onMapClickForRelocate: (coords: { lat: number; lng: number }, commissionOverride?: Commission) => void;
+  onStartRelocateCommission?: (commission: Commission) => void;
   relocatingUnit?: ZoneUnit | null;
-  onMapClickForRelocateUnit?: (coords: { lat: number; lng: number }) => void;
+  onMapClickForRelocateUnit?: (coords: { lat: number; lng: number }, unitOverride?: ZoneUnit) => void;
   relocatingIncident?: Incident | null;
-  onMapClickForRelocateIncident?: (coords: { lat: number; lng: number }) => void;
+  onMapClickForRelocateIncident?: (coords: { lat: number; lng: number }, incidentOverride?: Incident) => void;
+  relocatingCuadrante?: CuadrantePaz | null;
+  onStartRelocateCuadrante?: (cuadrante: CuadrantePaz) => void;
+  onMapClickForRelocateCuadrante?: (coords: { lat: number; lng: number }, cuadranteOverride?: CuadrantePaz) => void;
+  relocatingFriendly?: FriendlyForce | null;
+  onStartRelocateFriendlyForce?: (force: FriendlyForce) => void;
+  onMapClickForRelocateFriendly?: (coords: { lat: number; lng: number }, forceOverride?: FriendlyForce) => void;
+  relocatingGang?: GangZone | null;
+  onStartRelocateGangZone?: (zone: GangZone) => void;
+  onMapClickForRelocateGang?: (coords: { lat: number; lng: number }, gangOverride?: GangZone) => void;
+  relocatingPatrol?: PatrolPoint | null;
+  onStartRelocatePatrolPoint?: (point: PatrolPoint) => void;
+  onMapClickForRelocatePatrol?: (coords: { lat: number; lng: number }, patrolOverride?: PatrolPoint) => void;
   onMapClickForCreateUnit?: (coords: { lat: number; lng: number }) => void;
   onMapClickForCreateCuadrante?: (coords: { lat: number; lng: number }) => void;
   onMapClickForCreateFriendly?: (coords: { lat: number; lng: number }) => void;
@@ -880,10 +923,23 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   onMapClickForIncident,
   onMapClickForPatrol,
   onMapClickForRelocate,
+  onStartRelocateCommission,
   relocatingUnit = null,
   onMapClickForRelocateUnit,
   relocatingIncident = null,
   onMapClickForRelocateIncident,
+  relocatingCuadrante = null,
+  onStartRelocateCuadrante,
+  onMapClickForRelocateCuadrante,
+  relocatingFriendly = null,
+  onStartRelocateFriendlyForce,
+  onMapClickForRelocateFriendly,
+  relocatingGang = null,
+  onStartRelocateGangZone,
+  onMapClickForRelocateGang,
+  relocatingPatrol = null,
+  onStartRelocatePatrolPoint,
+  onMapClickForRelocatePatrol,
   onMapClickForCreateUnit,
   onMapClickForCreateCuadrante,
   onMapClickForCreateFriendly,
@@ -936,6 +992,37 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   const [localHeatmapRange, setLocalHeatmapRange] = useState<HeatmapTimeRange>('all');
   const [localOvsMetric, setLocalOvsMetric] = useState<OvsMetricFilterKey>('total');
   const [agencyGroupFilter, setAgencyGroupFilter] = useState<'all' | FriendlyAgencyGroup>('all');
+  const [muniLabelCoords, setMuniLabelCoords] = useState<
+    Record<string, { lat: number; lng: number }>
+  >(() => {
+    try {
+      const raw = window.localStorage.getItem('sscfalcon_muni_label_coords_v1');
+      return raw ? (JSON.parse(raw) as Record<string, { lat: number; lng: number }>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [relocatingMuni, setRelocatingMuni] = useState<MunicipalityBoundary | null>(null);
+
+  const handleSaveMuniLabelCoords = useCallback(
+    (muniId: string, coords: { lat: number; lng: number } | null) => {
+      setMuniLabelCoords((prev) => {
+        const next = { ...prev };
+        if (coords) {
+          next[muniId] = coords;
+        } else {
+          delete next[muniId];
+        }
+        try {
+          window.localStorage.setItem('sscfalcon_muni_label_coords_v1', JSON.stringify(next));
+        } catch {
+          // ignore storage errors
+        }
+        return next;
+      });
+    },
+    []
+  );
 
   const effectiveOvsMetric = onChangeOvsMetric ? ovsMetric : localOvsMetric;
   const handleOvsMetricChange = (next: OvsMetricFilterKey) => {
@@ -1220,6 +1307,40 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         return;
       }
 
+      if (mapMode === 'relocate_cuadrante' && onMapClickForRelocateCuadrante) {
+        const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
+        onMapClickForRelocateCuadrante(clamped);
+        return;
+      }
+
+      if (mapMode === 'relocate_friendly' && onMapClickForRelocateFriendly) {
+        const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
+        onMapClickForRelocateFriendly(clamped);
+        return;
+      }
+
+      if (mapMode === 'relocate_gang' && onMapClickForRelocateGang) {
+        const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
+        onMapClickForRelocateGang(clamped);
+        return;
+      }
+
+      if (mapMode === 'relocate_patrol' && onMapClickForRelocatePatrol) {
+        onMapClickForRelocatePatrol({
+          lat: Number(latLng.lat.toFixed(6)),
+          lng: Number(latLng.lng.toFixed(6)),
+        });
+        return;
+      }
+
+      if (mapMode === 'relocate_municipality' && relocatingMuni) {
+        const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
+        handleSaveMuniLabelCoords(relocatingMuni.id, clamped);
+        setRelocatingMuni(null);
+        onMapModeChange('inspect');
+        return;
+      }
+
       if (mapMode === 'create_unit' && onMapClickForCreateUnit) {
         const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
         onMapClickForCreateUnit(clamped);
@@ -1248,11 +1369,18 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     },
     [
       mapMode,
+      relocatingMuni,
+      handleSaveMuniLabelCoords,
+      onMapModeChange,
       onMapClickForIncident,
       onMapClickForPatrol,
       onMapClickForRelocate,
       onMapClickForRelocateUnit,
       onMapClickForRelocateIncident,
+      onMapClickForRelocateCuadrante,
+      onMapClickForRelocateFriendly,
+      onMapClickForRelocateGang,
+      onMapClickForRelocatePatrol,
       onMapClickForCreateUnit,
       onMapClickForCreateCuadrante,
       onMapClickForCreateFriendly,
@@ -1503,6 +1631,28 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   )}
                 </>
               )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (mapMode.startsWith('relocate_')) {
+                    setRelocatingMuni(null);
+                    onMapModeChange('inspect');
+                  } else {
+                    setActivePopup(null);
+                    onMapModeChange('relocate_any');
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  mapMode.startsWith('relocate_')
+                    ? 'bg-violet-600 text-white ring-2 ring-violet-300/70'
+                    : 'bg-[#192332] text-violet-200 hover:bg-[#223044] border border-slate-700/80'
+                }`}
+                title="Reubicar cualquier etiqueta mal ubicada de las capas activas (toca o arrastra la etiqueta)"
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+                {mapMode.startsWith('relocate_') ? 'Salir de Reubicar' : 'Reubicar Etiqueta'}
+              </button>
 
               <button
                 type="button"
@@ -1838,11 +1988,17 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           className={`px-4 py-2 text-xs font-medium flex items-center justify-between gap-3 border-b shrink-0 ${
             mapMode === 'mark_incident' || mapMode === 'relocate_incident'
               ? 'bg-amber-950/90 border-amber-500/40 text-amber-100'
-              : mapMode === 'mark_patrol' || mapMode === 'create_cuadrante'
+              : mapMode === 'mark_patrol' ||
+                  mapMode === 'create_cuadrante' ||
+                  mapMode === 'relocate_cuadrante' ||
+                  mapMode === 'relocate_patrol'
                 ? 'bg-teal-950/90 border-teal-500/40 text-teal-100'
-                : mapMode === 'create_gang'
+                : mapMode === 'create_gang' || mapMode === 'relocate_gang'
                   ? 'bg-red-950/90 border-red-500/40 text-red-100'
-                  : mapMode === 'create_unit' || mapMode === 'relocate_unit'
+                  : mapMode === 'create_unit' ||
+                      mapMode === 'relocate_unit' ||
+                      mapMode === 'relocate_any' ||
+                      mapMode === 'relocate_municipality'
                     ? 'bg-indigo-950/90 border-indigo-400/50 text-indigo-100'
                     : 'bg-sky-950/90 border-sky-500/40 text-sky-100'
           }`}
@@ -1860,25 +2016,40 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             )}
             {mapMode === 'mark_incident'
               ? 'Toca cualquier punto del mapa para georreferenciar una nueva novedad criminal y adjuntar foto con coordenadas.'
-              : mapMode === 'relocate_incident'
-                ? `Reubicando novedad "${relocatingIncident?.titulo ?? 'seleccionada'}": toca en el mapa el punto exacto donde ocurrió el hecho.`
-                : mapMode === 'mark_patrol'
-                  ? 'Toca cualquier punto del mapa para registrar un sector patrullado, lo observado y adjuntar foto del sitio.'
-                  : mapMode === 'create_unit'
-                    ? 'Toca el punto exacto del mapa donde deseas crear la nueva Estación Policial o PAC de Polifalcón / SSC Falcón.'
-                    : mapMode === 'create_cuadrante'
-                      ? 'Toca el centro geográfico en el mapa donde deseas crear el nuevo Cuadrante de Paz del Estado Falcón.'
-                      : mapMode === 'create_friendly'
-                        ? 'Toca en el mapa la ubicación exacta del nuevo Organismo de Seguridad Ciudadana (OSC / Sede).'
-                        : mapMode === 'create_gang'
-                          ? 'Toca en el mapa el foco de influencia donde deseas registrar la nueva Zona de Banda / GEDO.'
-                          : mapMode === 'relocate_unit'
-                            ? `Reubicando ${relocatingUnit ? `${relocatingUnit.codigo} (${relocatingUnit.nombre})` : 'unidad seleccionada'}: toca la nueva posición exacta en el mapa.`
-                            : 'Toca la nueva posición sobre el mapa para actualizar en tiempo real las coordenadas de la comisión seleccionada.'}
+              : mapMode === 'relocate_any'
+                ? 'Modo Reubicar Etiquetas activo: toca cualquier etiqueta de las capas activas para seleccionarla y luego toca su nueva posición, o arrástrala directamente a su ubicación correcta.'
+                : mapMode === 'relocate_incident'
+                  ? `Reubicando novedad "${relocatingIncident?.titulo ?? 'seleccionada'}": toca en el mapa el punto exacto donde ocurrió el hecho o arrastra la etiqueta.`
+                  : mapMode === 'relocate_cuadrante'
+                    ? `Reubicando Cuadrante ${relocatingCuadrante ? `${relocatingCuadrante.codigo} (${relocatingCuadrante.nombre})` : 'seleccionado'}: toca en el mapa su nueva ubicación exacta o arrastra la etiqueta.`
+                    : mapMode === 'relocate_friendly'
+                      ? `Reubicando organismo ${relocatingFriendly ? `${AGENCY_SHORT_LABELS[relocatingFriendly.organismo]} — ${relocatingFriendly.nombre}` : 'seleccionado'}: toca en el mapa su nueva ubicación exacta o arrastra la etiqueta.`
+                      : mapMode === 'relocate_gang'
+                        ? `Reubicando zona de amenaza "${relocatingGang?.nombre ?? 'seleccionada'}": toca en el mapa su nuevo foco o arrastra la etiqueta.`
+                        : mapMode === 'relocate_patrol'
+                          ? `Reubicando punto patrullado "${relocatingPatrol?.titulo ?? 'seleccionado'}": toca en el mapa su nueva posición exacta o arrastra la etiqueta.`
+                          : mapMode === 'relocate_municipality'
+                            ? `Reubicando etiqueta del Municipio ${relocatingMuni?.nombre ?? 'seleccionado'}: toca en el mapa donde deseas colocar la etiqueta.`
+                            : mapMode === 'mark_patrol'
+                              ? 'Toca cualquier punto del mapa para registrar un sector patrullado, lo observado y adjuntar foto del sitio.'
+                              : mapMode === 'create_unit'
+                                ? 'Toca el punto exacto del mapa donde deseas crear la nueva Estación Policial o PAC de Polifalcón / SSC Falcón.'
+                                : mapMode === 'create_cuadrante'
+                                  ? 'Toca el centro geográfico en el mapa donde deseas crear el nuevo Cuadrante de Paz del Estado Falcón.'
+                                  : mapMode === 'create_friendly'
+                                    ? 'Toca en el mapa la ubicación exacta del nuevo Organismo de Seguridad Ciudadana (OSC / Sede).'
+                                    : mapMode === 'create_gang'
+                                      ? 'Toca en el mapa el foco de influencia donde deseas registrar la nueva Zona de Banda / GEDO.'
+                                      : mapMode === 'relocate_unit'
+                                        ? `Reubicando ${relocatingUnit ? `${relocatingUnit.codigo} (${relocatingUnit.nombre})` : 'unidad seleccionada'}: toca la nueva posición exacta en el mapa o arrastra la etiqueta.`
+                                        : 'Toca la nueva posición sobre el mapa o arrastra la etiqueta para actualizar en tiempo real las coordenadas de la comisión seleccionada.'}
           </span>
           <button
             type="button"
-            onClick={() => onMapModeChange('inspect')}
+            onClick={() => {
+              setRelocatingMuni(null);
+              onMapModeChange('inspect');
+            }}
             className="inline-flex items-center gap-1 px-2.5 py-1 bg-black/30 hover:bg-black/50 rounded text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
           >
             <X className="w-3.5 h-3.5" />
@@ -1927,15 +2098,39 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           {(layers.boundaries || ovsChoroplethActive) &&
             TRUJILLO_MUNICIPALITY_BOUNDARIES.map((muni) => {
               const ovsVal = ovsChoroplethActive ? (ovsValuesByMuniId.get(muni.id) ?? 0) : null;
+              const labelPos = muniLabelCoords[muni.id] ?? muni.center;
+              const isRelocatingThis =
+                mapMode === 'relocate_municipality' && relocatingMuni?.id === muni.id;
+              const isSpecificRelocate =
+                mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
               return (
                 <LeafletMarker
                   key={`muni_lbl_${muni.id}`}
-                  position={muni.center}
-                  zIndex={5}
-                  clickable={false}
+                  position={labelPos}
+                  zIndex={isRelocatingThis ? 86 : 5}
+                  clickable={!isSpecificRelocate || isRelocatingThis}
+                  draggable={canOperate && (mapMode === 'relocate_any' || isRelocatingThis)}
+                  onDragEnd={(coords) =>
+                    handleSaveMuniLabelCoords(muni.id, clampTrujilloCoords(coords.lat, coords.lng))
+                  }
+                  onClick={() => {
+                    if (mapMode === 'relocate_any' && canOperate) {
+                      setRelocatingMuni(muni);
+                      onMapModeChange('relocate_municipality');
+                      return;
+                    }
+                    handleSelectMunicipality(muni, labelPos);
+                  }}
+                  title={`Municipio ${muni.nombre} (${muni.capital})`}
                 >
                   <div
-                    className="pointer-events-none select-none inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-950/75 backdrop-blur-[1px] border text-[9px] font-semibold tracking-wide text-slate-100/95 shadow whitespace-nowrap"
+                    className={`select-none inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-950/80 backdrop-blur-[1px] border text-[9px] font-semibold tracking-wide text-slate-100/95 shadow whitespace-nowrap transition-transform ${
+                      isRelocatingThis
+                        ? 'ring-2 ring-fuchsia-400 scale-110 animate-pulse'
+                        : mapMode === 'relocate_any'
+                          ? 'ring-1 ring-fuchsia-400/70 hover:scale-105 cursor-move'
+                          : 'hover:scale-105'
+                    }`}
                     style={{
                       borderColor: ovsChoroplethActive
                         ? `${getOvsChoroplethColors(ovsVal ?? 0, ovsMaxVal).stroke}`
@@ -2044,8 +2239,15 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 .replace(/^(Puesto|Estación\s+Policial|PAC)\s+(Polifalcón|GNB|Rural)?\s*/i, '')
                 .replace(/^Sede\s+/i, '')
                 .slice(0, 24);
+              const canRelocateUnit =
+                canOperate &&
+                Boolean(onMapClickForRelocateUnit) &&
+                (unit.nivel !== 'comando_zona' || isCommandAdmin) &&
+                (isCommandAdmin || canModerateIntelligence || unit.ownerId === currentUserUid);
               const isRelocatingThis =
                 mapMode === 'relocate_unit' && relocatingUnit?.id === unit.id;
+              const isSpecificRelocate =
+                mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
               return (
                 <LeafletMarker
                   key={unit.id}
@@ -2061,7 +2263,18 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                             ? 28
                             : 24
                   }
-                  onClick={() => setActivePopup({ kind: 'zone_unit', item: unit })}
+                  clickable={!isSpecificRelocate || isRelocatingThis}
+                  draggable={canRelocateUnit && (mapMode === 'relocate_any' || isRelocatingThis)}
+                  onDragEnd={(coords) =>
+                    onMapClickForRelocateUnit?.(clampTrujilloCoords(coords.lat, coords.lng), unit)
+                  }
+                  onClick={() => {
+                    if (mapMode === 'relocate_any' && canRelocateUnit && onStartRelocateZoneUnit) {
+                      onStartRelocateZoneUnit(unit);
+                      return;
+                    }
+                    setActivePopup({ kind: 'zone_unit', item: unit });
+                  }}
                   title={`${meta.shortLabel} · ${unit.codigo} — ${unit.nombre}`}
                 >
                   <div
@@ -2076,9 +2289,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     } ${unit.estadoOperativo === 'inactivo' ? 'opacity-50 grayscale' : ''} ${
                       isRelocatingThis
                         ? 'ring-4 ring-indigo-400 scale-110 animate-pulse'
-                        : unit.estadoOperativo === 'alerta'
-                          ? 'ring-2 ring-amber-400 animate-pulse'
-                          : ''
+                        : mapMode === 'relocate_any' && canRelocateUnit
+                          ? 'ring-1 ring-fuchsia-400/80 cursor-move'
+                          : unit.estadoOperativo === 'alerta'
+                            ? 'ring-2 ring-amber-400 animate-pulse'
+                            : ''
                     }`}
                   >
                     {unit.nivel === 'comando_zona' ? (
@@ -2113,17 +2328,46 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               const style = AGENCY_STYLES[force.organismo];
               const grp = getFriendlyAgencyGroup(force.organismo);
               const zIdx = grp === 'fanb' ? 24 : grp === 'salud' || grp === 'emergencias' ? 22 : 21;
+              const canRelocateForce =
+                canOperate &&
+                Boolean(onMapClickForRelocateFriendly) &&
+                (isCommandAdmin || canModerateIntelligence || force.ownerId === currentUserUid);
+              const isRelocatingThis =
+                mapMode === 'relocate_friendly' && relocatingFriendly?.id === force.id;
+              const isSpecificRelocate =
+                mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
               return (
                 <LeafletMarker
                   key={force.id}
                   position={{ lat: force.lat, lng: force.lng }}
-                  zIndex={zIdx}
-                  onClick={() => setActivePopup({ kind: 'friendly', item: force })}
+                  zIndex={isRelocatingThis ? 89 : zIdx}
+                  clickable={!isSpecificRelocate || isRelocatingThis}
+                  draggable={canRelocateForce && (mapMode === 'relocate_any' || isRelocatingThis)}
+                  onDragEnd={(coords) =>
+                    onMapClickForRelocateFriendly?.(clampTrujilloCoords(coords.lat, coords.lng), force)
+                  }
+                  onClick={() => {
+                    if (
+                      mapMode === 'relocate_any' &&
+                      canRelocateForce &&
+                      onStartRelocateFriendlyForce
+                    ) {
+                      onStartRelocateFriendlyForce(force);
+                      return;
+                    }
+                    setActivePopup({ kind: 'friendly', item: force });
+                  }}
                   title={`${AGENCY_SHORT_LABELS[force.organismo]} — ${force.nombre}`}
                 >
                   <div
                     className={`flex items-center gap-1 px-1.5 py-0.5 rounded border shadow-md hover:scale-105 transition-transform ${style.markerBg} ${
                       !force.disponible ? 'opacity-60' : ''
+                    } ${
+                      isRelocatingThis
+                        ? 'ring-4 ring-sky-400 scale-110 animate-pulse'
+                        : mapMode === 'relocate_any' && canRelocateForce
+                          ? 'ring-1 ring-fuchsia-400/80 cursor-move'
+                          : ''
                     }`}
                   >
                     {renderAgencyIcon(force.organismo, `w-3 h-3 shrink-0 ${style.markerIcon}`)}
@@ -2139,25 +2383,56 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           {layers.gangZones &&
             gangZones
               .filter((z) => z.activa)
-              .map((zone) => (
-                <LeafletMarker
-                  key={zone.id}
-                  position={{ lat: zone.lat, lng: zone.lng }}
-                  zIndex={15}
-                  onClick={() => setActivePopup({ kind: 'gang', item: zone })}
-                  title={`Zona de Amenaza: ${zone.nombre}`}
-                >
-                  <div
-                    className={`px-2 py-0.5 rounded border text-[10px] font-semibold shadow-md whitespace-nowrap ${
-                      zone.nivelAmenaza === 'critico'
-                        ? 'bg-red-950/95 border-red-400/80 text-red-100'
-                        : 'bg-amber-950/95 border-amber-400/80 text-amber-100'
-                    }`}
+              .map((zone) => {
+                const canRelocateGang =
+                  canOperate &&
+                  Boolean(onMapClickForRelocateGang) &&
+                  (isCommandAdmin || canModerateIntelligence || zone.ownerId === currentUserUid);
+                const isRelocatingThis =
+                  mapMode === 'relocate_gang' && relocatingGang?.id === zone.id;
+                const isSpecificRelocate =
+                  mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
+                return (
+                  <LeafletMarker
+                    key={zone.id}
+                    position={{ lat: zone.lat, lng: zone.lng }}
+                    zIndex={isRelocatingThis ? 89 : 15}
+                    clickable={!isSpecificRelocate || isRelocatingThis}
+                    draggable={canRelocateGang && (mapMode === 'relocate_any' || isRelocatingThis)}
+                    onDragEnd={(coords) =>
+                      onMapClickForRelocateGang?.(clampTrujilloCoords(coords.lat, coords.lng), zone)
+                    }
+                    onClick={() => {
+                      if (
+                        mapMode === 'relocate_any' &&
+                        canRelocateGang &&
+                        onStartRelocateGangZone
+                      ) {
+                        onStartRelocateGangZone(zone);
+                        return;
+                      }
+                      setActivePopup({ kind: 'gang', item: zone });
+                    }}
+                    title={`Zona de Amenaza: ${zone.nombre}`}
                   >
-                    GEDO · {zone.alias || zone.nombre}
-                  </div>
-                </LeafletMarker>
-              ))}
+                    <div
+                      className={`px-2 py-0.5 rounded border text-[10px] font-semibold shadow-md whitespace-nowrap transition-transform ${
+                        zone.nivelAmenaza === 'critico'
+                          ? 'bg-red-950/95 border-red-400/80 text-red-100'
+                          : 'bg-amber-950/95 border-amber-400/80 text-amber-100'
+                      } ${
+                        isRelocatingThis
+                          ? 'ring-4 ring-red-400 scale-110 animate-pulse'
+                          : mapMode === 'relocate_any' && canRelocateGang
+                            ? 'ring-1 ring-fuchsia-400/80 cursor-move'
+                            : ''
+                      }`}
+                    >
+                      GEDO · {zone.alias || zone.nombre}
+                    </div>
+                  </LeafletMarker>
+                );
+              })}
 
           {/* Patrolled Checkpoints Markers */}
           {layers.patrolPoints &&
@@ -2170,17 +2445,46 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       pt.condicionSector === 'via_obstruida'
                     ? 'bg-amber-950/95 border-amber-400 text-amber-100'
                     : 'bg-teal-950/95 border-teal-400 text-teal-100';
+              const canRelocatePatrol =
+                canOperate &&
+                Boolean(onMapClickForRelocatePatrol) &&
+                (isCommandAdmin || canModerateIntelligence || pt.ownerId === currentUserUid);
+              const isRelocatingThis =
+                mapMode === 'relocate_patrol' && relocatingPatrol?.id === pt.id;
+              const isSpecificRelocate =
+                mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
 
               return (
                 <LeafletMarker
                   key={pt.id}
                   position={{ lat: pt.lat, lng: pt.lng }}
-                  zIndex={30}
-                  onClick={() => setActivePopup({ kind: 'patrol', item: pt })}
+                  zIndex={isRelocatingThis ? 89 : 30}
+                  clickable={!isSpecificRelocate || isRelocatingThis}
+                  draggable={canRelocatePatrol && (mapMode === 'relocate_any' || isRelocatingThis)}
+                  onDragEnd={(coords) =>
+                    onMapClickForRelocatePatrol?.(clampTrujilloCoords(coords.lat, coords.lng), pt)
+                  }
+                  onClick={() => {
+                    if (
+                      mapMode === 'relocate_any' &&
+                      canRelocatePatrol &&
+                      onStartRelocatePatrolPoint
+                    ) {
+                      onStartRelocatePatrolPoint(pt);
+                      return;
+                    }
+                    setActivePopup({ kind: 'patrol', item: pt });
+                  }}
                   title={`Punto Patrullado: ${pt.titulo}`}
                 >
                   <div
-                    className={`flex items-center gap-1 px-2 py-1 rounded-md border shadow-md hover:scale-105 transition-transform ${styleClass}`}
+                    className={`flex items-center gap-1 px-2 py-1 rounded-md border shadow-md hover:scale-105 transition-transform ${styleClass} ${
+                      isRelocatingThis
+                        ? 'ring-4 ring-teal-300 scale-110 animate-pulse'
+                        : mapMode === 'relocate_any' && canRelocatePatrol
+                          ? 'ring-1 ring-fuchsia-400/80 cursor-move'
+                          : ''
+                    }`}
                   >
                     <ClipboardCheck className="w-3 h-3 shrink-0" />
                     <span className="text-[10px] font-semibold whitespace-nowrap max-w-[110px] truncate">
@@ -2197,16 +2501,45 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             cuadrantes.map((q) => {
               const st = CUADRANTE_TYPE_STYLES[q.tipo];
               const patrolsInQ = patrolPoints.filter((p) => p.cuadrantePaz === q.codigo).length;
+              const canRelocateCuad =
+                canOperate &&
+                Boolean(onMapClickForRelocateCuadrante) &&
+                (isCommandAdmin || canModerateIntelligence);
+              const isRelocatingThis =
+                mapMode === 'relocate_cuadrante' && relocatingCuadrante?.codigo === q.codigo;
+              const isSpecificRelocate =
+                mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
               return (
                 <LeafletMarker
                   key={q.codigo}
                   position={{ lat: q.lat, lng: q.lng }}
-                  zIndex={12}
-                  onClick={() => setActivePopup({ kind: 'cuadrante', item: q })}
+                  zIndex={isRelocatingThis ? 89 : 12}
+                  clickable={!isSpecificRelocate || isRelocatingThis}
+                  draggable={canRelocateCuad && (mapMode === 'relocate_any' || isRelocatingThis)}
+                  onDragEnd={(coords) =>
+                    onMapClickForRelocateCuadrante?.(clampTrujilloCoords(coords.lat, coords.lng), q)
+                  }
+                  onClick={() => {
+                    if (
+                      mapMode === 'relocate_any' &&
+                      canRelocateCuad &&
+                      onStartRelocateCuadrante
+                    ) {
+                      onStartRelocateCuadrante(q);
+                      return;
+                    }
+                    setActivePopup({ kind: 'cuadrante', item: q });
+                  }}
                   title={`${q.codigo} — ${q.nombre} (${q.municipio})`}
                 >
                   <div
-                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9px] font-mono-tabular font-bold shadow hover:scale-105 transition-transform whitespace-nowrap ${st.markerBg}`}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9px] font-mono-tabular font-bold shadow hover:scale-105 transition-transform whitespace-nowrap ${st.markerBg} ${
+                      isRelocatingThis
+                        ? 'ring-4 ring-emerald-300 scale-110 animate-pulse'
+                        : mapMode === 'relocate_any' && canRelocateCuad
+                          ? 'ring-1 ring-fuchsia-400/80 cursor-move'
+                          : ''
+                    }`}
                   >
                     <span>{q.codigo.replace('CUPAZ-', 'CP-')}</span>
                     {patrolsInQ > 0 && (
@@ -2230,19 +2563,52 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               const shortLabel = INCIDENT_TYPE_LABELS[inc.tipo]
                 .replace(/^(Ambiental|Tránsito|Seguridad Vial|Orden Público|Servicios Públicos):\s*/i, '')
                 .split(' / ')[0];
+              const canRelocateInc =
+                Boolean(onMapClickForRelocateIncident) &&
+                (isCommandAdmin ||
+                  (canOperate &&
+                    inc.estado !== 'cerrada' &&
+                    (canModerateIntelligence || inc.ownerId === currentUserUid)));
               const isRelocatingThis =
                 mapMode === 'relocate_incident' && relocatingIncident?.id === inc.id;
+              const isSpecificRelocate =
+                mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
               return (
                 <LeafletMarker
                   key={inc.id}
                   position={{ lat: inc.lat, lng: inc.lng }}
                   zIndex={isRelocatingThis ? 90 : isViolent || isPublicOrder ? 40 : isCrit ? 35 : 25}
-                  onClick={() => setActivePopup({ kind: 'incident', item: inc })}
+                  clickable={!isSpecificRelocate || isRelocatingThis}
+                  draggable={canRelocateInc && (mapMode === 'relocate_any' || isRelocatingThis)}
+                  onDragEnd={(coords) =>
+                    onMapClickForRelocateIncident?.(
+                      {
+                        lat: Number(coords.lat.toFixed(6)),
+                        lng: Number(coords.lng.toFixed(6)),
+                      },
+                      inc
+                    )
+                  }
+                  onClick={() => {
+                    if (
+                      mapMode === 'relocate_any' &&
+                      canRelocateInc &&
+                      onStartRelocateIncident
+                    ) {
+                      onStartRelocateIncident(inc);
+                      return;
+                    }
+                    setActivePopup({ kind: 'incident', item: inc });
+                  }}
                   title={`Novedad: ${inc.titulo}`}
                 >
                   <div
                     className={`flex items-center gap-1 px-1.5 py-1 rounded-md border shadow-lg hover:scale-105 transition-transform ${
-                      isRelocatingThis ? 'ring-2 ring-amber-300 animate-pulse' : ''
+                      isRelocatingThis
+                        ? 'ring-2 ring-amber-300 animate-pulse'
+                        : mapMode === 'relocate_any' && canRelocateInc
+                          ? 'ring-1 ring-fuchsia-400/80 cursor-move'
+                          : ''
                     } ${
                       isPublicOrder
                         ? 'bg-red-900/95 border-red-300 text-white'
@@ -2322,6 +2688,13 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               const isDone = comm.estado === 'finalizada';
               const deviation = deviationByCommissionId.get(comm.id);
               const isDeviated = Boolean(layers.sectorGeofence && deviation?.isDeviated);
+              const canRelocateComm =
+                canOperate &&
+                (isCommandAdmin || comm.estado !== 'finalizada') &&
+                (isCommandAdmin || canModerateIntelligence || comm.ownerId === currentUserUid);
+              const isRelocatingThis = mapMode === 'relocate_commission' && isSelected;
+              const isSpecificRelocate =
+                mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
 
               const bgClass = isSos
                 ? 'bg-red-600 border-white text-white ring-4 ring-red-500/60'
@@ -2337,9 +2710,22 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 <LeafletMarker
                   key={comm.id}
                   position={{ lat: comm.lat, lng: comm.lng }}
-                  zIndex={isSos ? 90 : isDeviated ? 82 : isSelected ? 70 : 50}
+                  zIndex={isRelocatingThis ? 92 : isSos ? 90 : isDeviated ? 82 : isSelected ? 70 : 50}
+                  clickable={!isSpecificRelocate || isRelocatingThis}
+                  draggable={canRelocateComm && (mapMode === 'relocate_any' || isRelocatingThis)}
+                  onDragEnd={(coords) =>
+                    onMapClickForRelocate(clampTrujilloCoords(coords.lat, coords.lng), comm)
+                  }
                   onClick={() => {
                     onSelectCommission(comm.id);
+                    if (mapMode === 'relocate_any' && canRelocateComm) {
+                      if (onStartRelocateCommission) {
+                        onStartRelocateCommission(comm);
+                      } else {
+                        onMapModeChange('relocate_commission');
+                      }
+                      return;
+                    }
                     setActivePopup({ kind: 'commission', item: comm });
                   }}
                   title={
@@ -2356,7 +2742,13 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     )}
                     <div
                       className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border-2 shadow-xl transition-transform ${bgClass} ${
-                        isSelected ? 'scale-110 ring-2 ring-white/80' : 'hover:scale-105'
+                        isRelocatingThis
+                          ? 'scale-110 ring-4 ring-sky-300 animate-pulse'
+                          : isSelected
+                            ? 'scale-110 ring-2 ring-white/80'
+                            : mapMode === 'relocate_any' && canRelocateComm
+                              ? 'ring-2 ring-fuchsia-400/80 cursor-move'
+                              : 'hover:scale-105'
                       }`}
                     >
                       {isSos || isDeviated ? (
@@ -2510,6 +2902,29 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           <RouteIcon className="w-3 h-3" />
                           Trazar Ruta
                         </button>
+                        {canOperate &&
+                          (isCommandAdmin || activePopup.item.estado !== 'finalizada') &&
+                          (isCommandAdmin ||
+                            canModerateIntelligence ||
+                            activePopup.item.ownerId === currentUserUid) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const targetComm = activePopup.item;
+                                setActivePopup(null);
+                                onSelectCommission(targetComm.id);
+                                if (onStartRelocateCommission) {
+                                  onStartRelocateCommission(targetComm);
+                                } else {
+                                  onMapModeChange('relocate_commission');
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-700 text-white font-semibold rounded hover:bg-indigo-800 cursor-pointer"
+                            >
+                              <Crosshair className="w-3 h-3" />
+                              Reubicar
+                            </button>
+                          )}
                       </div>
                     </>
                   );
@@ -2603,7 +3018,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         )}
                         {canOperate &&
                           onStartRelocateZoneUnit &&
-                          (canModerateIntelligence || u.ownerId === currentUserUid) && (
+                          (isCommandAdmin ||
+                            canModerateIntelligence ||
+                            u.ownerId === currentUserUid) && (
                             <button
                               type="button"
                               onClick={() => {
@@ -2620,7 +3037,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           )}
                         {canOperate &&
                           onEditZoneUnit &&
-                          (canModerateIntelligence || u.ownerId === currentUserUid) && (
+                          (isCommandAdmin ||
+                            canModerateIntelligence ||
+                            u.ownerId === currentUserUid) && (
                             <button
                               type="button"
                               onClick={() => {
@@ -2819,6 +3238,20 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           <RouteIcon className="w-3 h-3" />
                           Ruta
                         </button>
+                        {(isCommandAdmin || canModerateIntelligence) &&
+                          onStartRelocateCuadrante && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActivePopup(null);
+                                onStartRelocateCuadrante(q);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 bg-indigo-700 text-white font-semibold rounded hover:bg-indigo-800 cursor-pointer"
+                            >
+                              <Crosshair className="w-3 h-3" />
+                              Reubicar
+                            </button>
+                          )}
                         {(isCommandAdmin || canModerateIntelligence) && onEditCuadrante && (
                           <button
                             type="button"
@@ -2863,19 +3296,34 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       <div className="font-mono text-[10px] text-slate-600">
                         {formatCoords(pt.lat, pt.lng)}
                       </div>
-                      {canEditThisPatrol && onEditPatrolPoint && (
-                        <div className="pt-1 flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActivePopup(null);
-                              onEditPatrolPoint(pt);
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] bg-teal-700 text-white font-semibold rounded hover:bg-teal-800 cursor-pointer"
-                          >
-                            <Edit3 className="w-3 h-3" />
-                            Editar Patrullaje
-                          </button>
+                      {canEditThisPatrol && (onEditPatrolPoint || onStartRelocatePatrolPoint) && (
+                        <div className="pt-1 flex items-center gap-1.5 flex-wrap">
+                          {onStartRelocatePatrolPoint && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActivePopup(null);
+                                onStartRelocatePatrolPoint(pt);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] bg-indigo-700 text-white font-semibold rounded hover:bg-indigo-800 cursor-pointer"
+                            >
+                              <Crosshair className="w-3 h-3" />
+                              Reubicar
+                            </button>
+                          )}
+                          {onEditPatrolPoint && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActivePopup(null);
+                                onEditPatrolPoint(pt);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] bg-teal-700 text-white font-semibold rounded hover:bg-teal-800 cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              Editar Patrullaje
+                            </button>
+                          )}
                         </div>
                       )}
                       {pt.fotoDataUrl && (
@@ -3159,25 +3607,44 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       <span className="font-semibold">Recomendación:</span>{' '}
                       {activePopup.item.recomendacionTactica}
                     </div>
-                    {onEditGangZone &&
+                    {(onEditGangZone || onStartRelocateGangZone) &&
                       canOperate &&
-                      (canModerateIntelligence ||
+                      (isCommandAdmin ||
+                        canModerateIntelligence ||
                         activePopup.item.ownerId === currentUserUid) && (
-                      <div className="pt-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const latest =
-                              gangZones.find((g) => g.id === activePopup.item.id) ??
-                              activePopup.item;
-                            setActivePopup(null);
-                            onEditGangZone(latest);
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-600 text-white font-semibold rounded hover:bg-amber-700 cursor-pointer"
-                        >
-                          <Edit3 className="w-3 h-3" />
-                          Editar Banda
-                        </button>
+                      <div className="pt-1 flex items-center gap-1.5 flex-wrap">
+                        {onStartRelocateGangZone && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const latest =
+                                gangZones.find((g) => g.id === activePopup.item.id) ??
+                                activePopup.item;
+                              setActivePopup(null);
+                              onStartRelocateGangZone(latest);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-700 text-white font-semibold rounded hover:bg-indigo-800 cursor-pointer"
+                          >
+                            <Crosshair className="w-3 h-3" />
+                            Reubicar
+                          </button>
+                        )}
+                        {onEditGangZone && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const latest =
+                                gangZones.find((g) => g.id === activePopup.item.id) ??
+                                activePopup.item;
+                              setActivePopup(null);
+                              onEditGangZone(latest);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-600 text-white font-semibold rounded hover:bg-amber-700 cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            Editar Banda
+                          </button>
+                        )}
                       </div>
                     )}
                   </>
@@ -3227,9 +3694,30 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           <RouteIcon className="w-3 h-3" />
                           Ruta
                         </button>
+                        {onStartRelocateFriendlyForce &&
+                          canOperate &&
+                          (isCommandAdmin ||
+                            canModerateIntelligence ||
+                            activePopup.item.ownerId === currentUserUid) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const latest =
+                                friendlyForces.find((f) => f.id === activePopup.item.id) ??
+                                activePopup.item;
+                              setActivePopup(null);
+                              onStartRelocateFriendlyForce(latest);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-700 text-white font-semibold rounded hover:bg-indigo-800 cursor-pointer"
+                          >
+                            <Crosshair className="w-3 h-3" />
+                            Reubicar
+                          </button>
+                        )}
                         {onEditFriendlyForce &&
                           canOperate &&
-                          (canModerateIntelligence ||
+                          (isCommandAdmin ||
+                            canModerateIntelligence ||
                             activePopup.item.ownerId === currentUserUid) && (
                           <button
                             type="button"
@@ -3347,6 +3835,32 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           <Crosshair className="w-3 h-3" />
                           Enfocar Municipio
                         </button>
+                        {canOperate && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActivePopup(null);
+                              setRelocatingMuni(muni);
+                              onMapModeChange('relocate_municipality');
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 bg-fuchsia-700 text-white font-semibold rounded hover:bg-fuchsia-800 cursor-pointer"
+                          >
+                            <Crosshair className="w-3 h-3" />
+                            Reubicar Etiqueta
+                          </button>
+                        )}
+                        {canOperate && muniLabelCoords[muni.id] && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleSaveMuniLabelCoords(muni.id, null);
+                              setActivePopup(null);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 bg-amber-600 text-white font-semibold rounded hover:bg-amber-700 cursor-pointer"
+                          >
+                            Restaurar Posición
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -3904,6 +4418,18 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       onClick={() => setMobileFabOpen(false)}
                     />
                     <div className="flex flex-col items-end gap-2 animate-sheet-up">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileFabOpen(false);
+                          onMapModeChange('relocate_any');
+                        }}
+                        className="min-h-[44px] inline-flex items-center gap-2.5 pl-3.5 pr-4 py-2 rounded-2xl bg-[#101824]/95 border border-fuchsia-500/70 text-fuchsia-100 text-xs font-semibold shadow-xl active:scale-[0.97] transition-transform cursor-pointer"
+                      >
+                        <Crosshair className="w-4 h-4 text-fuchsia-400 shrink-0" />
+                        <span>Reubicar Etiqueta</span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={() => {

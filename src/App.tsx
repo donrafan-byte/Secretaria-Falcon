@@ -734,6 +734,16 @@ export default function App() {
     }
   }, [isCommandAdmin]);
 
+  const renameLegacyEjeTerms = useCallback((text: string): string => {
+    if (!text) return text;
+    return text
+      .replace(/Región\s+Central/gi, 'Eje Central')
+      .replace(/Reg\.?\s+Paraguaná|Región\s+Paraguaná/gi, 'Eje Península')
+      .replace(/Reg\.?\s+Costa\s+Oriental|Región\s+Costa\s+Oriental/gi, 'Eje Oriental')
+      .replace(/Reg\.?\s+Occidente|Región\s+Occidente/gi, 'Eje Occidental')
+      .replace(/Reg\.?\s+Sierra|Región\s+Sierra/gi, 'Eje La Sierra');
+  }, []);
+
   const effectiveZoneUnits = useMemo<ZoneUnit[]>(() => {
     // Filter out any legacy Trujillo seed documents so only Estado Falcón units display
     const falconUnits = zoneUnits.filter((u) => !u.id.startsWith('seed_cz23_'));
@@ -752,11 +762,17 @@ export default function App() {
     });
 
     falconUnits.forEach((unit) => {
-      byCode.set(unit.codigo.trim().toUpperCase(), unit);
+      byCode.set(unit.codigo.trim().toUpperCase(), {
+        ...unit,
+        nombre: renameLegacyEjeTerms(unit.nombre),
+        compania: unit.compania ? renameLegacyEjeTerms(unit.compania) : unit.compania,
+        comandante: unit.comandante ? renameLegacyEjeTerms(unit.comandante) : unit.comandante,
+        notas: unit.notas ? renameLegacyEjeTerms(unit.notas) : unit.notas,
+      });
     });
 
     return Array.from(byCode.values());
-  }, [zoneUnits]);
+  }, [zoneUnits, renameLegacyEjeTerms]);
 
   const filteredMapZoneUnits = useMemo<ZoneUnit[]>(() => {
     if (selectedDestacamento === 'ALL') return effectiveZoneUnits;
@@ -767,7 +783,13 @@ export default function App() {
 
   const effectiveFriendlyForces = useMemo<FriendlyForce[]>(() => {
     // Filter out legacy Trujillo institutional seeds so only Estado Falcón OSC/FANB display
-    const falconForces = friendlyForces.filter((f) => !f.id.startsWith('inst_trujillo_'));
+    const falconForces = friendlyForces
+      .filter((f) => !f.id.startsWith('inst_trujillo_'))
+      .map((f) => ({
+        ...f,
+        nombre: renameLegacyEjeTerms(f.nombre),
+        capacidad: renameLegacyEjeTerms(f.capacidad),
+      }));
     const seededInstitutionsCount = falconForces.filter((f) =>
       f.id.startsWith('inst_falcon_')
     ).length;
@@ -780,7 +802,7 @@ export default function App() {
         ownerId: 'system_ref',
       }));
     return [...falconForces, ...refInstitutions];
-  }, [friendlyForces]);
+  }, [friendlyForces, renameLegacyEjeTerms]);
 
   const effectiveCuadrantes = useMemo<CuadrantePaz[]>(() => {
     const merged = new Map<string, CuadrantePaz>();
@@ -5198,9 +5220,9 @@ export default function App() {
           className="inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer text-left active:opacity-85 transition-opacity"
         >
           <img
-            src="/assets/aistudio/images_84cfc499.jpeg"
+            src="/assets/escudo-ssc-falcon.png"
             alt="Escudo Secretaría de Seguridad Ciudadana del Estado Falcón"
-            className="w-8 h-8 sm:w-10 sm:h-10 md:w-11 md:h-11 object-contain rounded-md bg-white/95 p-0.5 shrink-0 drop-shadow"
+            className="w-9 h-9 sm:w-10 sm:h-10 md:w-11 md:h-11 object-contain shrink-0 drop-shadow-md"
           />
           <div className="leading-tight">
             <span className="block font-display text-base md:text-lg font-bold tracking-wide text-white">

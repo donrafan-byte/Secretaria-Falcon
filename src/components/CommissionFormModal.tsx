@@ -537,18 +537,18 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 bg-[#0D141F] border border-slate-800/90 rounded-md p-3">
               <div className="sm:col-span-4">
                 <label className="block text-xs text-emerald-300 font-semibold mb-1">
-                  Región / Dirección (Polifalcón)
+                  Eje / Dirección (Polifalcón)
                 </label>
                 <select
                   value={destacamento}
                   onChange={(e) => handleDestacamentoChange(e.target.value as DestacamentoId)}
                   className="w-full bg-[#0B1117] border border-emerald-700/60 rounded-md px-2.5 py-2 text-xs text-white focus:outline-none focus:border-emerald-400"
                 >
-                  <option value="REG-CENTRAL">Región Central (Coro / Miranda)</option>
-                  <option value="REG-PARAGUANA">Región Paraguaná (Punto Fijo / Carirubana)</option>
-                  <option value="REG-COSTA">Región Costa Oriental (Tucacas / Silva)</option>
-                  <option value="REG-SIERRA">Región Sierra (Churuguara / Federación)</option>
-                  <option value="REG-OCCIDENTE">Región Occidente (Dabajuro / Mauroa)</option>
+                  <option value="REG-CENTRAL">Eje Central (Coro / Miranda)</option>
+                  <option value="REG-PARAGUANA">Eje Península (Punto Fijo / Carirubana)</option>
+                  <option value="REG-COSTA">Eje Oriental (Tucacas / Silva)</option>
+                  <option value="REG-OCCIDENTE">Eje Occidental (Dabajuro / Mauroa)</option>
+                  <option value="REG-SIERRA">Eje La Sierra (Churuguara / Federación)</option>
                   <option value="VIAL-FALCON">Patrullaje Vial Falcón (Troncales T003/T004)</option>
                   <option value="SSC-FALCON">SSC Falcón — Despacho / Ente Rector</option>
                 </select>

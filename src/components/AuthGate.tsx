@@ -135,9 +135,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({ idleSignedOut = false }) => 
         {/* Mobile Compact Brand Banner (visible only on mobile so CTA stays above the fold) */}
         <div className="lg:hidden px-5 pt-6 pb-4 bg-gradient-to-b from-[#131E2C] to-[#0E151E] border-b border-slate-800/80 flex items-center gap-3.5">
           <img
-            src="/assets/aistudio/images_84cfc499.jpeg"
+            src="/assets/escudo-ssc-falcon.png"
             alt="Escudo Secretaría de Seguridad Ciudadana del Estado Falcón"
-            className="w-14 h-14 object-contain rounded-lg bg-white/95 p-0.5 shrink-0 drop-shadow"
+            className="w-15 h-15 object-contain shrink-0 drop-shadow-lg"
           />
           <div className="min-w-0">
             <p className="text-[11px] font-mono-tabular text-emerald-400 tracking-wide">
@@ -155,11 +155,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({ idleSignedOut = false }) => 
         {/* Desktop Left Institutional Overview (moves below login CTA on phones) */}
         <div className="order-2 lg:order-1 lg:col-span-7 p-5 sm:p-8 lg:p-10 flex flex-col justify-between border-t lg:border-t-0 lg:border-r border-slate-800/80">
           <div className="hidden lg:block space-y-4">
-            <div className="flex items-center gap-3.5">
+            <div className="flex items-center gap-4">
               <img
-                src="/assets/aistudio/images_84cfc499.jpeg"
+                src="/assets/escudo-ssc-falcon.png"
                 alt="Escudo Secretaría de Seguridad Ciudadana del Estado Falcón"
-                className="w-20 h-20 object-contain rounded-xl bg-white/95 p-1 shrink-0 drop-shadow"
+                className="w-22 h-22 object-contain shrink-0 drop-shadow-xl"
               />
               <div>
                 <p className="text-xs font-mono-tabular text-emerald-400 tracking-wide">
@@ -182,10 +182,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({ idleSignedOut = false }) => 
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 text-slate-100 font-semibold">
                 <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
-                Polifalcón — 5 Regiones
+                Polifalcón — 5 Ejes
               </div>
               <p className="text-slate-400 leading-relaxed">
-                Control de comisiones en Región Central, Paraguaná, Costa Oriental, Sierra, Occidente y Patrullaje Vial.
+                Control de comisiones en Eje Central, Eje Península, Eje Oriental, Eje Occidental, Eje La Sierra y Patrullaje Vial.
               </p>
             </div>
             <div className="space-y-1">
@@ -212,9 +212,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({ idleSignedOut = false }) => 
         {/* Sign-In Card (immediately visible above the fold on mobile!) */}
         <div className="order-1 lg:order-2 lg:col-span-5 p-5 sm:p-8 lg:p-10 flex flex-col justify-center bg-[#0E151E] space-y-5">
           <div className="space-y-2">
-            <div className="hidden lg:flex w-11 h-11 rounded-xl bg-emerald-600/15 border border-emerald-500/30 items-center justify-center text-emerald-400">
-              <Shield className="w-6 h-6" />
-            </div>
+            <img
+              src="/assets/escudo-ssc-falcon.png"
+              alt="Escudo Secretaría de Seguridad Ciudadana del Estado Falcón"
+              className="hidden lg:block w-14 h-14 object-contain drop-shadow-lg"
+            />
             <h2 className="font-display text-2xl font-bold text-white">
               Acceso de Puesto de Comando
             </h2>

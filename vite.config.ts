@@ -30,7 +30,8 @@ export default defineConfig(({mode}) => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
-          'assets/aistudio/images_84cfc499.jpeg',
+          'assets/escudo-ssc-falcon.png',
+          'assets/aistudio/images_84cfc499_84cfc499.jpeg',
         ],
         manifest: {
           id: '/',

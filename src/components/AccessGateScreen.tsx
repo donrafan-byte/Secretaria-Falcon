@@ -328,9 +328,9 @@ export const AccessGateScreen: React.FC<AccessGateScreenProps> = ({
         <div className="px-5 sm:px-6 py-4 bg-[#0E151E] border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src="/assets/aistudio/images_84cfc499.jpeg"
+              src="/assets/escudo-ssc-falcon.png"
               alt="Escudo Secretaría de Seguridad Ciudadana del Estado Falcón"
-              className="w-11 h-11 object-contain rounded-lg bg-white/95 p-0.5 shrink-0 drop-shadow"
+              className="w-12 h-12 object-contain shrink-0 drop-shadow-md"
             />
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">

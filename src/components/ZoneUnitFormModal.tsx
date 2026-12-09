@@ -309,11 +309,11 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
                 }}
                 className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white focus:outline-none focus:border-emerald-500"
               >
-                <option value="REG-CENTRAL">Región Central (Coro / Miranda)</option>
-                <option value="REG-PARAGUANA">Región Paraguaná (Punto Fijo / Carirubana)</option>
-                <option value="REG-COSTA">Región Costa Oriental (Tucacas / Silva)</option>
-                <option value="REG-SIERRA">Región Sierra (Churuguara / Federación)</option>
-                <option value="REG-OCCIDENTE">Región Occidente (Dabajuro / Mauroa)</option>
+                <option value="REG-CENTRAL">Eje Central (Coro / Miranda)</option>
+                <option value="REG-PARAGUANA">Eje Península (Punto Fijo / Carirubana)</option>
+                <option value="REG-COSTA">Eje Oriental (Tucacas / Silva)</option>
+                <option value="REG-OCCIDENTE">Eje Occidental (Dabajuro / Mauroa)</option>
+                <option value="REG-SIERRA">Eje La Sierra (Churuguara / Federación)</option>
                 <option value="VIAL-FALCON">Patrullaje Vial Falcón (Troncales T003/T004)</option>
                 <option value="SSC-FALCON">SSC Falcón (Ente Rector)</option>
               </select>

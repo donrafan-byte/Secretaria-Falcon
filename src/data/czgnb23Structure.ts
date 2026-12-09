@@ -51,25 +51,25 @@ export const INITIAL_ZONE_UNITS: SeedZoneUnit[] = [
   },
 
   // =========================================================================
-  // REGIÓN CENTRAL POLIFALCÓN — CCP NRO. 01 CORO (MIRANDA, COLINA, ZAMORA)
+  // EJE CENTRAL POLIFALCÓN — CCP NRO. 01 CORO (MIRANDA, COLINA, ZAMORA)
   // =========================================================================
   {
     codigo: 'CCP-01-CORO',
-    nombre: 'CCP Nro. 01 Polifalcón — Región Central (Coro)',
+    nombre: 'CCP Nro. 01 Polifalcón — Eje Central (Coro)',
     nivel: 'destacamento',
     destacamento: 'REG-CENTRAL',
     compania: 'Plana Mayor CCP Nro. 01 Coro',
     municipio: 'Miranda',
     sector: 'Av. Ramón Antonio Medina — Santa Ana de Coro',
     modalidad: 'terrestre',
-    comandante: 'Director Región Central Polifalcón',
+    comandante: 'Director Eje Central Polifalcón',
     telefono: '+58 268-2514410',
     frecuenciaRadio: 'VHF 154.650 MHz — Canal Central',
     efectivosGuardia: 58,
     estadoOperativo: 'operativo',
     lat: 11.4112,
     lng: -69.6698,
-    notas: 'Centro de Coordinación Policial de la capital estadal. Responsable de Miranda (Coro), Colina (La Vela) y Zamora (Puerto Cumarebo).',
+    notas: 'Centro de Coordinación Policial de la capital estadal (Eje Central). Responsable de Miranda (Coro), Colina (La Vela) y Zamora (Puerto Cumarebo).',
   },
   {
     codigo: 'EP-CORO-URB',
@@ -163,25 +163,25 @@ export const INITIAL_ZONE_UNITS: SeedZoneUnit[] = [
   },
 
   // =========================================================================
-  // REGIÓN PARAGUANÁ POLIFALCÓN — CCP NRO. 02 PUNTO FIJO
+  // EJE PENÍNSULA POLIFALCÓN — CCP NRO. 02 PUNTO FIJO
   // =========================================================================
   {
     codigo: 'CCP-02-PFJ',
-    nombre: 'CCP Nro. 02 Polifalcón — Región Paraguaná (Punto Fijo)',
+    nombre: 'CCP Nro. 02 Polifalcón — Eje Península (Punto Fijo)',
     nivel: 'destacamento',
     destacamento: 'REG-PARAGUANA',
-    compania: 'Plana Mayor CCP Nro. 02 Paraguaná',
+    compania: 'Plana Mayor CCP Nro. 02 Eje Península',
     municipio: 'Carirubana',
     sector: 'Av. Jacinto Lara / Sector Caja de Agua — Punto Fijo',
     modalidad: 'mixta',
-    comandante: 'Director Región Paraguaná Polifalcón',
+    comandante: 'Director Eje Península Polifalcón',
     telefono: '+58 269-2451190',
     frecuenciaRadio: 'UHF 456.230 MHz — Red Paraguaná',
     efectivosGuardia: 64,
     estadoOperativo: 'reforzado',
     lat: 11.6956,
     lng: -70.1996,
-    notas: 'Centro de Coordinación Policial de la Península de Paraguaná: Carirubana, Los Taques y Falcón.',
+    notas: 'Centro de Coordinación Policial del Eje Península: Carirubana, Los Taques y Falcón.',
   },
   {
     codigo: 'EP-CARIRUBANA',
@@ -257,25 +257,25 @@ export const INITIAL_ZONE_UNITS: SeedZoneUnit[] = [
   },
 
   // =========================================================================
-  // REGIÓN COSTA ORIENTAL POLIFALCÓN — CCP NRO. 03 TUCACAS
+  // EJE ORIENTAL POLIFALCÓN — CCP NRO. 03 TUCACAS
   // =========================================================================
   {
     codigo: 'CCP-03-COSTA',
-    nombre: 'CCP Nro. 03 Polifalcón — Región Costa Oriental (Tucacas)',
+    nombre: 'CCP Nro. 03 Polifalcón — Eje Oriental (Tucacas)',
     nivel: 'destacamento',
     destacamento: 'REG-COSTA',
-    compania: 'Plana Mayor CCP Nro. 03 Costa Oriental',
+    compania: 'Plana Mayor CCP Nro. 03 Eje Oriental',
     municipio: 'José Laurencio Silva',
     sector: 'Av. Libertador — Tucacas, Municipio José Laurencio Silva',
     modalidad: 'mixta',
-    comandante: 'Director Región Costa Oriental Polifalcón',
+    comandante: 'Director Eje Oriental Polifalcón',
     telefono: '+58 259-8121190',
-    frecuenciaRadio: 'VHF 154.700 MHz — Red Costa Oriental',
+    frecuenciaRadio: 'VHF 154.700 MHz — Red Eje Oriental',
     efectivosGuardia: 48,
     estadoOperativo: 'operativo',
     lat: 10.7905,
     lng: -68.3256,
-    notas: 'Coordinación policial de los 6 municipios de la Costa Oriental: Silva, Monseñor Iturriza, Acosta, Cacique Manaure, San Francisco y Palmasola.',
+    notas: 'Coordinación policial de los 6 municipios del Eje Oriental: Silva, Monseñor Iturriza, Acosta, Cacique Manaure, San Francisco y Palmasola.',
   },
   {
     codigo: 'EP-CHICHIRIVICHE',
@@ -333,25 +333,25 @@ export const INITIAL_ZONE_UNITS: SeedZoneUnit[] = [
   },
 
   // =========================================================================
-  // REGIÓN SIERRA POLIFALCÓN — CCP NRO. 04 CHURUGUARA
+  // EJE LA SIERRA POLIFALCÓN — CCP NRO. 04 CHURUGUARA
   // =========================================================================
   {
     codigo: 'CCP-04-SIERRA',
-    nombre: 'CCP Nro. 04 Polifalcón — Región Sierra (Churuguara)',
+    nombre: 'CCP Nro. 04 Polifalcón — Eje La Sierra (Churuguara)',
     nivel: 'destacamento',
     destacamento: 'REG-SIERRA',
-    compania: 'Plana Mayor CCP Nro. 04 Sierra',
+    compania: 'Plana Mayor CCP Nro. 04 Eje La Sierra',
     municipio: 'Federación',
     sector: 'Calle Bolívar — Churuguara, Municipio Federación',
     modalidad: 'terrestre',
-    comandante: 'Director Región Sierra Polifalcón',
+    comandante: 'Director Eje La Sierra Polifalcón',
     telefono: '+58 268-9911190',
-    frecuenciaRadio: 'VHF 154.725 MHz — Red Sierra',
+    frecuenciaRadio: 'VHF 154.725 MHz — Red La Sierra',
     efectivosGuardia: 38,
     estadoOperativo: 'operativo',
     lat: 10.8165,
     lng: -69.5382,
-    notas: 'Coordinación policial de la Sierra de Falcón: Federación, Bolívar, Petit, Sucre, Unión, Jacura, Píritu y Tocópero.',
+    notas: 'Coordinación policial del Eje La Sierra de Falcón: Federación, Bolívar, Petit, Sucre, Unión, Jacura, Píritu y Tocópero.',
   },
   {
     codigo: 'EP-SAN-LUIS',
@@ -409,25 +409,25 @@ export const INITIAL_ZONE_UNITS: SeedZoneUnit[] = [
   },
 
   // =========================================================================
-  // REGIÓN OCCIDENTE POLIFALCÓN — CCP NRO. 05 DABAJURO
+  // EJE OCCIDENTAL POLIFALCÓN — CCP NRO. 05 DABAJURO
   // =========================================================================
   {
     codigo: 'CCP-05-OCC',
-    nombre: 'CCP Nro. 05 Polifalcón — Región Occidente (Dabajuro)',
+    nombre: 'CCP Nro. 05 Polifalcón — Eje Occidental (Dabajuro)',
     nivel: 'destacamento',
     destacamento: 'REG-OCCIDENTE',
-    compania: 'Plana Mayor CCP Nro. 05 Occidente',
+    compania: 'Plana Mayor CCP Nro. 05 Eje Occidental',
     municipio: 'Dabajuro',
     sector: 'Av. Bolívar — Dabajuro, Carretera Falcón–Zulia',
     modalidad: 'terrestre',
-    comandante: 'Director Región Occidente Polifalcón',
+    comandante: 'Director Eje Occidental Polifalcón',
     telefono: '+58 279-8821190',
-    frecuenciaRadio: 'VHF 154.825 MHz — Red Occidente',
+    frecuenciaRadio: 'VHF 154.825 MHz — Red Eje Occidental',
     efectivosGuardia: 42,
     estadoOperativo: 'operativo',
     lat: 11.0235,
     lng: -70.6762,
-    notas: 'Dirección operativa del eje occidental: Dabajuro, Buchivacoa, Mauroa, Democracia y Urumaco.',
+    notas: 'Dirección operativa del Eje Occidental: Dabajuro, Buchivacoa, Mauroa, Democracia y Urumaco.',
   },
   {
     codigo: 'EP-MAUROA',

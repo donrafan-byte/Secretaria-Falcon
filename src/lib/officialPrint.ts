@@ -39,8 +39,8 @@ function formatDateTimeVE(date?: Date | null): string {
 }
 
 function getEmblemAbsoluteUrl(): string {
-  if (typeof window === 'undefined') return '/assets/aistudio/images_84cfc499.jpeg';
-  return `${window.location.origin}/assets/aistudio/images_84cfc499.jpeg`;
+  if (typeof window === 'undefined') return '/assets/escudo-ssc-falcon.png';
+  return `${window.location.origin}/assets/escudo-ssc-falcon.png`;
 }
 
 function printHtmlDocument(title: string, bodyHtml: string): boolean {

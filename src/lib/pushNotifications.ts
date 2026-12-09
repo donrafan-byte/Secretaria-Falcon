@@ -132,7 +132,7 @@ export async function dispatchSystemPushNotification(
 
   const options: NotificationOptions & { vibrate?: number[]; renotify?: boolean } = {
     body: payload.body,
-    icon: '/assets/aistudio/images_84cfc499.jpeg',
+    icon: '/assets/escudo-ssc-falcon.png',
     badge: '/pwa-192x192.png',
     tag: payload.tag,
     renotify: true,

@@ -134,9 +134,9 @@ export const OfficerRegistrationModal: React.FC<OfficerRegistrationModalProps> =
         <div className="px-5 py-4 bg-[#0E151E] border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src="/assets/aistudio/images_84cfc499.jpeg"
+              src="/assets/escudo-ssc-falcon.png"
               alt="Escudo Secretaría de Seguridad Ciudadana Estado Falcón"
-              className="w-10 h-10 rounded-md bg-white/95 p-0.5 object-contain shrink-0 drop-shadow"
+              className="w-11 h-11 object-contain shrink-0 drop-shadow-md"
             />
             <div className="min-w-0">
               <h2 className="font-display text-lg font-bold text-white leading-tight">

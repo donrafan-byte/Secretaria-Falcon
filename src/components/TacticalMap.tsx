@@ -3776,7 +3776,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         <span className="font-semibold">Capital:</span> {muni.capital}
                       </div>
                       <div className="text-slate-700">
-                        <span className="font-semibold">Región Polifalcón:</span>{' '}
+                        <span className="font-semibold">Eje Polifalcón:</span>{' '}
                         <span className="font-bold">{destMeta.shortLabel}</span> ({destMeta.nombreCompleto})
                       </div>
                       <div className="grid grid-cols-3 gap-1.5 pt-1 text-center">
@@ -4212,26 +4212,32 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     <Star className="w-2 h-2 fill-current" />
                     <Star className="w-2 h-2 fill-current" />
                   </span>
-                  Región Central
+                  Eje Central
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <span className="inline-flex items-center gap-px px-1 h-3.5 rounded-sm bg-sky-800 border border-sky-300 text-amber-300">
                     <Star className="w-2 h-2 fill-current" />
                     <Star className="w-2 h-2 fill-current" />
                   </span>
-                  Paraguaná
+                  Eje Península
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <span className="inline-flex items-center gap-px px-1 h-3.5 rounded-sm bg-teal-800 border border-teal-300 text-amber-300">
                     <Star className="w-2 h-2 fill-current" />
                   </span>
-                  Costa Oriental
+                  Eje Oriental
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="inline-flex items-center gap-px px-1 h-3.5 rounded-sm bg-violet-800 border border-violet-200 text-amber-200">
+                    <Star className="w-2 h-2 fill-current" />
+                  </span>
+                  Eje Occidental
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <span className="inline-flex items-center gap-px px-1 h-3.5 rounded-sm bg-amber-800 border border-amber-200 text-amber-200">
                     <Star className="w-2 h-2 fill-current" />
                   </span>
-                  Sierra / Occidente
+                  Eje La Sierra
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <span className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-sm bg-yellow-400 border border-yellow-100 text-slate-950">

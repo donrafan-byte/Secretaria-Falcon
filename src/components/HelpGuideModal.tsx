@@ -85,10 +85,10 @@ const MAP_SYMBOL_LEGEND: Array<{
     detail: 'Secretaría de Seguridad Ciudadana del Estado Falcón (Santa Ana de Coro, Mcpio. Miranda), identificada con un sol dorado.',
   },
   {
-    label: 'Regiones Policiales Polifalcón / CCPs (2 Estrellas)',
+    label: 'Ejes Policiales Polifalcón / CCPs (2 Estrellas)',
     dot: '#065F46',
     insignia: 'two-stars',
-    detail: 'Región Central, Paraguaná, Costa Oriental, Sierra y Occidente diferenciadas en mapa y panel por doble estrella.',
+    detail: 'Eje Central, Eje Península, Eje Oriental, Eje Occidental y Eje La Sierra diferenciados en mapa y panel por doble estrella.',
   },
   {
     label: 'Dirección de Patrullaje Vial Falcón (Amarillo · 1 Estrella)',
@@ -111,22 +111,22 @@ const MAP_SYMBOL_LEGEND: Array<{
 const HELP_SECTIONS: HelpSection[] = [
   {
     id: 'unidades',
-    title: 'Secretaría de Seguridad Ciudadana y Despliegue Polifalcón (Regiones, CCPs y Estaciones)',
+    title: 'Secretaría de Seguridad Ciudadana y Despliegue Polifalcón (Ejes, CCPs y Estaciones)',
     shortTitle: 'Unidades SSC / Polifalcón',
     summary:
-      'Despliegue orgánico completo del Estado Falcón: Ente Rector SSC Falcón (Sol), 5 Regiones Policiales con 2 estrellas (Central, Paraguaná, Costa Oriental, Sierra y Occidente), Patrullaje Vial Falcón en amarillo con 1 estrella, Estaciones Policiales y PACs.',
+      'Despliegue orgánico completo del Estado Falcón: Ente Rector SSC Falcón (Sol), 5 Ejes Policiales con 2 estrellas (Eje Central, Eje Península, Eje Oriental, Eje Occidental y Eje La Sierra), Patrullaje Vial Falcón en amarillo con 1 estrella, Estaciones Policiales y PACs.',
     icon: Building2,
     accentClass: 'text-red-400 bg-red-950/60 border-red-500/40',
     navTab: 'unidades',
     navLabel: 'Ir a Unidades Polifalcón',
     steps: [
-      'Abre la pestaña "Unidades Polifalcón" para explorar la estructura jerárquica completa: Ente Rector SSC Falcón (símbolo de Sol en Coro) → 5 Regiones Policiales CCP con 2 estrellas (Central, Paraguaná, Costa Oriental, Sierra y Occidente) → Dirección de Patrullaje Vial Falcón (etiqueta amarilla con 1 estrella) → Estaciones Policiales → Puestos y PACs.',
-      'Filtra por región (Central, Paraguaná, Costa, Sierra, Occidente o Vial) tanto en la pestaña Unidades como en el panel izquierdo del Mapa Operativo para enfocar sus comisiones y estaciones.',
+      'Abre la pestaña "Unidades Polifalcón" para explorar la estructura jerárquica completa: Ente Rector SSC Falcón (símbolo de Sol en Coro) → 5 Ejes Policiales CCP con 2 estrellas (Eje Central, Eje Península, Eje Oriental, Eje Occidental y Eje La Sierra) → Dirección de Patrullaje Vial Falcón (etiqueta amarilla con 1 estrella) → Estaciones Policiales → Puestos y PACs.',
+      'Filtra por eje (Eje Central, Eje Península, Eje Oriental, Eje Occidental, Eje La Sierra o Vial) tanto en la pestaña Unidades como en el panel izquierdo del Mapa Operativo para enfocar sus comisiones y estaciones.',
       'Desde cualquier Estación Policial o Puesto/PAC puedes llamar por teléfono, ubicar su posición exacta en el mapa, cambiar su estado operativo (Operativo, Reforzado, En Alerta) o pulsar "Desplegar Aquí" para abrir una comisión ya precargada con su unidad y coordenadas.',
       'Crea nuevas Estaciones o Puestos/PACs desde "Unidades Polifalcón" o el botón "Estación / PAC" en el mapa; usa "Reubicar" para mover cualquier unidad tocando su nueva posición y "Eliminar" (Administrador / Supervisor creador) con confirmación segura.',
     ],
-    tip: 'En el mapa y las tarjetas identificarás al instante el Ente Rector SSC Falcón por el Sol, las Regiones CCP por sus 2 Estrellas y Patrullaje Vial Falcón por su etiqueta amarilla con 1 Estrella.',
-    keywords: ['ssc', 'secretaria', 'falcon', 'polifalcon', 'region', 'ccp', 'central', 'paraguana', 'costa', 'sierra', 'occidente', 'vial', 'seguridad vial', 'amarilla', 'estrella', 'estrellas', 'sol', 'estacion', 'puesto', 'pac', 'unidades', 'organica', 'crear', 'reubicar', 'eliminar'],
+    tip: 'En el mapa y las tarjetas identificarás al instante el Ente Rector SSC Falcón por el Sol, los Ejes CCP por sus 2 Estrellas y Patrullaje Vial Falcón por su etiqueta amarilla con 1 Estrella.',
+    keywords: ['ssc', 'secretaria', 'falcon', 'polifalcon', 'eje', 'ccp', 'central', 'peninsula', 'paraguana', 'oriental', 'costa', 'sierra', 'occidental', 'occidente', 'vial', 'seguridad vial', 'amarilla', 'estrella', 'estrellas', 'sol', 'estacion', 'puesto', 'pac', 'unidades', 'organica', 'crear', 'reubicar', 'eliminar'],
   },
   {
     id: 'mapa',

@@ -411,9 +411,9 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-800">
         <div className="flex items-center gap-3.5">
           <img
-            src="/assets/aistudio/images_84cfc499.jpeg"
+            src="/assets/escudo-ssc-falcon.png"
             alt="Escudo Secretaría de Seguridad Ciudadana Estado Falcón"
-            className="w-12 h-12 object-contain shrink-0 rounded-md bg-white/95 p-0.5 drop-shadow"
+            className="w-13 h-13 object-contain shrink-0 drop-shadow-md"
           />
           <div>
             <div className="flex items-center gap-2 flex-wrap">
@@ -657,7 +657,7 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
             <div>
               <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
                 <BarChart3 className="w-4 h-4 text-emerald-400" />
-                Despliegue Operativo por Región Polifalcón
+                Despliegue Operativo por Eje Polifalcón
               </h2>
               <p className="text-[11px] text-slate-400">
                 Comisiones activas, cerradas y efectivos desplegados actualmente
@@ -771,11 +771,11 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
                   className="w-full bg-[#111822] border border-slate-700 rounded-md px-2.5 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
                 >
                   <option value="SSC-FALCON">SSC Falcón (Todo el Estado)</option>
-                  <option value="REG-CENTRAL">Región Central (Coro / Miranda)</option>
-                  <option value="REG-PARAGUANA">Región Paraguaná (Punto Fijo)</option>
-                  <option value="REG-COSTA">Región Costa Oriental (Tucacas)</option>
-                  <option value="REG-SIERRA">Región Sierra (Churuguara)</option>
-                  <option value="REG-OCCIDENTE">Región Occidente (Dabajuro)</option>
+                  <option value="REG-CENTRAL">Eje Central (Coro / Miranda)</option>
+                  <option value="REG-PARAGUANA">Eje Península (Punto Fijo)</option>
+                  <option value="REG-COSTA">Eje Oriental (Tucacas)</option>
+                  <option value="REG-OCCIDENTE">Eje Occidental (Dabajuro)</option>
+                  <option value="REG-SIERRA">Eje La Sierra (Churuguara)</option>
                   <option value="VIAL-FALCON">Patrullaje Vial Falcón</option>
                 </select>
               </div>

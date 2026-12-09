@@ -279,12 +279,12 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
               Secretaría de Seguridad Ciudadana (SSC Falcón) — Polifalcón
             </h2>
             <p className="text-xs sm:text-sm text-slate-300 max-w-3xl">
-              Estructura orgánica policial de <strong className="text-emerald-300">Polifalcón</strong> en los 25 municipios del Estado Falcón: 5 Regiones Operativas (
-              <strong className="text-emerald-300">Central</strong>,{' '}
-              <strong className="text-sky-300">Paraguaná</strong>,{' '}
-              <strong className="text-amber-300">Costa Oriental</strong>,{' '}
-              <strong className="text-violet-300">Sierra</strong>,{' '}
-              <strong className="text-teal-300">Occidente</strong>) y{' '}
+              Estructura orgánica policial de <strong className="text-emerald-300">Polifalcón</strong> en los 25 municipios del Estado Falcón: 5 Ejes Operativos (
+              <strong className="text-emerald-300">Eje Central</strong>,{' '}
+              <strong className="text-sky-300">Eje Península</strong>,{' '}
+              <strong className="text-cyan-300">Eje Oriental</strong>,{' '}
+              <strong className="text-violet-300">Eje Occidental</strong>,{' '}
+              <strong className="text-amber-300">Eje La Sierra</strong>) y{' '}
               <strong className="text-yellow-300">Patrullaje Vial</strong>, con sus Centros de Coordinación, Estaciones y PACs georreferenciados en tiempo real.
             </p>
             <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-slate-300">

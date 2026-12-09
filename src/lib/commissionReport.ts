@@ -497,7 +497,7 @@ export async function downloadCommissionImageReport(
   ctx.fillRect(0, headerH, width, 1);
 
   // Emblem
-  const emblem = await loadImageSafe('/assets/aistudio/images_84cfc499.jpeg');
+  const emblem = await loadImageSafe('/assets/escudo-ssc-falcon.png');
   const textStartX = emblem ? padX + 76 : padX;
   if (emblem) {
     const targetH = 64;

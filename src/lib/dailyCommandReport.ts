@@ -185,7 +185,7 @@ export function buildDailyCommandSummary(params: {
     destacamento: params.destacamento,
     destacamentoLabel:
       params.destacamento === 'ALL'
-        ? 'SSC Falcón (Todas las Regiones Polifalcón)'
+        ? 'SSC Falcón (Todos los Ejes Polifalcón)'
         : `${getDestacamentoMeta(params.destacamento).shortLabel} — ${getDestacamentoMeta(params.destacamento).nombreCompleto}`,
     generatedAt: now,
     totalActiveNow: activeComms.length,
@@ -410,7 +410,7 @@ export async function downloadDailyCommandImageReport(
   ctx.fillStyle = '#1e293b';
   ctx.fillRect(0, 120, width, 1);
 
-  const emblem = await loadEmblemSafe('/assets/aistudio/images_84cfc499.jpeg');
+  const emblem = await loadEmblemSafe('/assets/escudo-ssc-falcon.png');
   const padX = 40;
   const textX = emblem ? padX + 80 : padX;
   if (emblem) {

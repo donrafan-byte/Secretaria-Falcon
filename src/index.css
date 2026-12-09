@@ -97,6 +97,14 @@
   padding: 4px 6px !important;
 }
 
+.leaflet-container .ssc-leaflet-popup a[href^="tel:"],
+.leaflet-container .ssc-leaflet-popup a[href^="tel:"]:visited,
+.leaflet-container .ssc-leaflet-popup a[href^="tel:"]:hover,
+.leaflet-container .ssc-leaflet-popup a[href^="tel:"]:focus {
+  color: #FFFFFF !important;
+  text-decoration: none !important;
+}
+
 .leaflet-control-zoom {
   border: 1px solid #334155 !important;
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45) !important;

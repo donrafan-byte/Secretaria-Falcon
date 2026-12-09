@@ -1379,7 +1379,7 @@ export const AGENCY_STYLES: Record<FriendlyAgency, AgencyColorStyle> = {
     badge: 'bg-sky-400 text-slate-950 border border-sky-200',
     cardBorder: 'border-sky-400/75',
     popupAccent: 'bg-sky-400 text-slate-950',
-    callButton: 'bg-sky-400 hover:bg-sky-300 text-slate-950',
+    callButton: 'bg-sky-700 hover:bg-sky-800 text-white',
   },
   POLICIA_MUNICIPAL: {
     colorLabel: 'Amarillo',
@@ -1389,7 +1389,7 @@ export const AGENCY_STYLES: Record<FriendlyAgency, AgencyColorStyle> = {
     badge: 'bg-yellow-400 text-slate-950 border border-yellow-200',
     cardBorder: 'border-yellow-400/75',
     popupAccent: 'bg-yellow-400 text-slate-950',
-    callButton: 'bg-yellow-400 hover:bg-yellow-300 text-slate-950',
+    callButton: 'bg-amber-600 hover:bg-amber-700 text-white',
   },
   SEBIN: {
     colorLabel: 'Índigo Oscuro',

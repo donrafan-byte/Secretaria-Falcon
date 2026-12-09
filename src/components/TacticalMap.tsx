@@ -2879,7 +2879,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       <div className="pt-1 flex items-center gap-1.5 flex-wrap">
                         <a
                           href={`tel:${sanitizePhoneForTel(activePopup.item.jefeTelefono)}`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-700 text-white font-semibold rounded hover:bg-emerald-800"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-700 !text-white no-underline font-semibold rounded hover:bg-emerald-800"
                         >
                           <Phone className="w-3 h-3" />
                           Llamar al Jefe
@@ -2979,7 +2979,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         {u.telefono && (
                           <a
                             href={`tel:${sanitizePhoneForTel(u.telefono)}`}
-                            className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-700 text-white font-semibold rounded hover:bg-emerald-800"
+                            className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-700 !text-white no-underline font-semibold rounded hover:bg-emerald-800"
                           >
                             <Phone className="w-3 h-3" />
                             Llamar
@@ -3215,7 +3215,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         )}
                         <a
                           href={`tel:${sanitizePhoneForTel(q.telefonoVen911)}`}
-                          className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-700 text-white font-semibold rounded hover:bg-emerald-800"
+                          className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-700 !text-white no-underline font-semibold rounded hover:bg-emerald-800"
                         >
                           <Phone className="w-3 h-3" />
                           VEN-911
@@ -3674,7 +3674,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       <div className="pt-1 flex items-center gap-1.5 flex-wrap">
                         <a
                           href={`tel:${sanitizePhoneForTel(activePopup.item.telefono)}`}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 font-semibold rounded ${style.callButton}`}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 font-semibold rounded !text-white no-underline ${style.callButton}`}
                         >
                           <Phone className="w-3 h-3" />
                           Llamar {activePopup.item.telefono}

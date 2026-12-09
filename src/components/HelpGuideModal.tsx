@@ -50,6 +50,7 @@ interface HelpSection {
 
 interface HelpGuideModalProps {
   isCommandAdmin: boolean;
+  isRestrictedOperator?: boolean;
   onClose: () => void;
   onNavigateTab: (tab: HelpNavTab) => void;
 }
@@ -375,11 +376,31 @@ const HELP_SECTIONS: HelpSection[] = [
 
 export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
   isCommandAdmin,
+  isRestrictedOperator = false,
   onClose,
   onNavigateTab,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSectionId, setSelectedSectionId] = useState<string>('all');
+
+  const availableSections = useMemo(
+    () =>
+      isRestrictedOperator
+        ? HELP_SECTIONS.filter(
+            (s) =>
+              ![
+                'comando',
+                'ovs',
+                'comisiones',
+                'vial',
+                'criminalidad',
+                'manifestaciones',
+                'sos',
+              ].includes(s.id)
+          )
+        : HELP_SECTIONS,
+    [isRestrictedOperator]
+  );
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -394,7 +415,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const filteredSections = useMemo(() => {
-    return HELP_SECTIONS.filter((section) => {
+    return availableSections.filter((section) => {
       if (selectedSectionId !== 'all' && selectedSectionId !== 'colores') {
         if (section.id !== selectedSectionId) return false;
       }
@@ -412,7 +433,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
         .toLowerCase();
       return haystack.includes(normalizedQuery);
     });
-  }, [normalizedQuery, selectedSectionId]);
+  }, [availableSections, normalizedQuery, selectedSectionId]);
 
   const showColorsSection = useMemo(() => {
     if (selectedSectionId !== 'all' && selectedSectionId !== 'colores') {
@@ -504,8 +525,8 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
               aria-label="Filtrar tema de ayuda"
               className="w-full px-3 py-2 text-xs bg-[#0B1017] border border-slate-700/80 rounded-lg text-slate-200 focus:outline-none focus:border-emerald-500"
             >
-              <option value="all">Todas las funciones ({HELP_SECTIONS.length + 1})</option>
-              {HELP_SECTIONS.map((sec) => (
+              <option value="all">Todas las funciones ({availableSections.length + 1})</option>
+              {availableSections.map((sec) => (
                 <option key={sec.id} value={sec.id}>
                   {sec.shortTitle}
                 </option>
@@ -529,13 +550,13 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
             >
               <span>Ver manual completo</span>
               <span className="font-mono-tabular text-[11px] opacity-80">
-                {HELP_SECTIONS.length + 1}
+                {availableSections.length + 1}
               </span>
             </button>
 
             <div className="h-px bg-slate-800 my-1.5" />
 
-            {HELP_SECTIONS.map((section) => {
+            {availableSections.map((section) => {
               const Icon = section.icon;
               const active = selectedSectionId === section.id;
               return (
@@ -622,7 +643,12 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
                           </div>
                         </div>
 
-                        {section.navTab && section.navLabel && (
+                        {section.navTab &&
+                          section.navLabel &&
+                          (!isRestrictedOperator ||
+                            ['mapa', 'unidades', 'verificacion', 'inteligencia'].includes(
+                              section.navTab
+                            )) && (
                           <button
                             type="button"
                             onClick={() => onNavigateTab(section.navTab!)}

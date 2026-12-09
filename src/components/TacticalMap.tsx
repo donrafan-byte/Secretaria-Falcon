@@ -186,8 +186,10 @@ import {
   Sun,
   Trash2,
   Truck,
+  Video,
   X,
 } from 'lucide-react';
+import { DroneIcon } from './DroneIcon';
 import {
   MapSearchAndRoutePanel,
   RoutePolylineOverlay,
@@ -204,6 +206,7 @@ import {
   INCIDENT_SEVERITY_LABELS,
   INCIDENT_TYPE_LABELS,
   LIGHTING_CONDITION_LABELS,
+  OPERATION_MODE_LABELS,
   OVS_CRIME_LABELS,
   OVS_CRIME_ORDER,
   PATROL_CONDITION_LABELS,
@@ -279,6 +282,7 @@ export type TacticalMapMode =
   | 'inspect'
   | 'mark_incident'
   | 'mark_patrol'
+  | 'mark_drone'
   | 'relocate_any'
   | 'relocate_commission'
   | 'relocate_unit'
@@ -303,6 +307,7 @@ export interface MapLayerVisibility {
   incidents: boolean;
   heatmap: boolean;
   patrolPoints: boolean;
+  dronePatrols: boolean;
   liveUsers: boolean;
   crimeZones: boolean;
   gangZones: boolean;
@@ -335,6 +340,7 @@ interface TacticalMapProps {
   onToggleMyLiveGps: () => void;
   onMapClickForIncident: (coords: { lat: number; lng: number }, defaultTipo?: IncidentType, cuadrante?: CuadrantePaz) => void;
   onMapClickForPatrol: (coords: { lat: number; lng: number }, cuadrante?: CuadrantePaz) => void;
+  onMapClickForDronePatrol?: (coords: { lat: number; lng: number }, cuadrante?: CuadrantePaz) => void;
   onMapClickForRelocate: (coords: { lat: number; lng: number }, commissionOverride?: Commission) => void;
   onStartRelocateCommission?: (commission: Commission) => void;
   relocatingUnit?: ZoneUnit | null;
@@ -359,6 +365,7 @@ interface TacticalMapProps {
   onMapClickForCreateGang?: (coords: { lat: number; lng: number }) => void;
   onEditCuadrante?: (cuadrante: CuadrantePaz) => void;
   onEditPatrolPoint?: (point: PatrolPoint) => void;
+  onOpenPatrolMedia?: (point: PatrolPoint) => void;
   onEditGangZone?: (zone: GangZone) => void;
   onEditFriendlyForce?: (force: FriendlyForce) => void;
   onEditZoneUnit?: (unit: ZoneUnit) => void;
@@ -372,6 +379,7 @@ interface TacticalMapProps {
   canModerateIntelligence?: boolean;
   canConfigureStructure?: boolean;
   isCommandAdmin?: boolean;
+  isRestrictedOperator?: boolean;
   showLeftPanel?: boolean;
   showRightPanel?: boolean;
   onToggleLeftPanel?: () => void;
@@ -396,6 +404,15 @@ interface TacticalMapProps {
 const DEFAULT_CENTER = { lat: 11.24, lng: -69.72 };
 const DEFAULT_CENTER_TUPLE: [number, number] = [DEFAULT_CENTER.lat, DEFAULT_CENTER.lng];
 const DEFAULT_ZOOM = 8;
+
+const OPERATOR_HIDDEN_LAYERS: ReadonlySet<keyof MapLayerVisibility> = new Set([
+  'ovsChoropleth',
+  'commissions',
+  'sectorGeofence',
+  'incidents',
+  'heatmap',
+  'crimeZones',
+]);
 
 type ActivePopup =
   | { kind: 'commission'; item: Commission }
@@ -660,24 +677,28 @@ function TacticalCirclesOverlay({
   liveLocations,
   deviations,
   cuadrantes,
+  dronePatrols,
   selectedCommissionId,
   showCrimeZones,
   showGangZones,
   showLiveUsers,
   showSectorGeofence,
   showCuadrantesPaz,
+  showDroneCoverage,
 }: {
   incidents: Incident[];
   gangZones: GangZone[];
   liveLocations: LiveLocation[];
   deviations: CommissionDeviationInfo[];
   cuadrantes: CuadrantePaz[];
+  dronePatrols: PatrolPoint[];
   selectedCommissionId: string | null;
   showCrimeZones: boolean;
   showGangZones: boolean;
   showLiveUsers: boolean;
   showSectorGeofence: boolean;
   showCuadrantesPaz: boolean;
+  showDroneCoverage: boolean;
 }) {
   const map = useLeafletMap();
   const overlaysRef = useRef<Array<L.Circle | L.Polyline>>([]);
@@ -806,6 +827,23 @@ function TacticalCirclesOverlay({
         });
     }
 
+    if (showDroneCoverage) {
+      dronePatrols.forEach((pt) => {
+        const radius = Math.max(120, Math.min(pt.dronRadioCoberturaM || 800, 25000));
+        const circle = L.circle([pt.lat, pt.lng], {
+          radius,
+          interactive: false,
+          color: '#A78BFA',
+          opacity: 0.78,
+          weight: 1.8,
+          dashArray: '6 5',
+          fillColor: '#7C3AED',
+          fillOpacity: 0.12,
+        }).addTo(map);
+        layers.push(circle);
+      });
+    }
+
     overlaysRef.current = layers;
 
     return () => {
@@ -819,12 +857,14 @@ function TacticalCirclesOverlay({
     liveLocations,
     deviations,
     cuadrantes,
+    dronePatrols,
     selectedCommissionId,
     showCrimeZones,
     showGangZones,
     showLiveUsers,
     showSectorGeofence,
     showCuadrantesPaz,
+    showDroneCoverage,
   ]);
 
   return null;
@@ -922,6 +962,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   onToggleMyLiveGps,
   onMapClickForIncident,
   onMapClickForPatrol,
+  onMapClickForDronePatrol,
   onMapClickForRelocate,
   onStartRelocateCommission,
   relocatingUnit = null,
@@ -946,6 +987,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   onMapClickForCreateGang,
   onEditCuadrante,
   onEditPatrolPoint,
+  onOpenPatrolMedia,
   onEditGangZone,
   onEditFriendlyForce,
   onEditZoneUnit,
@@ -959,6 +1001,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   canModerateIntelligence = false,
   canConfigureStructure = true,
   isCommandAdmin = false,
+  isRestrictedOperator = false,
   showLeftPanel = true,
   showRightPanel = true,
   onToggleLeftPanel,
@@ -1053,7 +1096,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     return { ovsValuesByMuniId: vals, ovsMaxVal: maxVal };
   }, [activeOvsReport, effectiveOvsMetric]);
 
-  const ovsChoroplethActive = Boolean(layers.ovsChoropleth && activeOvsReport);
+  const canManageMapEntities = canOperate && !isRestrictedOperator;
+  const ovsChoroplethActive = !isRestrictedOperator && Boolean(layers.ovsChoropleth && activeOvsReport);
 
   useEffect(() => {
     if (agencyGroupFilter === 'fanb' && !layers.fanbForces) {
@@ -1287,19 +1331,32 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         return;
       }
 
-      if (mapMode === 'relocate_commission') {
+      if (mapMode === 'mark_drone') {
+        const coords = {
+          lat: Number(latLng.lat.toFixed(6)),
+          lng: Number(latLng.lng.toFixed(6)),
+        };
+        if (onMapClickForDronePatrol) {
+          onMapClickForDronePatrol(coords);
+        } else {
+          onMapClickForPatrol(coords);
+        }
+        return;
+      }
+
+      if (mapMode === 'relocate_commission' && !isRestrictedOperator) {
         const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
         onMapClickForRelocate(clamped);
         return;
       }
 
-      if (mapMode === 'relocate_unit' && onMapClickForRelocateUnit) {
+      if (mapMode === 'relocate_unit' && !isRestrictedOperator && onMapClickForRelocateUnit) {
         const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
         onMapClickForRelocateUnit(clamped);
         return;
       }
 
-      if (mapMode === 'relocate_incident' && onMapClickForRelocateIncident) {
+      if (mapMode === 'relocate_incident' && !isRestrictedOperator && onMapClickForRelocateIncident) {
         onMapClickForRelocateIncident({
           lat: Number(latLng.lat.toFixed(6)),
           lng: Number(latLng.lng.toFixed(6)),
@@ -1307,19 +1364,19 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         return;
       }
 
-      if (mapMode === 'relocate_cuadrante' && onMapClickForRelocateCuadrante) {
+      if (mapMode === 'relocate_cuadrante' && !isRestrictedOperator && onMapClickForRelocateCuadrante) {
         const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
         onMapClickForRelocateCuadrante(clamped);
         return;
       }
 
-      if (mapMode === 'relocate_friendly' && onMapClickForRelocateFriendly) {
+      if (mapMode === 'relocate_friendly' && !isRestrictedOperator && onMapClickForRelocateFriendly) {
         const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
         onMapClickForRelocateFriendly(clamped);
         return;
       }
 
-      if (mapMode === 'relocate_gang' && onMapClickForRelocateGang) {
+      if (mapMode === 'relocate_gang' && !isRestrictedOperator && onMapClickForRelocateGang) {
         const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
         onMapClickForRelocateGang(clamped);
         return;
@@ -1333,7 +1390,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         return;
       }
 
-      if (mapMode === 'relocate_municipality' && relocatingMuni) {
+      if (mapMode === 'relocate_municipality' && !isRestrictedOperator && relocatingMuni) {
         const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
         handleSaveMuniLabelCoords(relocatingMuni.id, clamped);
         setRelocatingMuni(null);
@@ -1341,25 +1398,25 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         return;
       }
 
-      if (mapMode === 'create_unit' && onMapClickForCreateUnit) {
+      if (mapMode === 'create_unit' && !isRestrictedOperator && onMapClickForCreateUnit) {
         const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
         onMapClickForCreateUnit(clamped);
         return;
       }
 
-      if (mapMode === 'create_cuadrante' && onMapClickForCreateCuadrante) {
+      if (mapMode === 'create_cuadrante' && !isRestrictedOperator && onMapClickForCreateCuadrante) {
         const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
         onMapClickForCreateCuadrante(clamped);
         return;
       }
 
-      if (mapMode === 'create_friendly' && onMapClickForCreateFriendly) {
+      if (mapMode === 'create_friendly' && !isRestrictedOperator && onMapClickForCreateFriendly) {
         const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
         onMapClickForCreateFriendly(clamped);
         return;
       }
 
-      if (mapMode === 'create_gang' && onMapClickForCreateGang) {
+      if (mapMode === 'create_gang' && !isRestrictedOperator && onMapClickForCreateGang) {
         const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
         onMapClickForCreateGang(clamped);
         return;
@@ -1369,11 +1426,13 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     },
     [
       mapMode,
+      isRestrictedOperator,
       relocatingMuni,
       handleSaveMuniLabelCoords,
       onMapModeChange,
       onMapClickForIncident,
       onMapClickForPatrol,
+      onMapClickForDronePatrol,
       onMapClickForRelocate,
       onMapClickForRelocateUnit,
       onMapClickForRelocateIncident,
@@ -1393,10 +1452,15 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   };
 
   const activeLiveLocations = useMemo(
-    () => liveLocations.filter((l) => l.enComision),
-    [liveLocations]
+    () =>
+      liveLocations.filter(
+        (l) => l.enComision && (!isRestrictedOperator || l.uid === currentUserUid)
+      ),
+    [liveLocations, isRestrictedOperator, currentUserUid]
   );
-  const activeLayerCount = Object.values(layers).filter(Boolean).length;
+  const activeLayerCount = (Object.keys(layers) as (keyof MapLayerVisibility)[]).filter(
+    (k) => layers[k] && (!isRestrictedOperator || !OPERATOR_HIDDEN_LAYERS.has(k))
+  ).length;
   const isOnlyStateBoundaryActive = activeLayerCount === 1 && layers.boundaries;
 
   const baseMapCycleOrder: TacticalBaseMapStyle[] = ['roadmap', 'terrain', 'hybrid'];
@@ -1557,20 +1621,38 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  onMapModeChange(mapMode === 'create_unit' ? 'inspect' : 'create_unit')
+                  onMapModeChange(mapMode === 'mark_drone' ? 'inspect' : 'mark_drone')
                 }
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  mapMode === 'create_unit'
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-[#192332] text-indigo-200 hover:bg-[#223044] border border-slate-700/80'
+                  mapMode === 'mark_drone'
+                    ? 'bg-violet-600 text-white ring-2 ring-violet-300/70'
+                    : 'bg-[#192332] text-violet-200 hover:bg-[#223044] border border-violet-500/40'
                 }`}
-                title="Toca el mapa para crear una nueva Estación Policial o PAC de Polifalcón"
+                title="Toca el mapa para registrar un Patrullaje de Vuelo No Tripulado (Dron / VANT) con carga de videos o fotos"
               >
-                <Plus className="w-3.5 h-3.5" />
-                {mapMode === 'create_unit' ? 'Cancelar Estación' : 'Estación / PAC'}
+                <DroneIcon className="w-3.5 h-3.5" />
+                {mapMode === 'mark_drone' ? 'Cancelar Vuelo Dron' : 'Vuelo Dron'}
               </button>
 
-              {(isCommandAdmin || canModerateIntelligence) && (
+              {!isRestrictedOperator && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onMapModeChange(mapMode === 'create_unit' ? 'inspect' : 'create_unit')
+                  }
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    mapMode === 'create_unit'
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-[#192332] text-indigo-200 hover:bg-[#223044] border border-slate-700/80'
+                  }`}
+                  title="Toca el mapa para crear una nueva Estación Policial o PAC de Polifalcón"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {mapMode === 'create_unit' ? 'Cancelar Estación' : 'Estación / PAC'}
+                </button>
+              )}
+
+              {!isRestrictedOperator && (isCommandAdmin || canModerateIntelligence) && (
                 <>
                   {onMapClickForCreateCuadrante && (
                     <button
@@ -1632,27 +1714,29 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 </>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  if (mapMode.startsWith('relocate_')) {
-                    setRelocatingMuni(null);
-                    onMapModeChange('inspect');
-                  } else {
-                    setActivePopup(null);
-                    onMapModeChange('relocate_any');
-                  }
-                }}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  mapMode.startsWith('relocate_')
-                    ? 'bg-violet-600 text-white ring-2 ring-violet-300/70'
-                    : 'bg-[#192332] text-violet-200 hover:bg-[#223044] border border-slate-700/80'
-                }`}
-                title="Reubicar cualquier etiqueta mal ubicada de las capas activas (toca o arrastra la etiqueta)"
-              >
-                <Crosshair className="w-3.5 h-3.5" />
-                {mapMode.startsWith('relocate_') ? 'Salir de Reubicar' : 'Reubicar Etiqueta'}
-              </button>
+              {!isRestrictedOperator && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (mapMode.startsWith('relocate_')) {
+                      setRelocatingMuni(null);
+                      onMapModeChange('inspect');
+                    } else {
+                      setActivePopup(null);
+                      onMapModeChange('relocate_any');
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    mapMode.startsWith('relocate_')
+                      ? 'bg-violet-600 text-white ring-2 ring-violet-300/70'
+                      : 'bg-[#192332] text-violet-200 hover:bg-[#223044] border border-slate-700/80'
+                  }`}
+                  title="Reubicar cualquier etiqueta mal ubicada de las capas activas (toca o arrastra la etiqueta)"
+                >
+                  <Crosshair className="w-3.5 h-3.5" />
+                  {mapMode.startsWith('relocate_') ? 'Salir de Reubicar' : 'Reubicar Etiqueta'}
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1670,15 +1754,17 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             </>
           )}
 
-          <button
-            type="button"
-            onClick={() => setFitAllSeq((s) => s + 1)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md bg-[#192332] text-slate-200 hover:bg-[#223044] border border-slate-700/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            title="Encuadrar todas las comisiones activas simultáneamente"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-            Ver Todas ({commissions.filter((c) => c.estado !== 'finalizada').length})
-          </button>
+          {!isRestrictedOperator && (
+            <button
+              type="button"
+              onClick={() => setFitAllSeq((s) => s + 1)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md bg-[#192332] text-slate-200 hover:bg-[#223044] border border-slate-700/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Encuadrar todas las comisiones activas simultáneamente"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+              Ver Todas ({commissions.filter((c) => c.estado !== 'finalizada').length})
+            </button>
+          )}
 
           <select
             aria-label="Ir a sector del Estado Falcón"
@@ -1715,8 +1801,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 { key: 'zoneUnits', label: 'Unid. Polifalcón' },
                 { key: 'cuadrantesPaz', label: 'Cuadrantes' },
                 { key: 'sectorGeofence', label: 'Geocerca' },
-                { key: 'liveUsers', label: 'GPS Vivo' },
+                { key: 'liveUsers', label: isRestrictedOperator ? 'Mi GPS' : 'GPS Vivo' },
                 { key: 'patrolPoints', label: 'Patrullaje' },
+                { key: 'dronePatrols', label: 'Drones (VANT)' },
                 {
                   key: 'incidents',
                   label: liveIncidentsWindowHours
@@ -1729,7 +1816,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 { key: 'friendlyForces', label: 'OSC' },
                 { key: 'fanbForces', label: 'FANB' },
               ] as const
-            ).map((item) => (
+            )
+              .filter((item) => !isRestrictedOperator || !OPERATOR_HIDDEN_LAYERS.has(item.key))
+              .map((item) => (
               <button
                 key={item.key}
                 type="button"
@@ -1742,13 +1831,15 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         ? 'bg-orange-600/90 text-white'
                         : item.key === 'ovsChoropleth'
                           ? 'bg-rose-700/90 text-white'
-                          : item.key === 'boundaries'
-                            ? 'bg-indigo-700/80 text-indigo-50'
-                            : item.key === 'friendlyForces'
-                              ? 'bg-sky-700/85 text-sky-50'
-                              : item.key === 'fanbForces'
-                                ? 'bg-amber-700/85 text-amber-50'
-                                : 'bg-[#1F2D40] text-slate-100'
+                          : item.key === 'dronePatrols'
+                            ? 'bg-violet-700/90 text-violet-50'
+                            : item.key === 'boundaries'
+                              ? 'bg-indigo-700/80 text-indigo-50'
+                              : item.key === 'friendlyForces'
+                                ? 'bg-sky-700/85 text-sky-50'
+                                : item.key === 'fanbForces'
+                                  ? 'bg-amber-700/85 text-amber-50'
+                                  : 'bg-[#1F2D40] text-slate-100'
                     : 'text-slate-500 hover:text-slate-300'
                 }`}
               >
@@ -1771,34 +1862,36 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             )}
           </div>
 
-          <div
-            className="flex items-center gap-1 bg-[#0B1117] border border-slate-800 rounded-md px-2 py-0.5 text-[11px]"
-            title={
-              canConfigureStructure
-                ? 'Radio máximo permitido desde el sector asignado antes de activar alerta visual de desvío'
-                : 'Radio de desvío configurado por el Administrador'
-            }
-          >
-            <span className="text-slate-400 whitespace-nowrap">Radio:</span>
-            {canConfigureStructure ? (
-              <select
-                aria-label="Radio permitido del sector asignado"
-                value={patrolRadiusKm}
-                onChange={(e) => onChangePatrolRadiusKm(Number(e.target.value))}
-                className="bg-transparent text-orange-300 font-mono-tabular font-semibold focus:outline-none cursor-pointer py-0.5"
-              >
-                {[2, 5, 10, 15, 20].map((km) => (
-                  <option key={km} value={km} className="bg-[#0B1117] text-white">
-                    {km} km
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span className="text-orange-300 font-mono-tabular font-semibold py-0.5">
-                {patrolRadiusKm} km
-              </span>
-            )}
-          </div>
+          {!isRestrictedOperator && (
+            <div
+              className="flex items-center gap-1 bg-[#0B1117] border border-slate-800 rounded-md px-2 py-0.5 text-[11px]"
+              title={
+                canConfigureStructure
+                  ? 'Radio máximo permitido desde el sector asignado antes de activar alerta visual de desvío'
+                  : 'Radio de desvío configurado por el Administrador'
+              }
+            >
+              <span className="text-slate-400 whitespace-nowrap">Radio:</span>
+              {canConfigureStructure ? (
+                <select
+                  aria-label="Radio permitido del sector asignado"
+                  value={patrolRadiusKm}
+                  onChange={(e) => onChangePatrolRadiusKm(Number(e.target.value))}
+                  className="bg-transparent text-orange-300 font-mono-tabular font-semibold focus:outline-none cursor-pointer py-0.5"
+                >
+                  {[2, 5, 10, 15, 20].map((km) => (
+                    <option key={km} value={km} className="bg-[#0B1117] text-white">
+                      {km} km
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="text-orange-300 font-mono-tabular font-semibold py-0.5">
+                  {patrolRadiusKm} km
+                </span>
+              )}
+            </div>
+          )}
 
           <div className="flex items-center bg-[#0B1117] border border-slate-800 rounded-md p-0.5">
             <Layers className="w-3.5 h-3.5 text-slate-500 mx-1.5 shrink-0" />
@@ -1993,18 +2086,22 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   mapMode === 'relocate_cuadrante' ||
                   mapMode === 'relocate_patrol'
                 ? 'bg-teal-950/90 border-teal-500/40 text-teal-100'
-                : mapMode === 'create_gang' || mapMode === 'relocate_gang'
-                  ? 'bg-red-950/90 border-red-500/40 text-red-100'
-                  : mapMode === 'create_unit' ||
-                      mapMode === 'relocate_unit' ||
-                      mapMode === 'relocate_any' ||
-                      mapMode === 'relocate_municipality'
-                    ? 'bg-indigo-950/90 border-indigo-400/50 text-indigo-100'
-                    : 'bg-sky-950/90 border-sky-500/40 text-sky-100'
+                : mapMode === 'mark_drone'
+                  ? 'bg-violet-950/95 border-violet-400/60 text-violet-100'
+                  : mapMode === 'create_gang' || mapMode === 'relocate_gang'
+                    ? 'bg-red-950/90 border-red-500/40 text-red-100'
+                    : mapMode === 'create_unit' ||
+                        mapMode === 'relocate_unit' ||
+                        mapMode === 'relocate_any' ||
+                        mapMode === 'relocate_municipality'
+                      ? 'bg-indigo-950/90 border-indigo-400/50 text-indigo-100'
+                      : 'bg-sky-950/90 border-sky-500/40 text-sky-100'
           }`}
         >
           <span className="flex items-center gap-2">
-            {mapMode === 'mark_patrol' ? (
+            {mapMode === 'mark_drone' ? (
+              <DroneIcon className="w-4 h-4 shrink-0 text-violet-300" />
+            ) : mapMode === 'mark_patrol' ? (
               <ClipboardCheck className="w-4 h-4 shrink-0" />
             ) : mapMode === 'create_unit' ||
               mapMode === 'create_cuadrante' ||
@@ -2016,22 +2113,24 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             )}
             {mapMode === 'mark_incident'
               ? 'Toca cualquier punto del mapa para georreferenciar una nueva novedad criminal y adjuntar foto con coordenadas.'
-              : mapMode === 'relocate_any'
-                ? 'Modo Reubicar Etiquetas activo: toca cualquier etiqueta de las capas activas para seleccionarla y luego toca su nueva posición, o arrástrala directamente a su ubicación correcta.'
-                : mapMode === 'relocate_incident'
-                  ? `Reubicando novedad "${relocatingIncident?.titulo ?? 'seleccionada'}": toca en el mapa el punto exacto donde ocurrió el hecho o arrastra la etiqueta.`
-                  : mapMode === 'relocate_cuadrante'
-                    ? `Reubicando Cuadrante ${relocatingCuadrante ? `${relocatingCuadrante.codigo} (${relocatingCuadrante.nombre})` : 'seleccionado'}: toca en el mapa su nueva ubicación exacta o arrastra la etiqueta.`
-                    : mapMode === 'relocate_friendly'
-                      ? `Reubicando organismo ${relocatingFriendly ? `${AGENCY_SHORT_LABELS[relocatingFriendly.organismo]} — ${relocatingFriendly.nombre}` : 'seleccionado'}: toca en el mapa su nueva ubicación exacta o arrastra la etiqueta.`
-                      : mapMode === 'relocate_gang'
-                        ? `Reubicando zona de amenaza "${relocatingGang?.nombre ?? 'seleccionada'}": toca en el mapa su nuevo foco o arrastra la etiqueta.`
-                        : mapMode === 'relocate_patrol'
-                          ? `Reubicando punto patrullado "${relocatingPatrol?.titulo ?? 'seleccionado'}": toca en el mapa su nueva posición exacta o arrastra la etiqueta.`
-                          : mapMode === 'relocate_municipality'
-                            ? `Reubicando etiqueta del Municipio ${relocatingMuni?.nombre ?? 'seleccionado'}: toca en el mapa donde deseas colocar la etiqueta.`
-                            : mapMode === 'mark_patrol'
-                              ? 'Toca cualquier punto del mapa para registrar un sector patrullado, lo observado y adjuntar foto del sitio.'
+              : mapMode === 'mark_drone'
+                ? 'Modo Vuelo No Tripulado (Dron / VANT): toca el punto del mapa sobrevolado para registrar telemetría aérea y cargar videos o fotos.'
+                : mapMode === 'relocate_any'
+                  ? 'Modo Reubicar Etiquetas activo: toca cualquier etiqueta de las capas activas para seleccionarla y luego toca su nueva posición, o arrástrala directamente a su ubicación correcta.'
+                  : mapMode === 'relocate_incident'
+                    ? `Reubicando novedad "${relocatingIncident?.titulo ?? 'seleccionada'}": toca en el mapa el punto exacto donde ocurrió el hecho o arrastra la etiqueta.`
+                    : mapMode === 'relocate_cuadrante'
+                      ? `Reubicando Cuadrante ${relocatingCuadrante ? `${relocatingCuadrante.codigo} (${relocatingCuadrante.nombre})` : 'seleccionado'}: toca en el mapa su nueva ubicación exacta o arrastra la etiqueta.`
+                      : mapMode === 'relocate_friendly'
+                        ? `Reubicando organismo ${relocatingFriendly ? `${AGENCY_SHORT_LABELS[relocatingFriendly.organismo]} — ${relocatingFriendly.nombre}` : 'seleccionado'}: toca en el mapa su nueva ubicación exacta o arrastra la etiqueta.`
+                        : mapMode === 'relocate_gang'
+                          ? `Reubicando zona de amenaza "${relocatingGang?.nombre ?? 'seleccionada'}": toca en el mapa su nuevo foco o arrastra la etiqueta.`
+                          : mapMode === 'relocate_patrol'
+                            ? `Reubicando punto patrullado "${relocatingPatrol?.titulo ?? 'seleccionado'}": toca en el mapa su nueva posición exacta o arrastra la etiqueta.`
+                            : mapMode === 'relocate_municipality'
+                              ? `Reubicando etiqueta del Municipio ${relocatingMuni?.nombre ?? 'seleccionado'}: toca en el mapa donde deseas colocar la etiqueta.`
+                              : mapMode === 'mark_patrol'
+                                ? 'Toca cualquier punto del mapa para registrar un sector patrullado, lo observado y adjuntar fotos o videos del sitio.'
                               : mapMode === 'create_unit'
                                 ? 'Toca el punto exacto del mapa donde deseas crear la nueva Estación Policial o PAC de Polifalcón / SSC Falcón.'
                                 : mapMode === 'create_cuadrante'
@@ -2109,12 +2208,12 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   position={labelPos}
                   zIndex={isRelocatingThis ? 86 : 5}
                   clickable={!isSpecificRelocate || isRelocatingThis}
-                  draggable={canOperate && (mapMode === 'relocate_any' || isRelocatingThis)}
+                  draggable={canManageMapEntities && (mapMode === 'relocate_any' || isRelocatingThis)}
                   onDragEnd={(coords) =>
                     handleSaveMuniLabelCoords(muni.id, clampTrujilloCoords(coords.lat, coords.lng))
                   }
                   onClick={() => {
-                    if (mapMode === 'relocate_any' && canOperate) {
+                    if (mapMode === 'relocate_any' && canManageMapEntities) {
                       setRelocatingMuni(muni);
                       onMapModeChange('relocate_municipality');
                       return;
@@ -2127,7 +2226,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     className={`select-none inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-950/80 backdrop-blur-[1px] border text-[9px] font-semibold tracking-wide text-slate-100/95 shadow whitespace-nowrap transition-transform ${
                       isRelocatingThis
                         ? 'ring-2 ring-fuchsia-400 scale-110 animate-pulse'
-                        : mapMode === 'relocate_any'
+                        : mapMode === 'relocate_any' && canManageMapEntities
                           ? 'ring-1 ring-fuchsia-400/70 hover:scale-105 cursor-move'
                           : 'hover:scale-105'
                     }`}
@@ -2147,29 +2246,31 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             })}
 
           <IncidentHeatmapOverlay
-            incidents={heatmapIncidents}
-            visible={layers.heatmap}
+            incidents={isRestrictedOperator ? [] : heatmapIncidents}
+            visible={!isRestrictedOperator && layers.heatmap}
             radiusScale={heatmapRadiusScale}
-            recentBurst={recentHeatmapBurst}
+            recentBurst={isRestrictedOperator ? null : recentHeatmapBurst}
           />
 
           <TacticalCirclesOverlay
-            incidents={incidents}
+            incidents={isRestrictedOperator ? [] : incidents}
             gangZones={gangZones}
             liveLocations={activeLiveLocations}
-            deviations={commissionDeviations}
+            deviations={isRestrictedOperator ? [] : commissionDeviations}
             cuadrantes={cuadrantes}
-            selectedCommissionId={selectedCommissionId}
-            showCrimeZones={layers.crimeZones}
+            dronePatrols={patrolPoints.filter((p) => p.modalidad === 'aereo_dron')}
+            selectedCommissionId={isRestrictedOperator ? null : selectedCommissionId}
+            showCrimeZones={!isRestrictedOperator && layers.crimeZones}
             showGangZones={layers.gangZones}
             showLiveUsers={layers.liveUsers}
-            showSectorGeofence={layers.sectorGeofence}
+            showSectorGeofence={!isRestrictedOperator && layers.sectorGeofence}
             showCuadrantesPaz={layers.cuadrantesPaz}
+            showDroneCoverage={layers.dronePatrols || layers.patrolPoints}
           />
 
           <CommissionTrailOverlay
-            commission={selectedCommission}
-            visible={layers.commissions}
+            commission={isRestrictedOperator ? null : selectedCommission}
+            visible={!isRestrictedOperator && layers.commissions}
           />
 
           <RoutePolylineOverlay
@@ -2240,7 +2341,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 .replace(/^Sede\s+/i, '')
                 .slice(0, 24);
               const canRelocateUnit =
-                canOperate &&
+                canManageMapEntities &&
                 Boolean(onMapClickForRelocateUnit) &&
                 (unit.nivel !== 'comando_zona' || isCommandAdmin) &&
                 (isCommandAdmin || canModerateIntelligence || unit.ownerId === currentUserUid);
@@ -2329,7 +2430,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               const grp = getFriendlyAgencyGroup(force.organismo);
               const zIdx = grp === 'fanb' ? 24 : grp === 'salud' || grp === 'emergencias' ? 22 : 21;
               const canRelocateForce =
-                canOperate &&
+                canManageMapEntities &&
                 Boolean(onMapClickForRelocateFriendly) &&
                 (isCommandAdmin || canModerateIntelligence || force.ownerId === currentUserUid);
               const isRelocatingThis =
@@ -2385,7 +2486,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               .filter((z) => z.activa)
               .map((zone) => {
                 const canRelocateGang =
-                  canOperate &&
+                  canManageMapEntities &&
                   Boolean(onMapClickForRelocateGang) &&
                   (isCommandAdmin || canModerateIntelligence || zone.ownerId === currentUserUid);
                 const isRelocatingThis =
@@ -2434,67 +2535,88 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 );
               })}
 
-          {/* Patrolled Checkpoints Markers */}
-          {layers.patrolPoints &&
-            patrolPoints.map((pt) => {
-              const styleClass =
-                pt.condicionSector === 'riesgo_alto' ||
-                pt.condicionSector === 'presencia_irregular'
-                  ? 'bg-rose-950/95 border-rose-400 text-rose-100'
-                  : pt.condicionSector === 'actividad_sospechosa' ||
-                      pt.condicionSector === 'via_obstruida'
-                    ? 'bg-amber-950/95 border-amber-400 text-amber-100'
-                    : 'bg-teal-950/95 border-teal-400 text-teal-100';
-              const canRelocatePatrol =
-                canOperate &&
-                Boolean(onMapClickForRelocatePatrol) &&
-                (isCommandAdmin || canModerateIntelligence || pt.ownerId === currentUserUid);
-              const isRelocatingThis =
-                mapMode === 'relocate_patrol' && relocatingPatrol?.id === pt.id;
-              const isSpecificRelocate =
-                mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
+          {/* Patrolled Checkpoints & Unmanned Drone (VANT) Flight Markers */}
+          {(layers.patrolPoints || layers.dronePatrols) &&
+            patrolPoints
+              .filter((pt) => {
+                const isDronePt = pt.modalidad === 'aereo_dron';
+                return isDronePt
+                  ? layers.dronePatrols || layers.patrolPoints
+                  : layers.patrolPoints;
+              })
+              .map((pt) => {
+                const isDronePt = pt.modalidad === 'aereo_dron';
+                const styleClass = isDronePt
+                  ? 'bg-violet-950/95 border-violet-400 text-violet-100'
+                  : pt.condicionSector === 'riesgo_alto' ||
+                      pt.condicionSector === 'presencia_irregular'
+                    ? 'bg-rose-950/95 border-rose-400 text-rose-100'
+                    : pt.condicionSector === 'actividad_sospechosa' ||
+                        pt.condicionSector === 'via_obstruida'
+                      ? 'bg-amber-950/95 border-amber-400 text-amber-100'
+                      : 'bg-teal-950/95 border-teal-400 text-teal-100';
+                const canRelocatePatrol =
+                  canOperate &&
+                  Boolean(onMapClickForRelocatePatrol) &&
+                  (isCommandAdmin || canModerateIntelligence || pt.ownerId === currentUserUid);
+                const isRelocatingThis =
+                  mapMode === 'relocate_patrol' && relocatingPatrol?.id === pt.id;
+                const isSpecificRelocate =
+                  mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
 
-              return (
-                <LeafletMarker
-                  key={pt.id}
-                  position={{ lat: pt.lat, lng: pt.lng }}
-                  zIndex={isRelocatingThis ? 89 : 30}
-                  clickable={!isSpecificRelocate || isRelocatingThis}
-                  draggable={canRelocatePatrol && (mapMode === 'relocate_any' || isRelocatingThis)}
-                  onDragEnd={(coords) =>
-                    onMapClickForRelocatePatrol?.(clampTrujilloCoords(coords.lat, coords.lng), pt)
-                  }
-                  onClick={() => {
-                    if (
-                      mapMode === 'relocate_any' &&
-                      canRelocatePatrol &&
-                      onStartRelocatePatrolPoint
-                    ) {
-                      onStartRelocatePatrolPoint(pt);
-                      return;
+                return (
+                  <LeafletMarker
+                    key={pt.id}
+                    position={{ lat: pt.lat, lng: pt.lng }}
+                    zIndex={isRelocatingThis ? 89 : isDronePt ? 34 : 30}
+                    clickable={!isSpecificRelocate || isRelocatingThis}
+                    draggable={canRelocatePatrol && (mapMode === 'relocate_any' || isRelocatingThis)}
+                    onDragEnd={(coords) =>
+                      onMapClickForRelocatePatrol?.(clampTrujilloCoords(coords.lat, coords.lng), pt)
                     }
-                    setActivePopup({ kind: 'patrol', item: pt });
-                  }}
-                  title={`Punto Patrullado: ${pt.titulo}`}
-                >
-                  <div
-                    className={`flex items-center gap-1 px-2 py-1 rounded-md border shadow-md hover:scale-105 transition-transform ${styleClass} ${
-                      isRelocatingThis
-                        ? 'ring-4 ring-teal-300 scale-110 animate-pulse'
-                        : mapMode === 'relocate_any' && canRelocatePatrol
-                          ? 'ring-1 ring-fuchsia-400/80 cursor-move'
-                          : ''
-                    }`}
+                    onClick={() => {
+                      if (
+                        mapMode === 'relocate_any' &&
+                        canRelocatePatrol &&
+                        onStartRelocatePatrolPoint
+                      ) {
+                        onStartRelocatePatrolPoint(pt);
+                        return;
+                      }
+                      setActivePopup({ kind: 'patrol', item: pt });
+                    }}
+                    title={
+                      isDronePt
+                        ? `Vuelo Dron (VANT): ${pt.titulo}`
+                        : `Punto Patrullado: ${pt.titulo}`
+                    }
                   >
-                    <ClipboardCheck className="w-3 h-3 shrink-0" />
-                    <span className="text-[10px] font-semibold whitespace-nowrap max-w-[110px] truncate">
-                      {pt.sector || pt.titulo}
-                    </span>
-                    {pt.fotoDataUrl && <Camera className="w-2.5 h-2.5 shrink-0 opacity-90" />}
-                  </div>
-                </LeafletMarker>
-              );
-            })}
+                    <div
+                      className={`flex items-center gap-1 px-2 py-1 rounded-md border shadow-md hover:scale-105 transition-transform ${styleClass} ${
+                        isRelocatingThis
+                          ? 'ring-4 ring-violet-300 scale-110 animate-pulse'
+                          : mapMode === 'relocate_any' && canRelocatePatrol
+                            ? 'ring-1 ring-fuchsia-400/80 cursor-move'
+                            : ''
+                      }`}
+                    >
+                      {isDronePt ? (
+                        <DroneIcon className="w-3.5 h-3.5 shrink-0 text-violet-300" />
+                      ) : (
+                        <ClipboardCheck className="w-3 h-3 shrink-0" />
+                      )}
+                      <span className="text-[10px] font-semibold whitespace-nowrap max-w-[115px] truncate">
+                        {isDronePt ? `DRON · ${pt.sector || pt.titulo}` : pt.sector || pt.titulo}
+                      </span>
+                      {pt.hasVideo ? (
+                        <Video className="w-2.5 h-2.5 shrink-0 text-fuchsia-300" />
+                      ) : pt.fotoDataUrl || (pt.mediaCount ?? 0) > 0 ? (
+                        <Camera className="w-2.5 h-2.5 shrink-0 opacity-90" />
+                      ) : null}
+                    </div>
+                  </LeafletMarker>
+                );
+              })}
 
           {/* Cuadrantes de Paz del Estado Falcón */}
           {layers.cuadrantesPaz &&
@@ -2502,7 +2624,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               const st = CUADRANTE_TYPE_STYLES[q.tipo];
               const patrolsInQ = patrolPoints.filter((p) => p.cuadrantePaz === q.codigo).length;
               const canRelocateCuad =
-                canOperate &&
+                canManageMapEntities &&
                 Boolean(onMapClickForRelocateCuadrante) &&
                 (isCommandAdmin || canModerateIntelligence);
               const isRelocatingThis =
@@ -2553,7 +2675,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             })}
 
           {/* Crime Map Incident Markers */}
-          {layers.incidents &&
+          {!isRestrictedOperator && layers.incidents &&
             incidents.map((inc) => {
               const isCrit = inc.severidad === 'critica' || inc.severidad === 'alta';
               const isEnv = isEnvironmentalIncidentType(inc.tipo);
@@ -2648,7 +2770,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             })}
 
           {/* Assigned Sector Center Anchors for Deviated or Selected Commissions */}
-          {layers.sectorGeofence &&
+          {!isRestrictedOperator && layers.sectorGeofence &&
             commissionDeviations
               .filter((d) => d.isDeviated || d.commission.id === selectedCommissionId)
               .map((dev) => (
@@ -2680,11 +2802,12 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               ))}
 
           {/* Simultaneous Active Military/Police Commissions */}
-          {layers.commissions &&
+          {!isRestrictedOperator && layers.commissions &&
             commissions.map((comm) => {
               const isSelected = comm.id === selectedCommissionId;
               const isSos = comm.alertaApoyo || comm.estado === 'apoyo_requerido';
               const isLacustre = comm.modalidad === 'lacustre';
+              const isDroneComm = comm.modalidad === 'aereo_dron';
               const isDone = comm.estado === 'finalizada';
               const deviation = deviationByCommissionId.get(comm.id);
               const isDeviated = Boolean(layers.sectorGeofence && deviation?.isDeviated);
@@ -2702,9 +2825,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   ? 'bg-orange-600 border-amber-200 text-white ring-4 ring-orange-500/65'
                   : isDone
                     ? 'bg-slate-800/90 border-slate-500 text-slate-300'
-                    : isLacustre
-                      ? 'bg-sky-600 border-sky-100 text-white'
-                      : 'bg-emerald-600 border-emerald-100 text-white';
+                    : isDroneComm
+                      ? 'bg-violet-700 border-violet-200 text-white'
+                      : isLacustre
+                        ? 'bg-sky-600 border-sky-100 text-white'
+                        : 'bg-emerald-600 border-emerald-100 text-white';
 
               return (
                 <LeafletMarker
@@ -2753,6 +2878,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     >
                       {isSos || isDeviated ? (
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      ) : isDroneComm ? (
+                        <DroneIcon className="w-3.5 h-3.5 shrink-0" />
                       ) : isLacustre ? (
                         <Anchor className="w-3.5 h-3.5 shrink-0" />
                       ) : (
@@ -2804,6 +2931,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
           {/* Interactive Popup for Selected Map Entity */}
           {activePopup &&
+            (!isRestrictedOperator ||
+              (activePopup.kind !== 'commission' && activePopup.kind !== 'incident')) &&
             Number.isFinite(activePopup.item.lat) &&
             Number.isFinite(activePopup.item.lng) && (
             <SafeLeafletPopup
@@ -2825,7 +2954,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         {activePopup.item.codigo} — {activePopup.item.nombre}
                       </div>
                       <div className="text-slate-600">
-                        {activePopup.item.modalidad === 'lacustre' ? 'Marítima / Costera' : 'Vía Terrestre'} ·{' '}
+                        {OPERATION_MODE_LABELS[activePopup.item.modalidad]} ·{' '}
                         {COMMISSION_STATUS_LABELS[activePopup.item.estado]}
                       </div>
                       <div>
@@ -3003,7 +3132,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           <RouteIcon className="w-3 h-3" />
                           Ruta
                         </button>
-                        {canOperate && onDeployCommissionAtUnit && (
+                        {canManageMapEntities && onDeployCommissionAtUnit && (
                           <button
                             type="button"
                             onClick={() => {
@@ -3016,7 +3145,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                             Desplegar Aquí
                           </button>
                         )}
-                        {canOperate &&
+                        {canManageMapEntities &&
                           onStartRelocateZoneUnit &&
                           (isCommandAdmin ||
                             canModerateIntelligence ||
@@ -3035,7 +3164,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                               Reubicar
                             </button>
                           )}
-                        {canOperate &&
+                        {canManageMapEntities &&
                           onEditZoneUnit &&
                           (isCommandAdmin ||
                             canModerateIntelligence ||
@@ -3054,7 +3183,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                               Editar
                             </button>
                           )}
-                        {onDeleteZoneUnit &&
+                        {!isRestrictedOperator &&
+                          onDeleteZoneUnit &&
                           !u.id.startsWith('cz23_ref_') &&
                           !u.id.startsWith('ssc_falcon_ref_') &&
                           u.nivel !== 'comando_zona' &&
@@ -3161,11 +3291,17 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         {q.radioKm} km
                       </div>
                       <div className="flex items-center gap-2 text-[11px] font-semibold pt-0.5">
-                        <span className="text-teal-700">{patrolsCount} patrullajes</span>
-                        <span>·</span>
-                        <span className="text-emerald-700">{assignedComms.length} comisiones</span>
-                        <span>·</span>
-                        <span className="text-amber-700">{incidentsCount} novedades</span>
+                        <span className="text-teal-700">
+                          {patrolsCount} {isRestrictedOperator ? 'mis patrullajes' : 'patrullajes'}
+                        </span>
+                        {!isRestrictedOperator && (
+                          <>
+                            <span>·</span>
+                            <span className="text-emerald-700">{assignedComms.length} comisiones</span>
+                            <span>·</span>
+                            <span className="text-amber-700">{incidentsCount} novedades</span>
+                          </>
+                        )}
                       </div>
                       <div className="pt-1.5 flex items-center gap-1.5 flex-wrap">
                         {canOperate && (
@@ -3238,7 +3374,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           <RouteIcon className="w-3 h-3" />
                           Ruta
                         </button>
-                        {(isCommandAdmin || canModerateIntelligence) &&
+                        {!isRestrictedOperator &&
+                          (isCommandAdmin || canModerateIntelligence) &&
                           onStartRelocateCuadrante && (
                             <button
                               type="button"
@@ -3252,19 +3389,21 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                               Reubicar
                             </button>
                           )}
-                        {(isCommandAdmin || canModerateIntelligence) && onEditCuadrante && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActivePopup(null);
-                              onEditCuadrante(q);
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-1 bg-amber-600 text-white font-semibold rounded hover:bg-amber-700 cursor-pointer"
-                          >
-                            <Edit3 className="w-3 h-3" />
-                            Editar
-                          </button>
-                        )}
+                        {!isRestrictedOperator &&
+                          (isCommandAdmin || canModerateIntelligence) &&
+                          onEditCuadrante && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActivePopup(null);
+                                onEditCuadrante(q);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 bg-amber-600 text-white font-semibold rounded hover:bg-amber-700 cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              Editar
+                            </button>
+                          )}
                       </div>
                     </>
                   );
@@ -3274,17 +3413,60 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   const pt =
                     patrolPoints.find((item) => item.id === activePopup.item.id) ??
                     activePopup.item;
+                  const isDronePt = pt.modalidad === 'aereo_dron';
+                  const hasMediaAttachments =
+                    (pt.mediaCount ?? 0) > 0 || Boolean(pt.hasVideo) || Boolean(pt.fotoDataUrl);
                   const canEditThisPatrol =
                     isCommandAdmin ||
                     canModerateIntelligence ||
                     (canOperate && pt.ownerId === currentUserUid);
                   return (
                     <>
-                      <div className="font-bold text-sm text-teal-950">{pt.titulo}</div>
-                      <div className="text-teal-800 font-semibold">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                            isDronePt
+                              ? 'bg-violet-700 text-white'
+                              : 'bg-teal-700 text-white'
+                          }`}
+                        >
+                          {isDronePt ? (
+                            <DroneIcon className="w-3 h-3" />
+                          ) : (
+                            <ClipboardCheck className="w-3 h-3" />
+                          )}
+                          {OPERATION_MODE_LABELS[pt.modalidad]}
+                        </span>
+                        {pt.hasVideo && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-fuchsia-700 text-white">
+                            <Video className="w-2.5 h-2.5" />
+                            Video
+                          </span>
+                        )}
+                      </div>
+                      <div className={`font-bold text-sm ${isDronePt ? 'text-violet-950' : 'text-teal-950'}`}>
+                        {pt.titulo}
+                      </div>
+                      <div className={`${isDronePt ? 'text-violet-800' : 'text-teal-800'} font-semibold`}>
                         {PATROL_CONDITION_LABELS[pt.condicionSector]}
                         {pt.cuadrantePaz ? ` · ${pt.cuadrantePaz}` : ''}
                       </div>
+                      {isDronePt && (pt.dronModelo || pt.dronAltitudM || pt.dronDuracionMin) && (
+                        <div className="rounded bg-violet-50 border border-violet-200 px-2 py-1 text-[11px] text-violet-950 space-y-0.5">
+                          {pt.dronModelo && (
+                            <div className="font-semibold">
+                              VANT: {pt.dronModelo}
+                              {pt.dronSerial ? ` (${pt.dronSerial})` : ''}
+                            </div>
+                          )}
+                          <div className="font-mono text-[10px] text-violet-800">
+                            {pt.dronAltitudM ? `Alt: ${pt.dronAltitudM} m` : ''}
+                            {pt.dronAltitudM && pt.dronDuracionMin ? ' · ' : ''}
+                            {pt.dronDuracionMin ? `Vuelo: ${pt.dronDuracionMin} min` : ''}
+                            {pt.dronRadioCoberturaM ? ` · Barrido: ${pt.dronRadioCoberturaM} m` : ''}
+                          </div>
+                        </div>
+                      )}
                       <div className="text-slate-700">{pt.caracteristicasVistas}</div>
                       <div className="text-[11px] text-slate-600">
                         Flujo: {TRAFFIC_FLOW_LABELS[pt.flujoVehicular]} · Luz:{' '}
@@ -3296,55 +3478,87 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       <div className="font-mono text-[10px] text-slate-600">
                         {formatCoords(pt.lat, pt.lng)}
                       </div>
-                      {canEditThisPatrol && (onEditPatrolPoint || onStartRelocatePatrolPoint) && (
-                        <div className="pt-1 flex items-center gap-1.5 flex-wrap">
-                          {onStartRelocatePatrolPoint && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActivePopup(null);
-                                onStartRelocatePatrolPoint(pt);
-                              }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] bg-indigo-700 text-white font-semibold rounded hover:bg-indigo-800 cursor-pointer"
-                            >
-                              <Crosshair className="w-3 h-3" />
-                              Reubicar
-                            </button>
-                          )}
-                          {onEditPatrolPoint && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActivePopup(null);
-                                onEditPatrolPoint(pt);
-                              }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] bg-teal-700 text-white font-semibold rounded hover:bg-teal-800 cursor-pointer"
-                            >
-                              <Edit3 className="w-3 h-3" />
-                              Editar Patrullaje
-                            </button>
-                          )}
-                        </div>
-                      )}
+                      <div className="pt-1 flex items-center gap-1.5 flex-wrap">
+                        {hasMediaAttachments && onOpenPatrolMedia && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActivePopup(null);
+                              onOpenPatrolMedia(pt);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] bg-violet-700 text-white font-semibold rounded hover:bg-violet-800 cursor-pointer"
+                          >
+                            {pt.hasVideo ? (
+                              <Video className="w-3 h-3" />
+                            ) : (
+                              <Camera className="w-3 h-3" />
+                            )}
+                            {pt.hasVideo
+                              ? `Ver Video / Fotos${(pt.mediaCount ?? 0) > 0 ? ` (${pt.mediaCount})` : ''}`
+                              : `Ver Galería${(pt.mediaCount ?? 0) > 1 ? ` (${pt.mediaCount})` : ''}`}
+                          </button>
+                        )}
+                        {canEditThisPatrol && onStartRelocatePatrolPoint && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActivePopup(null);
+                              onStartRelocatePatrolPoint(pt);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] bg-indigo-700 text-white font-semibold rounded hover:bg-indigo-800 cursor-pointer"
+                          >
+                            <Crosshair className="w-3 h-3" />
+                            Reubicar
+                          </button>
+                        )}
+                        {canEditThisPatrol && onEditPatrolPoint && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActivePopup(null);
+                              onEditPatrolPoint(pt);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] bg-teal-700 text-white font-semibold rounded hover:bg-teal-800 cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            Editar
+                          </button>
+                        )}
+                      </div>
                       {pt.fotoDataUrl && (
                         <button
                           type="button"
-                          onClick={() =>
-                            setLightboxPhoto({
-                              src: pt.fotoDataUrl,
-                              title: `Punto Patrullado: ${pt.titulo}`,
-                              coords: pt.fotoCoordenadas || formatCoords(pt.lat, pt.lng),
-                            })
-                          }
-                          className="block w-full pt-1 cursor-pointer group"
+                          onClick={() => {
+                            if (onOpenPatrolMedia && ((pt.mediaCount ?? 0) > 0 || pt.hasVideo)) {
+                              setActivePopup(null);
+                              onOpenPatrolMedia(pt);
+                            } else {
+                              setLightboxPhoto({
+                                src: pt.fotoDataUrl,
+                                title: `${isDronePt ? 'Vuelo Dron' : 'Punto Patrullado'}: ${pt.titulo}`,
+                                coords: pt.fotoCoordenadas || formatCoords(pt.lat, pt.lng),
+                              });
+                            }
+                          }}
+                          className="block w-full pt-1 cursor-pointer group text-left"
                         >
-                          <img
-                            src={pt.fotoDataUrl}
-                            alt={pt.titulo}
-                            className="w-full h-32 object-cover rounded border border-slate-300 group-hover:opacity-90"
-                          />
+                          <div className="relative">
+                            <img
+                              src={pt.fotoDataUrl}
+                              alt={pt.titulo}
+                              className="w-full h-32 object-cover rounded border border-slate-300 group-hover:opacity-90"
+                            />
+                            {pt.hasVideo && (
+                              <span className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-700/95 text-white text-[10px] font-bold shadow">
+                                <Video className="w-3 h-3" />
+                                Video adjunto
+                              </span>
+                            )}
+                          </div>
                           <span className="text-[10px] text-teal-700 font-semibold">
-                            Toca para ampliar fotografía georreferenciada
+                            {pt.hasVideo || (pt.mediaCount ?? 0) > 1
+                              ? 'Toca para reproducir video y ver galería completa'
+                              : 'Toca para ampliar fotografía georreferenciada'}
                           </span>
                         </button>
                       )}
@@ -3608,7 +3822,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       {activePopup.item.recomendacionTactica}
                     </div>
                     {(onEditGangZone || onStartRelocateGangZone) &&
-                      canOperate &&
+                      canManageMapEntities &&
                       (isCommandAdmin ||
                         canModerateIntelligence ||
                         activePopup.item.ownerId === currentUserUid) && (
@@ -3695,7 +3909,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           Ruta
                         </button>
                         {onStartRelocateFriendlyForce &&
-                          canOperate &&
+                          canManageMapEntities &&
                           (isCommandAdmin ||
                             canModerateIntelligence ||
                             activePopup.item.ownerId === currentUserUid) && (
@@ -3715,7 +3929,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           </button>
                         )}
                         {onEditFriendlyForce &&
-                          canOperate &&
+                          canManageMapEntities &&
                           (isCommandAdmin ||
                             canModerateIntelligence ||
                             activePopup.item.ownerId === currentUserUid) && (
@@ -3779,27 +3993,35 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         <span className="font-semibold">Eje Polifalcón:</span>{' '}
                         <span className="font-bold">{destMeta.shortLabel}</span> ({destMeta.nombreCompleto})
                       </div>
-                      <div className="grid grid-cols-3 gap-1.5 pt-1 text-center">
+                      <div
+                        className={`grid gap-1.5 pt-1 text-center ${
+                          isRestrictedOperator ? 'grid-cols-1' : 'grid-cols-3'
+                        }`}
+                      >
                         <div className="bg-slate-100 rounded px-1.5 py-1">
                           <div className="font-mono font-bold text-slate-900">
                             {muniUnits.length}
                           </div>
                           <div className="text-[9px] text-slate-600">Unid. Pol.</div>
                         </div>
-                        <div className="bg-slate-100 rounded px-1.5 py-1">
-                          <div className="font-mono font-bold text-emerald-700">
-                            {muniComms.length}
-                          </div>
-                          <div className="text-[9px] text-slate-600">Comis. Reg.</div>
-                        </div>
-                        <div className="bg-slate-100 rounded px-1.5 py-1">
-                          <div className="font-mono font-bold text-amber-700">
-                            {muniIncidents.length}
-                          </div>
-                          <div className="text-[9px] text-slate-600">Novedades</div>
-                        </div>
+                        {!isRestrictedOperator && (
+                          <>
+                            <div className="bg-slate-100 rounded px-1.5 py-1">
+                              <div className="font-mono font-bold text-emerald-700">
+                                {muniComms.length}
+                              </div>
+                              <div className="text-[9px] text-slate-600">Comis. Reg.</div>
+                            </div>
+                            <div className="bg-slate-100 rounded px-1.5 py-1">
+                              <div className="font-mono font-bold text-amber-700">
+                                {muniIncidents.length}
+                              </div>
+                              <div className="text-[9px] text-slate-600">Novedades</div>
+                            </div>
+                          </>
+                        )}
                       </div>
-                      {activeOvsReport && (() => {
+                      {!isRestrictedOperator && activeOvsReport && (() => {
                         const ovsRow = ovsByMuniId.get(muni.id);
                         if (!ovsRow) return null;
                         return (
@@ -3835,7 +4057,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           <Crosshair className="w-3 h-3" />
                           Enfocar Municipio
                         </button>
-                        {canOperate && (
+                        {canManageMapEntities && (
                           <button
                             type="button"
                             onClick={() => {
@@ -3849,7 +4071,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                             Reubicar Etiqueta
                           </button>
                         )}
-                        {canOperate && muniLabelCoords[muni.id] && (
+                        {canManageMapEntities && muniLabelCoords[muni.id] && (
                           <button
                             type="button"
                             onClick={() => {
@@ -3969,8 +4191,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             onChangeTravelMode={setTravelMode}
             onClearRoute={handleClearRoute}
             onSwapEndpoints={handleSwapEndpoints}
-            commissions={commissions}
-            selectedCommission={selectedCommission}
+            commissions={isRestrictedOperator ? [] : commissions}
+            selectedCommission={isRestrictedOperator ? null : selectedCommission}
             myLiveCoords={myLiveCoords}
             canOperate={canOperate}
             onMarkIncidentAtPlace={onMapClickForIncident}
@@ -3979,7 +4201,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         </LeafletMap>
 
         {/* Live 24h Incidents Window Indicator */}
-        {liveIncidentsWindowHours &&
+        {!isRestrictedOperator &&
+          liveIncidentsWindowHours &&
           layers.incidents &&
           !searchPanelOpen &&
           !(layers.sectorGeofence && deviatedCommissions.length > 0) && (
@@ -4005,7 +4228,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           )}
 
         {/* Floating Visual Alert Card for Sector Deviation */}
-        {layers.sectorGeofence && deviatedCommissions.length > 0 && (
+        {!isRestrictedOperator && layers.sectorGeofence && deviatedCommissions.length > 0 && (
           <div className="absolute top-3 left-3 z-20 max-w-sm bg-[#1A1008]/95 backdrop-blur-sm border border-orange-500/80 rounded-md shadow-2xl overflow-hidden pointer-events-auto">
             <div className="px-3 py-2 bg-orange-950/90 border-b border-orange-500/40 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-[11px] font-bold text-orange-200">
@@ -4140,50 +4363,73 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" />
-                Terrestre
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-sky-500 inline-block" />
-                Marítima / Costera
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-orange-500 inline-block" />
-                Desvío (&gt;{patrolRadiusKm} km)
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 inline-block" />
-                Usuario GPS
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-teal-500 inline-block" />
-                Cuadrantes / Patrullaje
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-red-500 inline-block" />
-                Manifestación / Cierre
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block" />
-                Seguridad Vial
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-600 inline-block" />
-                Homicidio / Grave
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-500/80 inline-block" />
-                Seguridad Ciudadana
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-lime-400 inline-block" />
-                Ambiental
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-red-600 inline-block" />
-                SOS
-              </span>
+              {isRestrictedOperator ? (
+                <>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 inline-block" />
+                    Mi GPS
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-teal-500 inline-block" />
+                    Cuadrantes / Patrullaje
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-violet-500 inline-block" />
+                    Vuelo Dron (VANT)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-red-600 inline-block" />
+                    GEDO / Bandas
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" />
+                    Terrestre
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-sky-500 inline-block" />
+                    Marítima / Costera
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-orange-500 inline-block" />
+                    Desvío (&gt;{patrolRadiusKm} km)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 inline-block" />
+                    Usuario GPS
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-teal-500 inline-block" />
+                    Cuadrantes / Patrullaje
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-red-500 inline-block" />
+                    Manifestación / Cierre
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block" />
+                    Seguridad Vial
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-rose-600 inline-block" />
+                    Homicidio / Grave
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500/80 inline-block" />
+                    Seguridad Ciudadana
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-lime-400 inline-block" />
+                    Ambiental
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-red-600 inline-block" />
+                    SOS
+                  </span>
+                </>
+              )}
             </div>
             {layers.boundaries && (
               <div className="pt-1 border-t border-slate-800 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-300">
@@ -4337,7 +4583,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 </span>
               </div>
             )}
-            {layers.heatmap && (
+            {!isRestrictedOperator && layers.heatmap && (
               <div className="pt-1 border-t border-slate-800 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-300">
                 <span className="text-orange-300 font-semibold">Mapa de Calor (Densidad):</span>
                 <span className="inline-flex items-center gap-1.5">
@@ -4357,7 +4603,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         )}
 
         {/* Compact Floating Thermal Scale & Time Range Control */}
-        {layers.heatmap && (
+        {!isRestrictedOperator && layers.heatmap && (
           <div className="absolute bottom-3 right-3 z-20 bg-[#0B1117]/94 backdrop-blur-sm border border-orange-500/45 rounded-md px-3 py-2 text-[11px] text-slate-200 space-y-1.5 pointer-events-auto shadow-xl max-w-[92%]">
             <div className="flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-1.5 font-semibold text-orange-300">
@@ -4424,17 +4670,19 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       onClick={() => setMobileFabOpen(false)}
                     />
                     <div className="flex flex-col items-end gap-2 animate-sheet-up">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMobileFabOpen(false);
-                          onMapModeChange('relocate_any');
-                        }}
-                        className="min-h-[44px] inline-flex items-center gap-2.5 pl-3.5 pr-4 py-2 rounded-2xl bg-[#101824]/95 border border-fuchsia-500/70 text-fuchsia-100 text-xs font-semibold shadow-xl active:scale-[0.97] transition-transform cursor-pointer"
-                      >
-                        <Crosshair className="w-4 h-4 text-fuchsia-400 shrink-0" />
-                        <span>Reubicar Etiqueta</span>
-                      </button>
+                      {!isRestrictedOperator && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileFabOpen(false);
+                            onMapModeChange('relocate_any');
+                          }}
+                          className="min-h-[44px] inline-flex items-center gap-2.5 pl-3.5 pr-4 py-2 rounded-2xl bg-[#101824]/95 border border-fuchsia-500/70 text-fuchsia-100 text-xs font-semibold shadow-xl active:scale-[0.97] transition-transform cursor-pointer"
+                        >
+                          <Crosshair className="w-4 h-4 text-fuchsia-400 shrink-0" />
+                          <span>Reubicar Etiqueta</span>
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -4460,7 +4708,19 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         <span>Punto Patrullado</span>
                       </button>
 
-                      {onOpenCreateCommission && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileFabOpen(false);
+                          onMapModeChange('mark_drone');
+                        }}
+                        className="min-h-[44px] inline-flex items-center gap-2.5 pl-3.5 pr-4 py-2 rounded-2xl bg-[#101824]/95 border border-violet-500/65 text-violet-100 text-xs font-semibold shadow-xl active:scale-[0.97] transition-transform cursor-pointer"
+                      >
+                        <DroneIcon className="w-4 h-4 text-violet-300 shrink-0" />
+                        <span>Vuelo Dron (VANT)</span>
+                      </button>
+
+                      {!isRestrictedOperator && onOpenCreateCommission && (
                         <button
                           type="button"
                           onClick={() => {
@@ -4474,19 +4734,21 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         </button>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMobileFabOpen(false);
-                          onMapModeChange('create_unit');
-                        }}
-                        className="min-h-[44px] inline-flex items-center gap-2.5 pl-3.5 pr-4 py-2 rounded-2xl bg-[#101824]/95 border border-indigo-500/60 text-indigo-100 text-xs font-semibold shadow-xl active:scale-[0.97] transition-transform cursor-pointer"
-                      >
-                        <Landmark className="w-4 h-4 text-indigo-400 shrink-0" />
-                        <span>Estación / PAC</span>
-                      </button>
+                      {!isRestrictedOperator && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileFabOpen(false);
+                            onMapModeChange('create_unit');
+                          }}
+                          className="min-h-[44px] inline-flex items-center gap-2.5 pl-3.5 pr-4 py-2 rounded-2xl bg-[#101824]/95 border border-indigo-500/60 text-indigo-100 text-xs font-semibold shadow-xl active:scale-[0.97] transition-transform cursor-pointer"
+                        >
+                          <Landmark className="w-4 h-4 text-indigo-400 shrink-0" />
+                          <span>Estación / PAC</span>
+                        </button>
+                      )}
 
-                      {(isCommandAdmin || canModerateIntelligence) && (
+                      {!isRestrictedOperator && (isCommandAdmin || canModerateIntelligence) && (
                         <>
                           {onMapClickForCreateCuadrante && (
                             <button
@@ -4630,7 +4892,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               {(
                 [
                   {
-                    group: 'Territorio y Estadística',
+                    group: isRestrictedOperator ? 'Territorio' : 'Territorio y Estadística',
                     items: [
                       { key: 'boundaries', label: 'Delimitación Estado', accent: 'bg-indigo-400' },
                       { key: 'ovsChoropleth', label: 'OVS Municipal', accent: 'bg-rose-400' },
@@ -4645,12 +4907,17 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       { key: 'zoneUnits', label: 'Unid. Polifalcón', accent: 'bg-emerald-300' },
                       { key: 'cuadrantesPaz', label: 'Cuadrantes de Paz', accent: 'bg-teal-400' },
                       { key: 'patrolPoints', label: 'Puntos Patrullados', accent: 'bg-cyan-400' },
-                      { key: 'liveUsers', label: 'GPS en Vivo', accent: 'bg-sky-400' },
+                      { key: 'dronePatrols', label: 'Drones (VANT)', accent: 'bg-violet-400' },
+                      {
+                        key: 'liveUsers',
+                        label: isRestrictedOperator ? 'Mi GPS' : 'GPS en Vivo',
+                        accent: 'bg-sky-400',
+                      },
                       { key: 'sectorGeofence', label: 'Geocerca Sector', accent: 'bg-orange-300' },
                     ],
                   },
                   {
-                    group: 'Novedades, OSC y FANB',
+                    group: isRestrictedOperator ? 'OSC, FANB y GEDO' : 'Novedades, OSC y FANB',
                     items: [
                       {
                         key: 'incidents',
@@ -4665,57 +4932,65 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     ],
                   },
                 ] as const
-              ).map((section) => (
-                <div key={section.group} className="space-y-1.5">
-                  <p className="text-xs font-semibold text-slate-300">{section.group}</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {section.items.map((item) => {
-                      const active = layers[item.key];
-                      return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          onClick={() => onToggleLayer(item.key)}
-                          className={`min-h-[46px] px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-left transition-all active:scale-[0.98] cursor-pointer ${
-                            active
-                              ? 'bg-[#19283B] border-emerald-500/70 text-white shadow-sm'
-                              : 'bg-[#0B1117] border-slate-800/90 text-slate-400'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2 min-w-0">
-                            <span className={`w-2 h-2 rounded-full shrink-0 ${item.accent}`} />
-                            <span className="text-xs font-medium truncate">{item.label}</span>
-                          </span>
-                          <span
-                            className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border ${
+              ).map((section) => {
+                const visibleItems = section.items.filter(
+                  (item) => !isRestrictedOperator || !OPERATOR_HIDDEN_LAYERS.has(item.key)
+                );
+                if (visibleItems.length === 0) return null;
+                return (
+                  <div key={section.group} className="space-y-1.5">
+                    <p className="text-xs font-semibold text-slate-300">{section.group}</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {visibleItems.map((item) => {
+                        const active = layers[item.key];
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => onToggleLayer(item.key)}
+                            className={`min-h-[46px] px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-left transition-all active:scale-[0.98] cursor-pointer ${
                               active
-                                ? 'bg-emerald-600 border-emerald-400 text-white'
-                                : 'border-slate-700 bg-[#111822]'
+                                ? 'bg-[#19283B] border-emerald-500/70 text-white shadow-sm'
+                                : 'bg-[#0B1117] border-slate-800/90 text-slate-400'
                             }`}
                           >
-                            {active && <Check className="w-3.5 h-3.5" />}
-                          </span>
-                        </button>
-                      );
-                    })}
+                            <span className="flex items-center gap-2 min-w-0">
+                              <span className={`w-2 h-2 rounded-full shrink-0 ${item.accent}`} />
+                              <span className="text-xs font-medium truncate">{item.label}</span>
+                            </span>
+                            <span
+                              className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border ${
+                                active
+                                  ? 'bg-emerald-600 border-emerald-400 text-white'
+                                  : 'border-slate-700 bg-[#111822]'
+                              }`}
+                            >
+                              {active && <Check className="w-3.5 h-3.5" />}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
 
               <div className="space-y-2 pt-2 border-t border-slate-800/90">
                 <p className="text-xs font-semibold text-slate-300">Herramientas Rápidas</p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFitAllSeq((s) => s + 1);
-                      setMobileLayersOpen(false);
-                    }}
-                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0B1117] border border-slate-800 text-xs font-semibold text-slate-200 active:scale-[0.97] transition-transform cursor-pointer"
-                  >
-                    <Maximize2 className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Ver Comisiones</span>
-                  </button>
+                <div className={`grid gap-2 ${isRestrictedOperator ? 'grid-cols-1' : 'grid-cols-2'}`}>
+                  {!isRestrictedOperator && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFitAllSeq((s) => s + 1);
+                        setMobileLayersOpen(false);
+                      }}
+                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0B1117] border border-slate-800 text-xs font-semibold text-slate-200 active:scale-[0.97] transition-transform cursor-pointer"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Ver Comisiones</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -4733,7 +5008,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div
+                  className={`grid grid-cols-1 gap-2 ${
+                    isRestrictedOperator ? '' : 'sm:grid-cols-2'
+                  }`}
+                >
                   <select
                     aria-label="Ir a sector del Estado Falcón"
                     defaultValue=""
@@ -4758,27 +5037,29 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     ))}
                   </select>
 
-                  <div className="min-h-[44px] flex items-center justify-between bg-[#0B1117] border border-slate-800 rounded-xl px-3 py-2 text-xs">
-                    <span className="text-slate-400">Radio Geocerca:</span>
-                    {canConfigureStructure ? (
-                      <select
-                        aria-label="Radio permitido del sector asignado"
-                        value={patrolRadiusKm}
-                        onChange={(e) => onChangePatrolRadiusKm(Number(e.target.value))}
-                        className="bg-transparent text-orange-300 font-mono-tabular font-semibold focus:outline-none cursor-pointer"
-                      >
-                        {[2, 5, 10, 15, 20].map((km) => (
-                          <option key={km} value={km} className="bg-[#0B1117] text-white">
-                            {km} km
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <span className="text-orange-300 font-mono-tabular font-semibold">
-                        {patrolRadiusKm} km
-                      </span>
-                    )}
-                  </div>
+                  {!isRestrictedOperator && (
+                    <div className="min-h-[44px] flex items-center justify-between bg-[#0B1117] border border-slate-800 rounded-xl px-3 py-2 text-xs">
+                      <span className="text-slate-400">Radio Geocerca:</span>
+                      {canConfigureStructure ? (
+                        <select
+                          aria-label="Radio permitido del sector asignado"
+                          value={patrolRadiusKm}
+                          onChange={(e) => onChangePatrolRadiusKm(Number(e.target.value))}
+                          className="bg-transparent text-orange-300 font-mono-tabular font-semibold focus:outline-none cursor-pointer"
+                        >
+                          {[2, 5, 10, 15, 20].map((km) => (
+                            <option key={km} value={km} className="bg-[#0B1117] text-white">
+                              {km} km
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="text-orange-300 font-mono-tabular font-semibold">
+                          {patrolRadiusKm} km
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

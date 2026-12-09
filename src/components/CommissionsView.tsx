@@ -26,12 +26,14 @@ import {
   COMMISSION_OUTCOME_LABELS,
   COMMISSION_OUTCOME_STYLES,
   COMMISSION_STATUS_LABELS,
+  OPERATION_MODE_LABELS,
   getDestacamentoMeta,
   type Commission,
   type CommissionOutcomeCategory,
   type DestacamentoId,
 } from '../types/operations';
 import { formatCoords, sanitizePhoneForTel } from '../lib/geo';
+import { DroneIcon } from './DroneIcon';
 import type { CommissionInactivityInfo } from '../hooks/useCommissionInactivity';
 
 interface CommissionsViewProps {
@@ -120,7 +122,9 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
 }) => {
   const [viewTab, setViewTab] = useState<ViewTab>('activas');
   const [query, setQuery] = useState('');
-  const [modeFilter, setModeFilter] = useState<'all' | 'terrestre' | 'lacustre' | 'apoyo'>('all');
+  const [modeFilter, setModeFilter] = useState<
+    'all' | 'terrestre' | 'lacustre' | 'aereo_dron' | 'apoyo'
+  >('all');
 
   // Historical ledger filters
   const [historyStatus, setHistoryStatus] = useState<HistoryStatusFilter>('all');
@@ -155,6 +159,7 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
       }
       if (modeFilter === 'terrestre' && c.modalidad !== 'terrestre') return false;
       if (modeFilter === 'lacustre' && c.modalidad !== 'lacustre') return false;
+      if (modeFilter === 'aereo_dron' && c.modalidad !== 'aereo_dron') return false;
       if (modeFilter === 'apoyo' && !c.alertaApoyo && c.estado !== 'apoyo_requerido') return false;
 
       if (!q) return true;
@@ -259,6 +264,9 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
   const activeTerrestre = activeCommissionsAll.filter(
     (c) => c.modalidad === 'terrestre'
   ).length;
+  const activeDrone = activeCommissionsAll.filter(
+    (c) => c.modalidad === 'aereo_dron'
+  ).length;
 
   // Historical KPIs
   const totalSinNovedad = finalizedCommissionsAll.filter(
@@ -310,7 +318,7 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
       c.destacamento || 'REG-CENTRAL',
       c.compania || '',
       c.puesto || '',
-      c.modalidad === 'lacustre' ? 'Marítimo / Costero' : 'Terrestre',
+      OPERATION_MODE_LABELS[c.modalidad],
       COMMISSION_STATUS_LABELS[c.estado],
       formatTimestampShort(c.createdAt),
       c.autorizadaPor || 'SSC Falcón / Polifalcón',
@@ -433,10 +441,11 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
           <div className="bg-[#111822] border border-slate-800 rounded-md p-4">
             <div className="text-xs text-slate-400">Comisiones Activas</div>
             <div className="font-mono-tabular text-2xl font-bold text-white mt-1">
-              {activeTerrestre + activeLacustre}
+              {activeCommissionsAll.length}
             </div>
             <div className="text-[11px] text-slate-400 mt-1">
-              {activeTerrestre} Terrestres · {activeLacustre} Marítimas/Costeras
+              {activeTerrestre} Terrestres · {activeLacustre} Marítimas
+              {activeDrone > 0 ? ` · ${activeDrone} Dron` : ''}
             </div>
           </div>
           <div className="bg-[#111822] border border-slate-800 rounded-md p-4">
@@ -556,6 +565,7 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
                   { id: 'all', label: 'Todas' },
                   { id: 'terrestre', label: 'Terrestres' },
                   { id: 'lacustre', label: 'Marítimas' },
+                  { id: 'aereo_dron', label: 'Drones (VANT)' },
                   { id: 'apoyo', label: 'En Apoyo (SOS)' },
                 ] as const
               ).map((f) => (
@@ -727,15 +737,21 @@ export const CommissionsView: React.FC<CommissionsViewProps> = ({
                           <span aria-hidden="true">·</span>
                           <span
                             className={`inline-flex items-center gap-1 font-medium ${
-                              isLacustre ? 'text-sky-400' : 'text-emerald-400'
+                              comm.modalidad === 'aereo_dron'
+                                ? 'text-violet-300'
+                                : isLacustre
+                                  ? 'text-sky-400'
+                                  : 'text-emerald-400'
                             }`}
                           >
-                            {isLacustre ? (
+                            {comm.modalidad === 'aereo_dron' ? (
+                              <DroneIcon className="w-3.5 h-3.5" />
+                            ) : isLacustre ? (
                               <Anchor className="w-3.5 h-3.5" />
                             ) : (
                               <Truck className="w-3.5 h-3.5" />
                             )}
-                            {isLacustre ? 'Vía Marítima / Costera' : 'Vía Terrestre'}
+                            {OPERATION_MODE_LABELS[comm.modalidad]}
                           </span>
                           <span aria-hidden="true">·</span>
                           <span className={isSos ? 'text-red-400 font-semibold' : 'text-slate-300'}>

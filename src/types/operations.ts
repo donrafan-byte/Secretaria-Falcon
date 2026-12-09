@@ -1,7 +1,13 @@
 import type { Timestamp } from 'firebase/firestore';
 
-export type OperationMode = 'terrestre' | 'lacustre';
+export type OperationMode = 'terrestre' | 'lacustre' | 'aereo_dron';
 export type GangOperationMode = 'terrestre' | 'lacustre' | 'mixta';
+
+export const OPERATION_MODE_LABELS: Record<OperationMode, string> = {
+  terrestre: 'Terrestre',
+  lacustre: 'Marítimo / Costero',
+  aereo_dron: 'Vuelo No Tripulado (Dron)',
+};
 
 export type DestacamentoId =
   | 'SSC-FALCON'
@@ -591,6 +597,24 @@ export interface Incident {
   updatedAt?: Timestamp;
 }
 
+export type PatrolMediaKind = 'photo' | 'video';
+
+export interface PatrolMediaItem {
+  id: string;
+  ownerId: string;
+  pointId: string;
+  kind: PatrolMediaKind;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  durationSec?: number;
+  thumbnailDataUrl?: string;
+  coordenadas: string;
+  chunkCount: number;
+  caption?: string;
+  createdAt?: Timestamp;
+}
+
 export interface PatrolPoint {
   id: string;
   ownerId: string;
@@ -612,6 +636,13 @@ export interface PatrolPoint {
   lng: number;
   fotoDataUrl: string;
   fotoCoordenadas: string;
+  dronModelo?: string;
+  dronSerial?: string;
+  dronAltitudM?: number;
+  dronDuracionMin?: number;
+  dronRadioCoberturaM?: number;
+  mediaCount?: number;
+  hasVideo?: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -1543,6 +1574,15 @@ export const AGENCY_STYLES: Record<FriendlyAgency, AgencyColorStyle> = {
   },
 };
 
+export const DRONE_MODEL_PRESETS = [
+  'DJI Matrice 30T (Térmico / Zoom Óptico)',
+  'DJI Matrice 350 RTK (Largo Alcance)',
+  'DJI Mavic 3 Enterprise / Thermal',
+  'Autel EVO Max 4T (Reconocimiento Táctico)',
+  'DJI Air 3 / Mini 4 Pro (Apoyo Visual)',
+  'VANT Táctico SSC Falcón (Patrullaje Aéreo)',
+];
+
 export const VEHICLE_PRESETS: Record<OperationMode, string[]> = {
   terrestre: [
     'Radiopatrulla Polifalcón (Sedán / Pick-up 4x4)',
@@ -1557,6 +1597,7 @@ export const VEHICLE_PRESETS: Record<OperationMode, string[]> = {
     'Bote Semirrígido (RIB) de Patrullaje Marítimo',
     'Unidad de Resguardo Costero / Morrocoy–Paraguaná',
   ],
+  aereo_dron: DRONE_MODEL_PRESETS,
 };
 
 export const WEAPON_PRESETS = [
@@ -1733,7 +1774,7 @@ export const OFFICER_PRIVILEGE_DESCRIPTIONS: Record<OfficerPrivilege, string> = 
   consulta:
     'Solo lectura del mapa, comisiones, cuadrantes, bandas (GEDO) y fuerzas amigas. No puede crear, editar ni eliminar datos. Funciones de IA / Gemini ocultas y bloqueadas.',
   operador:
-    'Modo usuario estándar: registra comisiones, GPS, patrullaje, novedades, SOS, verificaciones y aporta bandas (GEDO) y fuerzas amigas compartidas. Sin acceso a eliminación, estructura ni funciones de IA / Gemini.',
+    'Permisos de carga limitados a Reporte de Novedades, Patrullaje (incl. Dron VANT) y Verificación. Solo lectura en Polifalcón, Cuadrantes de Paz, GEDOs, OSC y Fuerzas Aliadas. Sin acceso a Comando, Criminalidad, Resumen de Novedades, comisiones de otros usuarios ni edición de infraestructura.',
   supervisor:
     'Operación completa más moderación de bandas (GEDO), fuerzas amigas y registro de solicitados. Sin acceso a gestión de usuarios, privilegios ni funciones de IA / Gemini.',
   administrador:

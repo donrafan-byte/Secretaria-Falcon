@@ -27,6 +27,7 @@ import {
   getPuestosForCompania,
 } from '../data/czgnb23Structure';
 import { GeoCoordInput } from './GeoCoordInput';
+import { DroneIcon } from './DroneIcon';
 
 export type CommissionFormPayload = Omit<
   Commission,
@@ -276,6 +277,8 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
           setLng(String(lacustreSec.lng));
           setVehiculoPlaca('MAR-PF-');
         }
+      } else if (nextMode === 'aereo_dron') {
+        setVehiculoPlaca('VANT-PF-');
       }
     }
   };
@@ -642,31 +645,43 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
               </div>
             </div>
 
-            {/* Vía Terrestre o Marítima / Costera */}
-            <div className="grid grid-cols-2 gap-2.5">
+            {/* Vía Terrestre, Marítima / Costera o Vuelo No Tripulado (Dron) */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => handleModeSwitch('terrestre')}
-                className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-md border text-xs font-semibold transition-colors cursor-pointer ${
+                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-md border text-xs font-semibold transition-colors cursor-pointer ${
                   modalidad === 'terrestre'
                     ? 'bg-emerald-600/20 border-emerald-500 text-emerald-200'
                     : 'bg-[#0B1117] border-slate-800 text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <Truck className="w-4 h-4" />
-                Operación Vía Terrestre
+                <Truck className="w-4 h-4 shrink-0" />
+                Vía Terrestre
               </button>
               <button
                 type="button"
                 onClick={() => handleModeSwitch('lacustre')}
-                className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-md border text-xs font-semibold transition-colors cursor-pointer ${
+                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-md border text-xs font-semibold transition-colors cursor-pointer ${
                   modalidad === 'lacustre'
                     ? 'bg-sky-600/20 border-sky-500 text-sky-200'
                     : 'bg-[#0B1117] border-slate-800 text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <Anchor className="w-4 h-4" />
-                Operación Vía Marítima / Costera
+                <Anchor className="w-4 h-4 shrink-0" />
+                Marítima / Costera
+              </button>
+              <button
+                type="button"
+                onClick={() => handleModeSwitch('aereo_dron')}
+                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-md border text-xs font-semibold transition-colors cursor-pointer ${
+                  modalidad === 'aereo_dron'
+                    ? 'bg-violet-600/25 border-violet-400 text-violet-100'
+                    : 'bg-[#0B1117] border-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <DroneIcon className="w-4 h-4 shrink-0" />
+                Vuelo Dron (VANT)
               </button>
             </div>
           </section>
@@ -738,7 +753,11 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
               <div className="sm:col-span-8">
                 <label className="block text-xs text-slate-400 mb-1">
-                  Tipo de {modalidad === 'lacustre' ? 'Embarcación' : 'Vehículo'}
+                  {modalidad === 'aereo_dron'
+                    ? 'Modelo de Dron / VANT'
+                    : modalidad === 'lacustre'
+                      ? 'Tipo de Embarcación'
+                      : 'Tipo de Vehículo'}
                 </label>
                 <input
                   list="vehicle-presets-list"

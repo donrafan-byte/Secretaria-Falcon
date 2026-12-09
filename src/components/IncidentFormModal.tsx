@@ -27,6 +27,7 @@ import {
   INCIDENT_SEVERITY_LABELS,
   INCIDENT_STATUS_LABELS,
   INCIDENT_TYPE_LABELS,
+  OPERATION_MODE_LABELS,
   PUBLIC_ORDER_INCIDENT_TYPES,
   PUBLIC_SERVICE_PRESETS,
   ROAD_ACCESS_STATUS_LABELS,
@@ -728,7 +729,7 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
               <p className="text-[11px] text-slate-400 truncate">
                 {municipio}
                 {cuadrantePaz ? ` · ${cuadrantePaz}` : ''}
-                {` · ${modalidad === 'lacustre' ? 'Marítimo / Costero' : 'Terrestre'}`}
+                {` · ${OPERATION_MODE_LABELS[modalidad]}`}
               </p>
             </div>
           </div>
@@ -1722,6 +1723,7 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
                       >
                         <option value="terrestre">Terrestre</option>
                         <option value="lacustre">Marítimo / Costero</option>
+                        <option value="aereo_dron">Vuelo No Tripulado (Dron)</option>
                       </select>
                     </div>
                   </div>

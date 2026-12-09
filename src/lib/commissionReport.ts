@@ -1,6 +1,7 @@
 import {
   COMMISSION_OUTCOME_LABELS,
   COMMISSION_STATUS_LABELS,
+  OPERATION_MODE_LABELS,
   type Commission,
 } from '../types/operations';
 import { formatCoords } from './geo';
@@ -40,8 +41,7 @@ export function formatCommissionReportText(
   } = options;
 
   const isSos = commission.alertaApoyo || commission.estado === 'apoyo_requerido';
-  const modeLabel =
-    commission.modalidad === 'lacustre' ? 'Vía Marítima / Costera' : 'Vía Terrestre';
+  const modeLabel = OPERATION_MODE_LABELS[commission.modalidad];
   const statusLabel = COMMISSION_STATUS_LABELS[commission.estado];
   const mapsLink = `https://www.openstreetmap.org/?mlat=${commission.lat.toFixed(6)}&mlon=${commission.lng.toFixed(6)}#map=16/${commission.lat.toFixed(6)}/${commission.lng.toFixed(6)}`;
   const timestamp = formatReportTimestamp(generatedAt);

@@ -29,6 +29,7 @@ import {
   COMMISSION_STATUS_LABELS,
   INCIDENT_SEVERITY_LABELS,
   INCIDENT_TYPE_LABELS,
+  OPERATION_MODE_LABELS,
   getDestacamentoMeta,
   type Commission,
   type FriendlyForce,
@@ -52,6 +53,7 @@ import {
   computeTrailDistanceKm,
   type CommissionInactivityInfo,
 } from '../hooks/useCommissionInactivity';
+import { DroneIcon } from './DroneIcon';
 
 interface CommissionDetailDrawerProps {
   commission: Commission | null;
@@ -173,8 +175,16 @@ export const CommissionDetailDrawer: React.FC<CommissionDetailDrawerProps> = ({
                 {commission.codigo}
               </span>
               <span aria-hidden="true">·</span>
-              <span className={isLacustre ? 'text-sky-400 font-medium' : 'text-emerald-400 font-medium'}>
-                {isLacustre ? 'Vía Marítima / Costera' : 'Vía Terrestre'}
+              <span
+                className={
+                  commission.modalidad === 'aereo_dron'
+                    ? 'text-violet-300 font-medium'
+                    : isLacustre
+                      ? 'text-sky-400 font-medium'
+                      : 'text-emerald-400 font-medium'
+                }
+              >
+                {OPERATION_MODE_LABELS[commission.modalidad]}
               </span>
               <span aria-hidden="true">·</span>
               <span className={isSos ? 'text-red-400 font-semibold' : 'text-slate-300'}>
@@ -306,7 +316,9 @@ export const CommissionDetailDrawer: React.FC<CommissionDetailDrawerProps> = ({
 
           <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2 text-xs text-slate-300">
             <span className="inline-flex items-center gap-1.5 truncate">
-              {isLacustre ? (
+              {commission.modalidad === 'aereo_dron' ? (
+                <DroneIcon className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+              ) : isLacustre ? (
                 <Anchor className="w-3.5 h-3.5 text-sky-400 shrink-0" />
               ) : (
                 <Truck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -719,7 +731,7 @@ export const CommissionDetailDrawer: React.FC<CommissionDetailDrawerProps> = ({
                         </div>
                         <div className="text-[11px] text-slate-400 font-mono-tabular">
                           {dist.toFixed(1)} km · ETA ~{etaMinutes} min ·{' '}
-                          {peer.modalidad === 'lacustre' ? 'Marítimo / Costero' : 'Terrestre'}
+                          {OPERATION_MODE_LABELS[peer.modalidad]}
                         </div>
                       </div>
                       <a

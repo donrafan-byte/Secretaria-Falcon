@@ -596,7 +596,7 @@ export function printCommissionActaOfficial(commission: Commission): boolean {
       </div>
       <div class="meta">
         ESTADO: ${escapeHtml(COMMISSION_STATUS_LABELS[commission.estado].toUpperCase())}<br/>
-        MODALIDAD: ${commission.modalidad === 'lacustre' ? 'MARÍTIMA / COSTERA' : 'TERRESTRE'}
+        MODALIDAD: ${commission.modalidad === 'aereo_dron' ? 'VUELO NO TRIPULADO (DRON)' : commission.modalidad === 'lacustre' ? 'MARÍTIMA / COSTERA' : 'TERRESTRE'}
       </div>
     </div>
 

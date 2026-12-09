@@ -63,7 +63,7 @@ export function estimateResponseMinutes(
   km: number,
   mode: OperationMode | 'mixta' = 'terrestre'
 ): number {
-  const speedKmh = mode === 'lacustre' ? 38 : 58;
+  const speedKmh = mode === 'lacustre' ? 38 : mode === 'aereo_dron' ? 52 : 58;
   return Math.max(3, Math.round((km / speedKmh) * 60));
 }
 

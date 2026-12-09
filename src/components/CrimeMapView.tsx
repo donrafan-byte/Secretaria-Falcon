@@ -27,6 +27,7 @@ import {
   ShieldCheck,
   Skull,
   Trash2,
+  Video,
   X,
 } from 'lucide-react';
 import {
@@ -35,6 +36,7 @@ import {
   INCIDENT_STATUS_LABELS,
   INCIDENT_TYPE_LABELS,
   LIGHTING_CONDITION_LABELS,
+  OPERATION_MODE_LABELS,
   PATROL_CONDITION_LABELS,
   PUBLIC_ORDER_INCIDENT_TYPES,
   ROAD_ACCESS_STATUS_LABELS,
@@ -71,6 +73,7 @@ import {
 } from '../data/trujilloCuadrantes';
 import { formatCoords, sanitizePhoneForTel } from '../lib/geo';
 import { TacticalMap, type MapLayerVisibility } from './TacticalMap';
+import { DroneIcon } from './DroneIcon';
 import { OvsStatsPanel } from './OvsStatsPanel';
 import {
   HEATMAP_TIME_RANGE_LABELS,
@@ -209,6 +212,8 @@ interface CrimeMapViewProps {
   requestedSection?: { section: CrimeViewSection; seq: number } | null;
   onStartMarkOnMap: () => void;
   onStartMarkPatrolOnMap: () => void;
+  onStartMarkDroneOnMap?: () => void;
+  onOpenPatrolMedia?: (point: PatrolPoint) => void;
   onQuickRegisterIncident: (defaultTipo?: IncidentType, cuadrante?: CuadrantePaz) => void;
   onQuickPatrolCuadrante: (cuadrante: CuadrantePaz) => void;
   onLocateCuadrante: (cuadrante: CuadrantePaz) => void;
@@ -256,6 +261,8 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
   requestedSection = null,
   onStartMarkOnMap,
   onStartMarkPatrolOnMap,
+  onStartMarkDroneOnMap,
+  onOpenPatrolMedia,
   onQuickRegisterIncident,
   onQuickPatrolCuadrante,
   onLocateCuadrante,
@@ -290,7 +297,9 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
   const [typeFilter, setTypeFilter] = useState<'all' | IncidentType>('all');
   const [cuadranteFilter, setCuadranteFilter] = useState<string>('all');
   const [patrolConditionFilter, setPatrolConditionFilter] = useState<'all' | PatrolCondition>('all');
-  const [modeFilter, setModeFilter] = useState<'all' | 'terrestre' | 'lacustre'>('all');
+  const [modeFilter, setModeFilter] = useState<'all' | 'terrestre' | 'lacustre' | 'aereo_dron'>(
+    'all'
+  );
 
   // Histórico (Semanal / Mensual / Archivo completo) state
   const [historyMode, setHistoryMode] = useState<'semana' | 'mes' | 'todo'>('semana');
@@ -318,6 +327,7 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
       incidents: true,
       heatmap: false,
       patrolPoints: false,
+      dronePatrols: false,
       liveUsers: false,
       crimeZones: false,
       gangZones: false,
@@ -596,6 +606,7 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
     incidents: true,
     heatmap: true,
     patrolPoints: false,
+    dronePatrols: false,
     liveUsers: false,
     crimeZones: false,
     gangZones: true,
@@ -910,6 +921,16 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
               <ClipboardCheck className="w-4 h-4" />
               Patrullar Punto
             </button>
+            {onStartMarkDroneOnMap && (
+              <button
+                type="button"
+                onClick={onStartMarkDroneOnMap}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-violet-600 hover:bg-violet-500 text-white rounded-md transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <DroneIcon className="w-4 h-4" />
+                Vuelo Dron (VANT)
+              </button>
+            )}
             <button
               type="button"
               onClick={onStartMarkOnMap}
@@ -1356,12 +1377,13 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
               </select>
             </div>
 
-            <div className="flex items-center gap-1 bg-[#111822] border border-slate-800 rounded-md p-1">
+            <div className="flex items-center gap-1 bg-[#111822] border border-slate-800 rounded-md p-1 flex-wrap">
               {(
                 [
                   { id: 'all', label: 'Todas las Vías' },
                   { id: 'terrestre', label: 'Terrestre' },
                   { id: 'lacustre', label: 'Marítimo' },
+                  { id: 'aereo_dron', label: 'Dron (VANT)' },
                 ] as const
               ).map((opt) => (
                 <button
@@ -1497,7 +1519,7 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                                 }`}
                               >
                                 {INCIDENT_TYPE_LABELS[inc.tipo]} ·{' '}
-                                {inc.modalidad === 'lacustre' ? 'Vía Marítima / Costera' : 'Vía Terrestre'}
+                                {OPERATION_MODE_LABELS[inc.modalidad]}
                               </div>
                               <p className="text-[11px] text-slate-300 mt-1 line-clamp-2">
                                 {inc.descripcion}
@@ -2699,12 +2721,13 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
               </select>
             </div>
 
-            <div className="flex items-center gap-1 bg-[#111822] border border-slate-800 rounded-md p-1">
+            <div className="flex items-center gap-1 bg-[#111822] border border-slate-800 rounded-md p-1 flex-wrap">
               {(
                 [
                   { id: 'all', label: 'Todas las Vías' },
                   { id: 'terrestre', label: 'Terrestre' },
                   { id: 'lacustre', label: 'Marítimo' },
+                  { id: 'aereo_dron', label: 'Dron (VANT)' },
                 ] as const
               ).map((opt) => (
                 <button
@@ -2713,7 +2736,9 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                   onClick={() => setModeFilter(opt.id)}
                   className={`px-3 py-1.5 text-xs font-medium rounded cursor-pointer transition-colors ${
                     modeFilter === opt.id
-                      ? 'bg-[#1F2D40] text-white'
+                      ? opt.id === 'aereo_dron'
+                        ? 'bg-violet-600 text-white'
+                        : 'bg-[#1F2D40] text-white'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
@@ -2725,19 +2750,35 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
 
           {filteredPatrols.length === 0 ? (
             <div className="bg-[#111822] border border-slate-800 rounded-md p-10 text-center space-y-3">
-              <ClipboardCheck className="w-8 h-8 text-teal-400/70 mx-auto" />
+              {modeFilter === 'aereo_dron' ? (
+                <DroneIcon className="w-8 h-8 text-violet-400/80 mx-auto" />
+              ) : (
+                <ClipboardCheck className="w-8 h-8 text-teal-400/70 mx-auto" />
+              )}
               <p className="text-sm text-slate-300">
                 Aún no hay puntos patrullados registrados con estos filtros.
               </p>
               {canOperate && (
-                <button
-                  type="button"
-                  onClick={onStartMarkPatrolOnMap}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-teal-600 hover:bg-teal-500 text-white rounded-md cursor-pointer"
-                >
-                  <ClipboardCheck className="w-4 h-4" />
-                  Señalar Primer Punto Patrullado
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onStartMarkPatrolOnMap}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-teal-600 hover:bg-teal-500 text-white rounded-md cursor-pointer"
+                  >
+                    <ClipboardCheck className="w-4 h-4" />
+                    Señalar Punto Patrullado
+                  </button>
+                  {onStartMarkDroneOnMap && (
+                    <button
+                      type="button"
+                      onClick={onStartMarkDroneOnMap}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-violet-600 hover:bg-violet-500 text-white rounded-md cursor-pointer"
+                    >
+                      <DroneIcon className="w-4 h-4" />
+                      Registrar Vuelo Dron (VANT)
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           ) : (
@@ -2760,10 +2801,15 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                   ? getCuadranteByCode(pt.cuadrantePaz, cuadrantes)
                   : undefined;
 
+                const isDrone = pt.modalidad === 'aereo_dron';
+                const totalMedia = pt.mediaCount ?? (pt.fotoDataUrl ? 1 : 0);
+
                 return (
                   <div
                     key={pt.id}
-                    className="bg-[#111822] border border-slate-800 rounded-md overflow-hidden flex flex-col justify-between"
+                    className={`bg-[#111822] border rounded-md overflow-hidden flex flex-col justify-between ${
+                      isDrone ? 'border-violet-500/45' : 'border-slate-800'
+                    }`}
                   >
                     <div className="p-4 space-y-3">
                       <div className="flex items-start justify-between gap-3">
@@ -2775,9 +2821,22 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                             <span aria-hidden="true" className="text-slate-600">
                               ·
                             </span>
-                            <span className="text-slate-400">
-                              {pt.modalidad === 'lacustre' ? 'Vía Marítima / Costera' : 'Vía Terrestre'}
-                            </span>
+                            {isDrone ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-violet-200 bg-violet-950/80 border border-violet-500/45 rounded px-1.5 py-0.5">
+                                <DroneIcon className="w-3 h-3 text-violet-300" />
+                                {OPERATION_MODE_LABELS[pt.modalidad]}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">
+                                {OPERATION_MODE_LABELS[pt.modalidad]}
+                              </span>
+                            )}
+                            {pt.hasVideo && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-fuchsia-200 bg-fuchsia-950/75 border border-fuchsia-500/40 rounded px-1.5 py-0.5">
+                                <Video className="w-3 h-3" />
+                                Video
+                              </span>
+                            )}
                             {pt.cuadrantePaz && (
                               <span className="inline-flex items-center gap-1 text-[10px] font-mono-tabular font-semibold text-indigo-300 bg-indigo-950/60 border border-indigo-500/40 rounded px-1.5 py-0.5">
                                 <ShieldCheck className="w-3 h-3" />
@@ -2790,10 +2849,36 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                             {pt.titulo}
                           </h3>
                           <div className="text-[11px] text-slate-400">
-                            {pt.municipio} · {pt.sector} · Patrullado por: {pt.patrulladoPor}
+                            {pt.municipio} · {pt.sector} · {isDrone ? 'Piloto / Operador' : 'Patrullado por'}: {pt.patrulladoPor}
                           </div>
                         </div>
                       </div>
+
+                      {isDrone && (pt.dronModelo || pt.dronAltitudM || pt.dronDuracionMin || pt.dronRadioCoberturaM) && (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] bg-violet-950/35 border border-violet-500/35 rounded px-3 py-2 text-violet-100">
+                          {pt.dronModelo && (
+                            <span className="font-semibold text-violet-200">
+                              VANT: {pt.dronModelo}
+                              {pt.dronSerial ? ` (${pt.dronSerial})` : ''}
+                            </span>
+                          )}
+                          {typeof pt.dronAltitudM === 'number' && pt.dronAltitudM > 0 && (
+                            <span className="font-mono-tabular text-slate-200">
+                              Alt: {pt.dronAltitudM} m
+                            </span>
+                          )}
+                          {typeof pt.dronDuracionMin === 'number' && pt.dronDuracionMin > 0 && (
+                            <span className="font-mono-tabular text-slate-200">
+                              Vuelo: {pt.dronDuracionMin} min
+                            </span>
+                          )}
+                          {typeof pt.dronRadioCoberturaM === 'number' && pt.dronRadioCoberturaM > 0 && (
+                            <span className="font-mono-tabular text-violet-300">
+                              Barrido: {pt.dronRadioCoberturaM} m
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       <p className="text-xs text-slate-200 leading-relaxed bg-[#0B1117] border border-slate-800/80 rounded p-3">
                         {pt.caracteristicasVistas}
@@ -2820,35 +2905,62 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                       {pt.fotoDataUrl && (
                         <button
                           type="button"
-                          onClick={() =>
-                            setLightbox({
-                              src: pt.fotoDataUrl,
-                              title: `Punto Patrullado: ${pt.titulo}`,
-                              coords: pt.fotoCoordenadas || formatCoords(pt.lat, pt.lng),
-                            })
-                          }
+                          onClick={() => {
+                            if (onOpenPatrolMedia && (totalMedia > 1 || pt.hasVideo)) {
+                              onOpenPatrolMedia(pt);
+                            } else {
+                              setLightbox({
+                                src: pt.fotoDataUrl,
+                                title: `${isDrone ? 'Vuelo Dron' : 'Punto Patrullado'}: ${pt.titulo}`,
+                                coords: pt.fotoCoordenadas || formatCoords(pt.lat, pt.lng),
+                              });
+                            }
+                          }}
                           className="block w-full text-left cursor-pointer group"
                         >
-                          <div className="relative rounded-md overflow-hidden border border-slate-700 group-hover:border-teal-400 transition-colors">
+                          <div className="relative rounded-md overflow-hidden border border-slate-700 group-hover:border-violet-400 transition-colors">
                             <img
                               src={pt.fotoDataUrl}
                               alt={pt.titulo}
                               className="w-full h-44 object-cover bg-black"
                             />
-                            <div className="absolute bottom-2 right-2 inline-flex items-center gap-1 px-2 py-1 text-[10px] font-semibold bg-black/75 text-white rounded">
-                              <Camera className="w-3 h-3 text-teal-300" />
-                              Ampliar foto
+                            <div className="absolute bottom-2 right-2 inline-flex items-center gap-1 px-2 py-1 text-[10px] font-semibold bg-black/80 text-white rounded">
+                              {pt.hasVideo ? (
+                                <Video className="w-3 h-3 text-violet-300" />
+                              ) : (
+                                <Camera className="w-3 h-3 text-teal-300" />
+                              )}
+                              {pt.hasVideo
+                                ? `Reproducir video / galería (${totalMedia})`
+                                : totalMedia > 1
+                                  ? `Ver galería (${totalMedia} fotos)`
+                                  : 'Ampliar foto'}
                             </div>
                           </div>
                         </button>
                       )}
                     </div>
 
-                    <div className="px-4 py-2.5 bg-[#0E151E] border-t border-slate-800 flex items-center justify-between gap-2">
+                    <div className="px-4 py-2.5 bg-[#0E151E] border-t border-slate-800 flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-[11px] font-mono-tabular text-slate-500 truncate">
                         {pt.fotoCoordenadas || formatCoords(pt.lat, pt.lng)}
                       </span>
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                        {onOpenPatrolMedia && (totalMedia > 0 || isDrone) && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenPatrolMedia(pt)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-violet-600/90 hover:bg-violet-500 text-white rounded cursor-pointer"
+                            title="Abrir galería de fotos y videos del patrullaje"
+                          >
+                            {pt.hasVideo ? (
+                              <Video className="w-3.5 h-3.5" />
+                            ) : (
+                              <Camera className="w-3.5 h-3.5" />
+                            )}
+                            {pt.hasVideo ? 'Video / Fotos' : `Galería${totalMedia > 0 ? ` (${totalMedia})` : ''}`}
+                          </button>
+                        )}
                         {onEditPatrolPoint &&
                           (isCommandAdmin ||
                             canEditAll ||

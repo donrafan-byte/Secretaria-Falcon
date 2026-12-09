@@ -83,6 +83,15 @@ service cloud.firestore {
       );
     }
 
+    // Operational Overview Gate: blocks strict 'operador' users from reading Command/OVS, consolidated summaries, or other users' deployments
+    function canViewOperationalOverview() {
+      return isAdmin() || (
+        isOfficerDocAuthorized()
+        && 'privilegio' in get(/databases/$(database)/documents/officers/$(request.auth.uid)).data
+        && get(/databases/$(database)/documents/officers/$(request.auth.uid)).data.privilegio in ['consulta', 'supervisor', 'administrador']
+      );
+    }
+
     // Commission Chief Gate: matches logged-in authorized officer's profile cedula with the assigned Jefe de Comisión
     function isCommissionChief(comm) {
       return isOfficerDocAuthorized()
@@ -290,7 +299,7 @@ service cloud.firestore {
         && isValidId(data.ownerId)
         && data.codigo is string && data.codigo.size() >= 2 && data.codigo.size() <= 32
         && data.nombre is string && data.nombre.size() >= 2 && data.nombre.size() <= 120
-        && data.modalidad in ['terrestre', 'lacustre']
+        && data.modalidad in ['terrestre', 'lacustre', 'aereo_dron']
         && data.estado in ['activa', 'en_curso', 'apoyo_requerido', 'finalizada']
         && data.jefeGrado is string && data.jefeGrado.size() >= 1 && data.jefeGrado.size() <= 40
         && data.jefeNombre is string && data.jefeNombre.size() >= 2 && data.jefeNombre.size() <= 100
@@ -371,7 +380,7 @@ service cloud.firestore {
           'manifestacion_pacifica', 'manifestacion_violenta', 'cierre_via_servicios', 'cierre_via_gremial', 'falla_servicio_critico'
         ]
         && data.severidad in ['baja', 'media', 'alta', 'critica']
-        && data.modalidad in ['terrestre', 'lacustre']
+        && data.modalidad in ['terrestre', 'lacustre', 'aereo_dron']
         && data.sector is string && data.sector.size() >= 2 && data.sector.size() <= 100
         && data.municipio is string && data.municipio.size() >= 2 && data.municipio.size() <= 80
         && (!('parroquia' in data) || (data.parroquia is string && data.parroquia.size() <= 80))
@@ -430,7 +439,10 @@ service cloud.firestore {
           'destacamento', 'compania', 'puesto', 'modalidad',
           'commissionId', 'patrulladoPor', 'condicionSector', 'flujoVehicular',
           'iluminacion', 'caracteristicasVistas', 'lat', 'lng',
-          'fotoDataUrl', 'fotoCoordenadas', 'createdAt', 'updatedAt'
+          'fotoDataUrl', 'fotoCoordenadas',
+          'dronModelo', 'dronSerial', 'dronAltitudM', 'dronDuracionMin', 'dronRadioCoberturaM',
+          'mediaCount', 'hasVideo',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && data.titulo is string && data.titulo.size() >= 3 && data.titulo.size() <= 120
@@ -440,7 +452,7 @@ service cloud.firestore {
         && (!('destacamento' in data) || isValidDestacamento(data.destacamento))
         && (!('compania' in data) || (data.compania is string && data.compania.size() <= 100))
         && (!('puesto' in data) || (data.puesto is string && data.puesto.size() <= 100))
-        && data.modalidad in ['terrestre', 'lacustre']
+        && data.modalidad in ['terrestre', 'lacustre', 'aereo_dron']
         && data.commissionId is string && data.commissionId.size() <= 128
         && data.patrulladoPor is string && data.patrulladoPor.size() >= 2 && data.patrulladoPor.size() <= 100
         && data.condicionSector in ['sin_novedad', 'control_vial', 'manifestacion_cierre', 'actividad_sospechosa', 'presencia_irregular', 'via_obstruida', 'riesgo_alto']
@@ -450,8 +462,51 @@ service cloud.firestore {
         && isValidGeoCoords(data.lat, data.lng)
         && isValidGeoPhoto(data.fotoDataUrl)
         && data.fotoCoordenadas is string && data.fotoCoordenadas.size() <= 140
+        && (!('dronModelo' in data) || (data.dronModelo is string && data.dronModelo.size() <= 100))
+        && (!('dronSerial' in data) || (data.dronSerial is string && data.dronSerial.size() <= 60))
+        && (!('dronAltitudM' in data) || (data.dronAltitudM is number && data.dronAltitudM >= 0 && data.dronAltitudM <= 5000))
+        && (!('dronDuracionMin' in data) || (data.dronDuracionMin is number && data.dronDuracionMin >= 0 && data.dronDuracionMin <= 600))
+        && (!('dronRadioCoberturaM' in data) || (data.dronRadioCoberturaM is number && data.dronRadioCoberturaM >= 0 && data.dronRadioCoberturaM <= 25000))
+        && (!('mediaCount' in data) || (data.mediaCount is int && data.mediaCount >= 0 && data.mediaCount <= 20))
+        && (!('hasVideo' in data) || data.hasVideo is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidPatrolMedia(data, pointId) {
+      return data.keys().hasAll([
+          'ownerId', 'pointId', 'kind', 'fileName', 'mimeType',
+          'sizeBytes', 'coordenadas', 'chunkCount', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'pointId', 'kind', 'fileName', 'mimeType',
+          'sizeBytes', 'durationSec', 'thumbnailDataUrl', 'coordenadas',
+          'chunkCount', 'caption', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.pointId) && data.pointId == pointId
+        && data.kind in ['photo', 'video']
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+        && data.mimeType in [
+          'image/jpeg', 'image/png', 'image/webp',
+          'video/mp4', 'video/webm', 'video/quicktime', 'video/ogg'
+        ]
+        && data.sizeBytes is int && data.sizeBytes >= 1 && data.sizeBytes <= 15728640
+        && (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 3600))
+        && (!('thumbnailDataUrl' in data) || isValidGeoPhoto(data.thumbnailDataUrl))
+        && data.coordenadas is string && data.coordenadas.size() <= 140
+        && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 36
+        && (!('caption' in data) || (data.caption is string && data.caption.size() <= 200))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPatrolMediaChunk(data) {
+      return data.keys().hasAll(['ownerId', 'index', 'data', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'index', 'data', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.index is int && data.index >= 0 && data.index <= 35
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 620000
+        && data.createdAt is timestamp;
     }
 
     function isValidGangZone(data) {
@@ -955,10 +1010,10 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Real-time User GPS Locations while on Commission (Shared Read: Authorized Officers | Write: Self Field Operators+ / Admin)
+    // Real-time User GPS Locations (Overview roles: all | Operador: own GPS only | Write: Self Field Operators+ / Admin)
     match /liveLocations/{locationId} {
-      allow get: if isVerified() && isValidId(locationId) && isAuthorizedOfficer();
-      allow list: if isVerified() && isAuthorizedOfficer();
+      allow get: if isVerified() && isValidId(locationId) && isAuthorizedOfficer() && (canViewOperationalOverview() || locationId == request.auth.uid || existing().ownerId == request.auth.uid);
+      allow list: if isVerified() && isAuthorizedOfficer() && (canViewOperationalOverview() || resource.data.ownerId == request.auth.uid);
       allow create: if isVerified()
         && isValidId(locationId)
         && request.auth.uid == locationId
@@ -988,10 +1043,10 @@ service cloud.firestore {
       allow delete: if isVerified() && isValidId(locationId) && canOperateField() && (isOwner(existing().ownerId) || isAdmin());
     }
 
-    // Operational Commissions (Shared Read: Authorized Officers | Create/Self-Edit: Field Operators+ | Moderate/Delete: Supervisor/Admin)
+    // Operational Commissions (Overview roles: all | Operador: blocked from other users' commissions and creation | Create/Edit/Delete: Supervisor/Admin)
     match /commissions/{commissionId} {
-      allow get: if isVerified() && isValidId(commissionId) && isAuthorizedOfficer();
-      allow list: if isVerified() && isAuthorizedOfficer();
+      allow get: if isVerified() && isValidId(commissionId) && isAuthorizedOfficer() && (canViewOperationalOverview() || existing().ownerId == request.auth.uid);
+      allow list: if isVerified() && isAuthorizedOfficer() && (canViewOperationalOverview() || resource.data.ownerId == request.auth.uid);
       allow create: if isVerified()
         && isValidId(commissionId)
         && isValidCommission(incoming())
@@ -1011,14 +1066,14 @@ service cloud.firestore {
         && !('vistoBuenoAt' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && canOperateField();
+        && canEditCatalogs();
       allow update: if isVerified()
         && isValidId(commissionId)
         && isValidCommission(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && canOperateField()
+        && canEditCatalogs()
         && (
           isAdmin()
           || (
@@ -1091,10 +1146,10 @@ service cloud.firestore {
       allow delete: if isVerified() && isValidId(commissionId) && canEditCatalogs() && (isOwner(existing().ownerId) || isAdmin());
     }
 
-    // Crime Map Incidents (Shared Read: Authorized Officers | Create/Self-Edit: Field Operators+ | Moderate/Delete: Supervisor/Admin)
+    // Crime Map Incidents (Overview roles: all | Operador: own reports only, can create new reports | Moderate/Delete: Supervisor/Admin)
     match /incidents/{incidentId} {
-      allow get: if isVerified() && isValidId(incidentId) && isAuthorizedOfficer();
-      allow list: if isVerified() && isAuthorizedOfficer();
+      allow get: if isVerified() && isValidId(incidentId) && isAuthorizedOfficer() && (canViewOperationalOverview() || existing().ownerId == request.auth.uid);
+      allow list: if isVerified() && isAuthorizedOfficer() && (canViewOperationalOverview() || resource.data.ownerId == request.auth.uid);
       allow create: if isVerified()
         && isValidId(incidentId)
         && isValidIncident(incoming())
@@ -1139,10 +1194,10 @@ service cloud.firestore {
       allow delete: if isVerified() && isValidId(incidentId) && canEditCatalogs() && (isOwner(existing().ownerId) || isAdmin());
     }
 
-    // Patrolled Checkpoints (Shared Read: Authorized Officers | Create/Self-Edit: Field Operators+ | Moderate/Delete: Supervisor/Admin)
+    // Patrolled Checkpoints (Overview roles: all | Operador: own patrols only | Create/Self-Edit: Field Operators+ | Moderate/Delete: Supervisor/Admin)
     match /patrolPoints/{pointId} {
-      allow get: if isVerified() && isValidId(pointId) && isAuthorizedOfficer();
-      allow list: if isVerified() && isAuthorizedOfficer();
+      allow get: if isVerified() && isValidId(pointId) && isAuthorizedOfficer() && (canViewOperationalOverview() || existing().ownerId == request.auth.uid);
+      allow list: if isVerified() && isAuthorizedOfficer() && (canViewOperationalOverview() || resource.data.ownerId == request.auth.uid);
       allow create: if isVerified()
         && isValidId(pointId)
         && isValidPatrolPoint(incoming())
@@ -1166,14 +1221,79 @@ service cloud.firestore {
               'destacamento', 'compania', 'puesto',
               'modalidad', 'commissionId',
               'patrulladoPor', 'condicionSector', 'flujoVehicular', 'iluminacion',
-              'caracteristicasVistas', 'lat', 'lng', 'fotoDataUrl', 'fotoCoordenadas', 'updatedAt'
+              'caracteristicasVistas', 'lat', 'lng', 'fotoDataUrl', 'fotoCoordenadas',
+              'dronModelo', 'dronSerial', 'dronAltitudM', 'dronDuracionMin', 'dronRadioCoberturaM',
+              'mediaCount', 'hasVideo', 'updatedAt'
             ])
           )
         );
       allow delete: if isVerified() && isValidId(pointId) && canEditCatalogs() && (isOwner(existing().ownerId) || isAdmin());
+
+      // Patrol & Unmanned Drone (VANT) Photo/Video Evidence Subcollection
+      match /media/{mediaId} {
+        allow get: if isVerified()
+          && isValidId(pointId)
+          && isValidId(mediaId)
+          && isAuthorizedOfficer()
+          && exists(/databases/$(database)/documents/patrolPoints/$(pointId))
+          && (canViewOperationalOverview() || get(/databases/$(database)/documents/patrolPoints/$(pointId)).data.ownerId == request.auth.uid);
+        allow list: if isVerified()
+          && isValidId(pointId)
+          && isAuthorizedOfficer()
+          && exists(/databases/$(database)/documents/patrolPoints/$(pointId))
+          && (canViewOperationalOverview() || get(/databases/$(database)/documents/patrolPoints/$(pointId)).data.ownerId == request.auth.uid);
+        allow create: if isVerified()
+          && isValidId(pointId)
+          && isValidId(mediaId)
+          && exists(/databases/$(database)/documents/patrolPoints/$(pointId))
+          && isValidPatrolMedia(incoming(), pointId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && canOperateField();
+        allow update: if false;
+        allow delete: if isVerified()
+          && isValidId(pointId)
+          && isValidId(mediaId)
+          && exists(/databases/$(database)/documents/patrolPoints/$(pointId))
+          && canOperateField()
+          && (isOwner(existing().ownerId) || canEditCatalogs());
+
+        match /chunks/{chunkId} {
+          allow get: if isVerified()
+            && isValidId(pointId)
+            && isValidId(mediaId)
+            && isValidId(chunkId)
+            && isAuthorizedOfficer()
+            && exists(/databases/$(database)/documents/patrolPoints/$(pointId)/media/$(mediaId))
+            && (canViewOperationalOverview() || get(/databases/$(database)/documents/patrolPoints/$(pointId)).data.ownerId == request.auth.uid);
+          allow list: if isVerified()
+            && isValidId(pointId)
+            && isValidId(mediaId)
+            && isAuthorizedOfficer()
+            && exists(/databases/$(database)/documents/patrolPoints/$(pointId)/media/$(mediaId))
+            && (canViewOperationalOverview() || get(/databases/$(database)/documents/patrolPoints/$(pointId)).data.ownerId == request.auth.uid);
+          allow create: if isVerified()
+            && isValidId(pointId)
+            && isValidId(mediaId)
+            && isValidId(chunkId)
+            && exists(/databases/$(database)/documents/patrolPoints/$(pointId)/media/$(mediaId))
+            && isValidPatrolMediaChunk(incoming())
+            && incoming().ownerId == request.auth.uid
+            && incoming().createdAt == request.time
+            && canOperateField();
+          allow update: if false;
+          allow delete: if isVerified()
+            && isValidId(pointId)
+            && isValidId(mediaId)
+            && isValidId(chunkId)
+            && exists(/databases/$(database)/documents/patrolPoints/$(pointId)/media/$(mediaId))
+            && canOperateField()
+            && (isOwner(existing().ownerId) || canEditCatalogs());
+        }
+      }
     }
 
-    // Criminal Gang Operating Zones / GEDOs (Shared Command Intelligence: Read All Authorized | Create/Self-Edit Operators+ | Moderate Supervisor/Admin)
+    // Criminal Gang Operating Zones / GEDOs (Read-Only for Operador | Create/Edit/Delete: Supervisor/Admin)
     match /gangZones/{zoneId} {
       allow get: if isVerified() && isValidId(zoneId) && isAuthorizedOfficer();
       allow list: if isVerified() && isAuthorizedOfficer();
@@ -1183,14 +1303,14 @@ service cloud.firestore {
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && canOperateField();
+        && canEditCatalogs();
       allow update: if isVerified()
         && isValidId(zoneId)
         && isValidGangZone(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && canOperateField()
+        && canEditCatalogs()
         && (
           isAdmin()
           || (
@@ -1209,7 +1329,7 @@ service cloud.firestore {
       allow delete: if isVerified() && isValidId(zoneId) && canEditCatalogs() && (isOwner(existing().ownerId) || isAdmin());
     }
 
-    // Allied / Friendly Forces (Shared Command Intelligence: Read All Authorized | Create/Self-Edit Operators+ | Moderate Supervisor/Admin)
+    // Allied / Friendly Forces & OSC (Read-Only for Operador | Create/Edit/Delete: Supervisor/Admin)
     match /friendlyForces/{forceId} {
       allow get: if isVerified() && isValidId(forceId) && isAuthorizedOfficer();
       allow list: if isVerified() && isAuthorizedOfficer();
@@ -1219,14 +1339,14 @@ service cloud.firestore {
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && canOperateField();
+        && canEditCatalogs();
       allow update: if isVerified()
         && isValidId(forceId)
         && isValidFriendlyForce(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && canOperateField()
+        && canEditCatalogs()
         && (
           isAdmin()
           || (
@@ -1245,7 +1365,7 @@ service cloud.firestore {
       allow delete: if isVerified() && isValidId(forceId) && canEditCatalogs() && (isOwner(existing().ownerId) || isAdmin());
     }
 
-    // CZGNB-23 Organic Units (Shared Command Catalog: HQ, 3 Destacamentos, Companias, Puestos/PACs)
+    // Polifalcón / SSC Organic Units & PACs (Read-Only for Operador | Create/Edit/Delete: Supervisor/Admin)
     match /zoneUnits/{unitId} {
       allow get: if isVerified() && isValidId(unitId) && isAuthorizedOfficer();
       allow list: if isVerified() && isAuthorizedOfficer();
@@ -1255,10 +1375,9 @@ service cloud.firestore {
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && canOperateField()
+        && canEditCatalogs()
         && (
-          incoming().nivel in ['compania', 'puesto_pac']
-          || (incoming().nivel == 'destacamento' && canEditCatalogs())
+          incoming().nivel in ['compania', 'puesto_pac', 'destacamento']
           || (incoming().nivel == 'comando_zona' && isAdmin())
         );
       allow update: if isVerified()
@@ -1268,7 +1387,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (existing().nivel != 'comando_zona' || incoming().nivel == 'comando_zona')
-        && canOperateField()
+        && canEditCatalogs()
         && (
           isAdmin()
           || (
@@ -1278,7 +1397,7 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly(['estadoOperativo', 'updatedAt'])
               // Action 2: Map relocation
               || incoming().diff(existing()).affectedKeys().hasOnly(['lat', 'lng', 'updatedAt'])
-              // Action 3: Full unit / post edit (prevents non-admin promotion to comando_zona or unauthorized destacamento changes)
+              // Action 3: Full unit / post edit (prevents non-admin promotion to comando_zona)
               || (
                 incoming().nivel != 'comando_zona'
                 && (incoming().nivel == existing().nivel || canEditCatalogs())
@@ -1366,10 +1485,10 @@ service cloud.firestore {
       allow delete: if isVerified() && isValidId(logId) && canEditCatalogs() && (isOwner(existing().ownerId) || isAdmin());
     }
 
-    // Formal Digital Guard Shift Handover Records (Actas de Entrega y Recepción de Guardia)
+    // Formal Digital Guard Shift Handover Records (Command Module: Blocked for Operador | Write: Supervisor/Admin)
     match /shiftHandovers/{handoverId} {
-      allow get: if isVerified() && isValidId(handoverId) && isAuthorizedOfficer();
-      allow list: if isVerified() && isAuthorizedOfficer();
+      allow get: if isVerified() && isValidId(handoverId) && canViewOperationalOverview();
+      allow list: if isVerified() && canViewOperationalOverview();
       allow create: if isVerified()
         && isValidId(handoverId)
         && isValidShiftHandover(incoming())
@@ -1379,7 +1498,7 @@ service cloud.firestore {
         && !('recibidoAt' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && canOperateField();
+        && canEditCatalogs();
       allow update: if isVerified()
         && isValidId(handoverId)
         && isValidShiftHandover(incoming())
@@ -1389,8 +1508,8 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
-            // Incoming officer or supervisor signs formal receipt (dual custody: cannot self-sign own handover; once only)
-            canOperateField()
+            // Incoming supervisor signs formal receipt (dual custody: cannot self-sign own handover; once only)
+            canEditCatalogs()
             && existing().ownerId != request.auth.uid
             && (!('recibidoPorUid' in existing()) || existing().recibidoPorUid == '')
             && incoming().recibidoPorUid == request.auth.uid
@@ -1417,10 +1536,10 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Weekly Official OVS Citizen Security Reports (Partitioned strictly by YYYY_SEM_WW)
+    // Weekly Official OVS Citizen Security Reports (Blocked for Operador | Read: Overview roles | Write: Supervisor/Admin)
     match /ovsWeeklyReports/{reportId} {
-      allow get: if isVerified() && isValidId(reportId) && isAuthorizedOfficer();
-      allow list: if isVerified() && isAuthorizedOfficer();
+      allow get: if isVerified() && isValidId(reportId) && canViewOperationalOverview();
+      allow list: if isVerified() && canViewOperationalOverview();
       allow create: if isVerified()
         && isValidOvsWeeklyReport(incoming(), reportId)
         && incoming().ownerId == request.auth.uid

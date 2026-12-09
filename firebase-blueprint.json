@@ -109,7 +109,7 @@
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "codigo": { "type": "string", "minLength": 2, "maxLength": 32 },
         "nombre": { "type": "string", "minLength": 2, "maxLength": 120 },
-        "modalidad": { "type": "string", "enum": ["terrestre", "lacustre"] },
+        "modalidad": { "type": "string", "enum": ["terrestre", "lacustre", "aereo_dron"] },
         "estado": { "type": "string", "enum": ["activa", "en_curso", "apoyo_requerido", "finalizada"] },
         "jefeGrado": { "type": "string", "minLength": 1, "maxLength": 40 },
         "jefeNombre": { "type": "string", "minLength": 2, "maxLength": 100 },
@@ -233,7 +233,7 @@
           ]
         },
         "severidad": { "type": "string", "enum": ["baja", "media", "alta", "critica"] },
-        "modalidad": { "type": "string", "enum": ["terrestre", "lacustre"] },
+        "modalidad": { "type": "string", "enum": ["terrestre", "lacustre", "aereo_dron"] },
         "sector": { "type": "string", "minLength": 2, "maxLength": 100 },
         "municipio": { "type": "string", "minLength": 2, "maxLength": 80 },
         "parroquia": { "type": "string", "maxLength": 80 },
@@ -311,7 +311,7 @@
         "destacamento": { "type": "string", "enum": ["SSC-FALCON", "REG-CENTRAL", "REG-PARAGUANA", "REG-COSTA", "REG-SIERRA", "REG-OCCIDENTE", "VIAL-FALCON", "CZGNB-23", "D-231", "DCR-23-1", "DESUR-23", "UESV-23"] },
         "compania": { "type": "string", "maxLength": 100 },
         "puesto": { "type": "string", "maxLength": 100 },
-        "modalidad": { "type": "string", "enum": ["terrestre", "lacustre"] },
+        "modalidad": { "type": "string", "enum": ["terrestre", "lacustre", "aereo_dron"] },
         "commissionId": { "type": "string", "maxLength": 128 },
         "patrulladoPor": { "type": "string", "minLength": 2, "maxLength": 100 },
         "condicionSector": {
@@ -325,6 +325,13 @@
         "lng": { "type": "number" },
         "fotoDataUrl": { "type": "string", "maxLength": 260000 },
         "fotoCoordenadas": { "type": "string", "maxLength": 140 },
+        "dronModelo": { "type": "string", "maxLength": 100 },
+        "dronSerial": { "type": "string", "maxLength": 60 },
+        "dronAltitudM": { "type": "number", "minimum": 0, "maximum": 5000 },
+        "dronDuracionMin": { "type": "number", "minimum": 0, "maximum": 600 },
+        "dronRadioCoberturaM": { "type": "number", "minimum": 0, "maximum": 25000 },
+        "mediaCount": { "type": "integer", "minimum": 0, "maximum": 20 },
+        "hasVideo": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -763,6 +770,51 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PatrolMedia": {
+      "title": "PatrolMedia",
+      "description": "Metadata descriptor for an uploaded photo or video captured during a patrol or unmanned drone flight.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pointId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["photo", "video"] },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm", "video/quicktime", "video/ogg"]
+        },
+        "sizeBytes": { "type": "integer", "minimum": 1, "maximum": 15728640 },
+        "durationSec": { "type": "number", "minimum": 0, "maximum": 3600 },
+        "thumbnailDataUrl": { "type": "string", "maxLength": 260000 },
+        "coordenadas": { "type": "string", "maxLength": 140 },
+        "chunkCount": { "type": "integer", "minimum": 1, "maximum": 36 },
+        "caption": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "pointId",
+        "kind",
+        "fileName",
+        "mimeType",
+        "sizeBytes",
+        "coordenadas",
+        "chunkCount",
+        "createdAt"
+      ]
+    },
+    "PatrolMediaChunk": {
+      "title": "PatrolMediaChunk",
+      "description": "Bounded base64 media chunk stored beneath a PatrolMedia item to stay safely under the 1MB Firestore document limit.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "index": { "type": "integer", "minimum": 0, "maximum": 35 },
+        "data": { "type": "string", "minLength": 1, "maxLength": 620000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "index", "data", "createdAt"]
     }
   },
   "firestore": {
@@ -784,7 +836,15 @@
     },
     "/patrolPoints/{pointId}": {
       "schema": { "$ref": "#/entities/PatrolPoint" },
-      "description": "Georeferenced patrolled checkpoints with sector observations and site photos."
+      "description": "Georeferenced patrolled checkpoints and unmanned drone (VANT) flights with sector observations and site photos/videos."
+    },
+    "/patrolPoints/{pointId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/PatrolMedia" },
+      "description": "Uploaded photo and video evidence descriptors attached to a patrol point or drone flight."
+    },
+    "/patrolPoints/{pointId}/media/{mediaId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/PatrolMediaChunk" },
+      "description": "Bounded binary chunks belonging to a PatrolMedia photo or video attachment."
     },
     "/gangZones/{zoneId}": {
       "schema": { "$ref": "#/entities/GangZone" },

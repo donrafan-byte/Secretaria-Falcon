@@ -46,6 +46,7 @@ interface ZoneUnitsViewProps {
   canOperate: boolean;
   canModerate: boolean;
   isCommandAdmin: boolean;
+  isRestrictedOperator?: boolean;
   selectedDestacamento: DestacamentoId | 'ALL';
   onSelectDestacamento: (dest: DestacamentoId | 'ALL') => void;
   onLocateUnitOnMap: (unit: ZoneUnit) => void;
@@ -72,6 +73,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
   canOperate,
   canModerate,
   isCommandAdmin,
+  isRestrictedOperator = false,
   selectedDestacamento,
   onSelectDestacamento,
   onLocateUnitOnMap,
@@ -253,12 +255,15 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
     }
   };
 
+  const effectiveCanOperate = canOperate && !isRestrictedOperator;
+
   const canEditUnit = (u: ZoneUnit) =>
-    canOperate &&
+    effectiveCanOperate &&
     (u.nivel !== 'comando_zona' || isCommandAdmin) &&
     (canModerate || u.ownerId === currentUserUid);
 
   const canDeleteUnit = (u: ZoneUnit) =>
+    !isRestrictedOperator &&
     !u.id.startsWith('ssc_falcon_ref_') &&
     !u.id.startsWith('ssc_fal_ref_') &&
     !u.id.startsWith('cz23_ref_') &&
@@ -271,9 +276,16 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
       <div className="bg-gradient-to-br from-[#0F2340] via-[#151D28] to-[#0E151E] border border-sky-500/45 rounded-lg p-4 sm:p-5 shadow-xl">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-sky-300">
-              <Sun className="w-4 h-4 text-amber-300 fill-amber-300/30" />
-              Gobernación del Estado Falcón · Ente Rector de Seguridad Ciudadana
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                <Sun className="w-4 h-4 text-amber-300 fill-amber-300/30" />
+                Gobernación del Estado Falcón · Ente Rector de Seguridad Ciudadana
+              </div>
+              {isRestrictedOperator && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-slate-800/90 text-slate-200 border border-slate-600/80">
+                  Solo Lectura · Observación
+                </span>
+              )}
             </div>
             <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-wide text-white uppercase">
               Secretaría de Seguridad Ciudadana (SSC Falcón) — Polifalcón
@@ -321,7 +333,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
                 Ubicar Sede SSC
               </button>
             )}
-            {canOperate && (
+            {effectiveCanOperate && (
               <>
                 <button
                   type="button"
@@ -357,11 +369,15 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
         </div>
 
         {/* Aggregate KPI strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 mt-4 pt-4 border-t border-sky-500/25">
+        <div
+          className={`grid grid-cols-2 gap-2.5 mt-4 pt-4 border-t border-sky-500/25 ${
+            isRestrictedOperator ? 'sm:grid-cols-4' : 'sm:grid-cols-5'
+          }`}
+        >
           <div className="bg-black/30 border border-slate-700/70 rounded p-2.5">
             <div className="text-[10px] uppercase tracking-wider text-slate-400">Regiones / Vial</div>
             <div className="font-mono-tabular text-xl font-bold text-white">6</div>
-            <div className="text-[10px] text-slate-400">Central · Paraguaná · Costa · Sierra · Occid. · Vial</div>
+            <div className="text-[10px] text-slate-400">Eje Central · Península · Oriental · Sierra · Occid. · Vial</div>
           </div>
           <div className="bg-black/30 border border-slate-700/70 rounded p-2.5">
             <div className="text-[10px] uppercase tracking-wider text-slate-400">Estaciones Policiales</div>
@@ -384,16 +400,18 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
             </div>
             <div className="text-[10px] text-slate-400">Funcionarios reportados</div>
           </div>
-          <div className="bg-black/30 border border-slate-700/70 rounded p-2.5 col-span-2 sm:col-span-1">
-            <div className="text-[10px] uppercase tracking-wider text-slate-400">Comisiones / Nov.</div>
-            <div className="font-mono-tabular text-xl font-bold text-white">
-              {totalStats.activeComms}{' '}
-              <span className="text-xs font-normal text-amber-400">
-                / {totalStats.openIncidents} nov.
-              </span>
+          {!isRestrictedOperator && (
+            <div className="bg-black/30 border border-slate-700/70 rounded p-2.5 col-span-2 sm:col-span-1">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400">Comisiones / Nov.</div>
+              <div className="font-mono-tabular text-xl font-bold text-white">
+                {totalStats.activeComms}{' '}
+                <span className="text-xs font-normal text-amber-400">
+                  / {totalStats.openIncidents} nov.
+                </span>
+              </div>
+              <div className="text-[10px] text-slate-400">En curso en el estado</div>
             </div>
-            <div className="text-[10px] text-slate-400">En curso en el estado</div>
-          </div>
+          )}
         </div>
       </div>
 
@@ -453,7 +471,11 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
 
                 <p className="text-[11px] text-slate-300 leading-relaxed">{meta.mision}</p>
 
-                <div className="grid grid-cols-4 gap-1.5 pt-1 text-center">
+                <div
+                  className={`grid gap-1.5 pt-1 text-center ${
+                    isRestrictedOperator ? 'grid-cols-3' : 'grid-cols-4'
+                  }`}
+                >
                   <div className="bg-[#0B1117] border border-slate-800 rounded py-1.5 px-1">
                     <div className="font-mono-tabular text-sm font-bold text-white">
                       {stat.companiasCount}
@@ -466,12 +488,14 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
                     </div>
                     <div className="text-[9px] uppercase text-slate-400">Puestos</div>
                   </div>
-                  <div className="bg-[#0B1117] border border-slate-800 rounded py-1.5 px-1">
-                    <div className="font-mono-tabular text-sm font-bold text-emerald-300">
-                      {stat.activeComms}
+                  {!isRestrictedOperator && (
+                    <div className="bg-[#0B1117] border border-slate-800 rounded py-1.5 px-1">
+                      <div className="font-mono-tabular text-sm font-bold text-emerald-300">
+                        {stat.activeComms}
+                      </div>
+                      <div className="text-[9px] uppercase text-slate-400">Comis.</div>
                     </div>
-                    <div className="text-[9px] uppercase text-slate-400">Comis.</div>
-                  </div>
+                  )}
                   <div className="bg-[#0B1117] border border-slate-800 rounded py-1.5 px-1">
                     <div className="font-mono-tabular text-sm font-bold text-amber-300">
                       {stat.efectivosGuardia}
@@ -604,7 +628,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
                     </div>
                   </div>
                 </div>
-                {canOperate && (
+                {effectiveCanOperate && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
@@ -757,7 +781,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                        {canOperate && (
+                        {effectiveCanOperate && (
                           <button
                             type="button"
                             onClick={() =>
@@ -906,7 +930,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
                                   <MapPin className="w-3 h-3 text-emerald-400" />
                                   Mapa
                                 </button>
-                                {canOperate && (
+                                {effectiveCanOperate && (
                                   <button
                                     type="button"
                                     onClick={() => onDeployCommissionFromUnit(p)}

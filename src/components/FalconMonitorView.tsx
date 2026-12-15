@@ -85,6 +85,8 @@ export interface FalconMonitorFeedItem {
   origin: 'osint' | 'ssc_incident' | 'ssc_gedo' | 'ssc_commission' | 'ssc_drone';
   sourceChannel?: 'prensa' | SocialChannelId;
   sourceAccount?: string;
+  viralCount?: number;
+  relatedSources?: string[];
   headline: string;
   summary: string;
   sourceName: string;
@@ -1005,7 +1007,7 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
   }, [osintItems, internalFeedItems, selectedAxis, selectedCategory, searchTerm]);
 
   const mapMarkers = useMemo(() => {
-    return combinedFeed.filter((item) => {
+    const visible = combinedFeed.filter((item) => {
       if (item.origin === 'osint' && isSocialChannel(item.sourceChannel) && !monitorLayers.socialNews) {
         return false;
       }
@@ -1018,6 +1020,111 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
       if (item.origin === 'ssc_drone' && !monitorLayers.drones) return false;
       return Number.isFinite(item.lat) && Number.isFinite(item.lng);
     });
+
+    // Group similar news/alert stories on the tactical map so only the most viral marker appears per topic
+    const stopWords = new Set([
+      'para', 'sobre', 'entre', 'desde', 'hasta', 'contra', 'tras', 'esta', 'este', 'como', 'pero',
+      'estado', 'falcon', 'venezuela', 'municipio', 'sector', 'ciudad', 'coro', 'punto', 'fijo',
+      'reportan', 'informan', 'denuncia', 'denuncio', 'traves', 'segun', 'parte', 'medio', 'medios',
+      'ultima', 'hora', 'horas', 'ayer', 'noche', 'tarde', 'manana', 'local', 'nacional', 'regional',
+      'habitantes', 'personas', 'funcionarios', 'autoridades', 'instagram', 'facebook', 'repost',
+    ]);
+    const topicTokens = (item: FalconMonitorFeedItem) => {
+      const words = normalizeSearchText(`${item.headline} ${item.summary.slice(0, 100)}`)
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/);
+      const set = new Set<string>();
+      for (const w of words) {
+        if (w.length < 4 || /^\d+$/.test(w) || stopWords.has(w)) continue;
+        let canon = w;
+        if (/^(fallec|muert|muer|homicidi|asesin)/.test(w)) canon = 'muerte';
+        else if (/^(reclus|preso|carcel|penitenci)/.test(w)) canon = 'carcel';
+        else if (/^(incendi|conat|llamas|fuego)/.test(w)) canon = 'incendio';
+        else if (/^(tranc|cierr|cerrad|cerrar)/.test(w)) canon = 'tranca';
+        else if (/^(protest|manifest|exig)/.test(w)) canon = 'protesta';
+        else if (/^(choqu|colision|acciden|volcami|arroll|desliz)/.test(w)) canon = 'accidente';
+        else if (/^(saneam|servid|cloac|hidroven|hidrofalc)/.test(w)) canon = 'hidroven';
+        else if (/^(electric|corpoel)/.test(w)) canon = 'corpoelec';
+        else if (/^(deten|aprehen|captur)/.test(w)) canon = 'detenido';
+        else if (/^(tirot|dispar|tiros|atentad|armad)/.test(w)) canon = 'tiroteo';
+        else if (w.length > 7) canon = w.slice(0, 7);
+        set.add(canon);
+      }
+      return set;
+    };
+
+    const preservedFixed: FalconMonitorFeedItem[] = [];
+    const groupedNews: Array<{ item: FalconMonitorFeedItem; tokens: Set<string> }> = [];
+
+    for (const item of visible) {
+      // Keep active commissions, GEDO zones, and drone flights individually visible on the tactical map
+      if (
+        item.origin === 'ssc_commission' ||
+        item.origin === 'ssc_gedo' ||
+        item.origin === 'ssc_drone'
+      ) {
+        preservedFixed.push(item);
+        continue;
+      }
+
+      const tokens = topicTokens(item);
+      let matchIdx = -1;
+      for (let i = 0; i < groupedNews.length; i++) {
+        const peer = groupedNews[i];
+        let overlap = 0;
+        for (const t of tokens) {
+          if (peer.tokens.has(t)) overlap++;
+        }
+        const sameMuni =
+          normalizeSearchText(peer.item.municipio) === normalizeSearchText(item.municipio);
+        const minSize = Math.max(1, Math.min(tokens.size, peer.tokens.size));
+        if ((sameMuni && overlap >= 2 && overlap / minSize >= 0.3) || overlap >= 3) {
+          matchIdx = i;
+          break;
+        }
+      }
+
+      if (matchIdx === -1) {
+        groupedNews.push({ item, tokens });
+      } else {
+        const current = groupedNews[matchIdx].item;
+        const currViral = current.viralCount ?? 1;
+        const nextViral = item.viralCount ?? 1;
+        const combinedViral = currViral + nextViral;
+        const mergedSources = Array.from(
+          new Set([
+            ...(current.relatedSources ?? []),
+            ...(item.relatedSources ?? []),
+            current.sourceName,
+            item.sourceName,
+          ])
+        );
+        // Keep the most viral / highest-credibility representative on the tactical map
+        const currScore =
+          currViral * 25 +
+          (current.severity === 'critica' ? 20 : current.severity === 'alta' ? 12 : 4) +
+          current.credibility * 0.4;
+        const nextScore =
+          nextViral * 25 +
+          (item.severity === 'critica' ? 20 : item.severity === 'alta' ? 12 : 4) +
+          item.credibility * 0.4;
+        const winner = nextScore > currScore ? item : current;
+        const otherSources = mergedSources
+          .filter((s) => s && s !== winner.sourceName)
+          .slice(0, 4);
+        groupedNews[matchIdx].item = {
+          ...winner,
+          viralCount: combinedViral,
+          corroboration:
+            winner.corroboration === 'VERIFICADO' ? 'VERIFICADO' : 'MULTI-FUENTE',
+          relatedSources: otherSources,
+          timestampMs: Math.max(current.timestampMs ?? 0, item.timestampMs ?? 0),
+        };
+        for (const t of tokens) groupedNews[matchIdx].tokens.add(t);
+      }
+    }
+
+    return [...preservedFixed, ...groupedNews.map((g) => g.item)];
   }, [combinedFeed, monitorLayers]);
 
   const matchingMunicipalities = useMemo(() => {
@@ -1493,10 +1600,12 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                     );
                   })}
 
-                {/* Glowing Radar Markers for Alerts, OSINT News & GEDO */}
+                {/* Glowing Radar Markers for Alerts, OSINT News & GEDO (1 marker per unique event; viral stories highlighted) */}
                 {mapMarkers.map((item) => {
                   const isSelected = selectedItem?.id === item.id;
                   const isTriangle = item.origin === 'ssc_gedo' || item.severity === 'critica';
+                  const viralCount = item.viralCount ?? 1;
+                  const isViral = viralCount > 1;
                   const dotClasses =
                     item.severity === 'critica'
                       ? 'bg-red-500 border-red-200 shadow-[0_0_16px_rgba(239,68,68,0.95)]'
@@ -1508,12 +1617,14 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                             ? 'bg-violet-500 border-violet-200 shadow-[0_0_12px_rgba(139,92,246,0.9)]'
                             : 'bg-emerald-400 border-emerald-100 shadow-[0_0_12px_rgba(52,211,153,0.85)]';
 
+                  const viralBoost = isViral ? Math.min(24, viralCount * 5) : 0;
+
                   return (
                     <RadarMarker
                       key={item.id}
                       position={[item.lat, item.lng]}
-                      zIndex={isSelected ? 90 : item.severity === 'critica' ? 60 : 35}
-                      title={`${item.municipio}: ${item.headline}`}
+                      zIndex={isSelected ? 95 : (item.severity === 'critica' ? 60 : 35) + viralBoost}
+                      title={`${item.municipio}${isViral ? ` (Viral · ${viralCount} reportes)` : ''}: ${item.headline}`}
                       onClick={() => setSelectedItem(item)}
                     >
                       {isTriangle ? (
@@ -1526,6 +1637,11 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                           <div className="w-6 h-6 rounded-full bg-red-950/90 border border-red-400 flex items-center justify-center shadow-[0_0_14px_rgba(239,68,68,0.9)]">
                             <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
                           </div>
+                          {isViral && (
+                            <span className="absolute -top-2 -right-2.5 px-1 rounded-full bg-orange-500 border border-amber-200 text-[9px] font-mono font-extrabold text-slate-950 leading-tight shadow">
+                              ×{viralCount}
+                            </span>
+                          )}
                         </div>
                       ) : (
                         <div
@@ -1533,12 +1649,23 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                             isSelected ? 'scale-130' : 'hover:scale-115'
                           }`}
                         >
-                          {item.isAlert && (
-                            <span className="absolute w-6 h-6 rounded-full bg-amber-400/25 animate-pulse" />
+                          {(item.isAlert || isViral) && (
+                            <span
+                              className={`absolute rounded-full animate-pulse ${
+                                isViral
+                                  ? 'w-7 h-7 bg-orange-400/30'
+                                  : 'w-6 h-6 bg-amber-400/25'
+                              }`}
+                            />
                           )}
                           <span
-                            className={`w-4 h-4 rounded-full border-2 block ${dotClasses}`}
+                            className={`${isViral ? 'w-4.5 h-4.5' : 'w-4 h-4'} rounded-full border-2 block ${dotClasses}`}
                           />
+                          {isViral && (
+                            <span className="absolute -top-2 -right-2.5 px-1 rounded-full bg-orange-500 border border-amber-200 text-[9px] font-mono font-extrabold text-slate-950 leading-tight shadow">
+                              ×{viralCount}
+                            </span>
+                          )}
                         </div>
                       )}
                     </RadarMarker>
@@ -1709,6 +1836,11 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                   <span className="text-[10px] font-mono text-slate-400">
                     {selectedItem.sourceName} · CRED {selectedItem.credibility}
                   </span>
+                  {selectedItem.viralCount && selectedItem.viralCount > 1 && (
+                    <span className="px-1.5 py-0.5 rounded bg-orange-950/90 border border-orange-400/60 text-orange-200 font-mono text-[10px] font-bold">
+                      VIRAL · {selectedItem.viralCount} reportes
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs sm:text-sm font-bold text-white mt-1">
                   {selectedItem.headline}
@@ -1716,6 +1848,11 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                 {selectedItem.summary && (
                   <p className="text-xs text-slate-300 mt-0.5 line-clamp-2">
                     {selectedItem.summary}
+                  </p>
+                )}
+                {selectedItem.relatedSources && selectedItem.relatedSources.length > 0 && (
+                  <p className="text-[10px] font-mono text-amber-300/90 mt-0.5 truncate">
+                    También reportado en: {selectedItem.relatedSources.join(' · ')}
                   </p>
                 )}
               </div>
@@ -2205,6 +2342,18 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                       <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
                         {item.corroboration}
                       </span>
+                      {item.viralCount && item.viralCount > 1 && (
+                        <span
+                          className="px-1.5 py-0.5 rounded bg-orange-950/90 border border-orange-400/60 text-orange-200 font-bold"
+                          title={
+                            item.relatedSources?.length
+                              ? `También en: ${item.relatedSources.join(', ')}`
+                              : `${item.viralCount} publicaciones agrupadas de esta noticia`
+                          }
+                        >
+                          VIRAL · {item.viralCount} reportes
+                        </span>
+                      )}
                       {item.isAlert && (
                         <span className="px-1.5 py-0.5 rounded bg-red-950/90 border border-red-500/60 text-red-300 font-bold">
                           ALERTA

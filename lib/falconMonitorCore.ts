@@ -276,23 +276,31 @@ function isTrulyFalconRelated(text: string): boolean {
 
 function resolveFalconMunicipality(text: string) {
   const norm = normalizeText(text);
+  let bestMatch: (typeof FALCON_MUNICIPALITIES)[number] | null = null;
+  let bestLen = 0;
+
   for (const m of FALCON_MUNICIPALITIES) {
-    if (m.aliases.some((alias) => norm.includes(alias))) {
-      return m;
+    for (const alias of m.aliases) {
+      if (alias.length > bestLen && norm.includes(alias)) {
+        bestMatch = m;
+        bestLen = alias.length;
+      }
     }
     const mName = normalizeText(m.nombre);
     if (
       mName.length > 4 &&
+      mName.length > bestLen &&
       mName !== 'falcon' &&
       mName !== 'sucre' &&
       mName !== 'bolivar' &&
       mName !== 'union' &&
       norm.includes(mName)
     ) {
-      return m;
+      bestMatch = m;
+      bestLen = mName.length;
     }
   }
-  return FALCON_MUNICIPALITIES[0];
+  return bestMatch ?? FALCON_MUNICIPALITIES[0];
 }
 
 function classifyNewsItem(text: string): {
@@ -385,6 +393,216 @@ interface ParsedRssItem {
   sourceChannel: OsintSourceChannel;
   sourceAccount?: string;
   timestampMs: number;
+}
+
+interface ClusteredStoryItem extends ParsedRssItem {
+  viralCount: number;
+  relatedSources: string[];
+  muniId: string;
+}
+
+const STORY_STOPWORDS = new Set([
+  'para', 'sobre', 'entre', 'desde', 'hasta', 'contra', 'durante', 'tras', 'esta', 'este',
+  'estos', 'estas', 'como', 'pero', 'porque', 'donde', 'cuando', 'quien', 'quienes', 'todos',
+  'todas', 'todo', 'toda', 'nuevo', 'nueva', 'nuevos', 'nuevas', 'hace', 'horas', 'hora',
+  'dias', 'ayer', 'noche', 'tarde', 'manana', 'domingo', 'lunes', 'martes', 'miercoles',
+  'jueves', 'viernes', 'sabado', 'anos', 'meses', 'estado', 'falcon', 'venezuela', 'municipio',
+  'sector', 'ciudad', 'reportan', 'informan', 'informa', 'denuncia', 'denuncio', 'senalan',
+  'traves', 'segun', 'parte', 'medio', 'medios', 'notivelita', 'repost', 'with', 'noticiasahora',
+  'ultima', 'atencion', 'desarrollo', 'habitantes', 'personas', 'funcionarios', 'autoridades',
+  'nacional', 'regional', 'local', 'falconiano', 'falconiana', 'capital', 'gobernacion',
+  'mantiene', 'mantienen', 'ejecuta', 'ejecutan', 'despliega', 'respaldo', 'gobernador',
+  'coro', 'punto', 'fijo', 'instagram', 'facebook', 'youtube', 'tiktok', 'telegram', 'https',
+]);
+
+function canonicalizeStoryToken(rawWord: string): string {
+  if (/^(fallec|muert|muer|homicidi|asesin|ultim|occis)/.test(rawWord)) return 'muerte';
+  if (/^(reclus|preso|privad|carcel|penitenci)/.test(rawWord)) return 'carcel';
+  if (/^(incendi|conat|llamas|fuego)/.test(rawWord)) return 'incendio';
+  if (/^(tranc|cierr|cerrad|cerrar|bloque)/.test(rawWord)) return 'tranca';
+  if (/^(protest|manifest|exig)/.test(rawWord)) return 'protesta';
+  if (/^(choqu|colision|acciden|volcami|arroll|desliz)/.test(rawWord)) return 'accidente';
+  if (/^(saneam|servid|cloac|alcantarill)/.test(rawWord)) return 'saneamiento';
+  if (/^(deten|aprehen|captur)/.test(rawWord)) return 'detenido';
+  if (/^(tirot|dispar|tiros|armad|atentad)/.test(rawWord)) return 'tiroteo';
+  if (/^(motoriz|motocicl|moto)/.test(rawWord)) return 'moto';
+  if (/^(trabajad|jubilad|sindicat)/.test(rawWord)) return 'trabajadores';
+  if (/^(electric|corpoel)/.test(rawWord)) return 'corpoelec';
+  if (/^(hidroven|hidrofalc|acueduct|aduccion)/.test(rawWord)) return 'hidroven';
+  if (rawWord.length > 7) return rawWord.slice(0, 7);
+  return rawWord;
+}
+
+function cleanSocialHeadline(raw: string): string {
+  return raw
+    .replace(/^#?repost\s+@[\w.]+\s+with\s+@[\w.]+[•·:\-\s]*/i, '')
+    .replace(/^\|?[•·▪📌🚨🔥🟡🔴🌐🚒⚠️]+\s*/u, '')
+    .replace(/^#\d{1,2}[a-z]{3}\s*\|\s*/i, '')
+    .replace(/^#noticiasahora\s*\|\s*/i, '')
+    .replace(/\s+https?:\/\/\S+$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractStorySignature(headline: string, summary: string): {
+  cleanNorm: string;
+  tokens: Set<string>;
+} {
+  const cleaned = cleanSocialHeadline(headline);
+  const cleanNorm = normalizeText(cleaned).replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const combinedNorm = normalizeText(`${cleaned} ${summary.slice(0, 120)}`)
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/@[a-z0-9_.]+/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ');
+  const tokens = new Set<string>();
+  for (const word of combinedNorm.split(/\s+/)) {
+    if (word.length < 4 || /^\d+$/.test(word) || STORY_STOPWORDS.has(word)) continue;
+    const canon = canonicalizeStoryToken(word);
+    if (canon.length >= 4 && !STORY_STOPWORDS.has(canon)) {
+      tokens.add(canon);
+    }
+  }
+  return { cleanNorm, tokens };
+}
+
+function areSameNewsStory(
+  a: { muniId: string; timestampMs: number; cleanNorm: string; tokens: Set<string> },
+  b: { muniId: string; timestampMs: number; cleanNorm: string; tokens: Set<string> }
+): boolean {
+  // Stories more than 48h apart are distinct updates
+  if (Math.abs(a.timestampMs - b.timestampMs) > 48 * 3600_000) return false;
+
+  // Prefix / substring match after stripping #Repost and emoji prefixes
+  const aPrefix = a.cleanNorm.slice(0, 42);
+  const bPrefix = b.cleanNorm.slice(0, 42);
+  if (aPrefix.length >= 24 && bPrefix.length >= 24) {
+    if (aPrefix === bPrefix || a.cleanNorm.includes(bPrefix) || b.cleanNorm.includes(aPrefix)) {
+      return true;
+    }
+  }
+
+  let overlap = 0;
+  for (const tok of a.tokens) {
+    if (b.tokens.has(tok)) overlap++;
+  }
+  if (overlap < 2) return false;
+
+  const sameOrDefaultMuni =
+    a.muniId === b.muniId || a.muniId === 'miranda' || b.muniId === 'miranda';
+  if (!sameOrDefaultMuni && overlap < 3) return false;
+
+  const minSize = Math.max(1, Math.min(a.tokens.size, b.tokens.size));
+  const containment = overlap / minSize;
+
+  // Same municipality with 2+ key overlapping terms & solid containment (e.g. {incendio, manaure}, {carcel, muerte}, {hidroven, saneamiento}, {refugio, urumaco})
+  if (sameOrDefaultMuni && overlap >= 2 && containment >= 0.34) return true;
+  if (overlap >= 3 && containment >= 0.28) return true;
+  return false;
+}
+
+function clusterAndPickMostViral(items: ParsedRssItem[]): ClusteredStoryItem[] {
+  const annotated = items.map((item) => {
+    const fullContext = `${item.headline} ${item.summary}`;
+    const muni = resolveFalconMunicipality(fullContext);
+    const sig = extractStorySignature(item.headline, item.summary);
+    return {
+      item,
+      muniId: muni.id,
+      cleanNorm: sig.cleanNorm,
+      tokens: sig.tokens,
+    };
+  });
+
+  const clusters: Array<typeof annotated> = [];
+  for (const entry of annotated) {
+    let matchedCluster: (typeof annotated) | null = null;
+    for (const cluster of clusters) {
+      // Compare against the cluster seed AND up to 2 peers so transitive reposts merge cleanly
+      const matches = cluster
+        .slice(0, 3)
+        .some((peer) =>
+          areSameNewsStory(
+            {
+              muniId: entry.muniId,
+              timestampMs: entry.item.timestampMs,
+              cleanNorm: entry.cleanNorm,
+              tokens: entry.tokens,
+            },
+            {
+              muniId: peer.muniId,
+              timestampMs: peer.item.timestampMs,
+              cleanNorm: peer.cleanNorm,
+              tokens: peer.tokens,
+            }
+          )
+        );
+      if (matches) {
+        matchedCluster = cluster;
+        break;
+      }
+    }
+    if (matchedCluster) {
+      matchedCluster.push(entry);
+    } else {
+      clusters.push([entry]);
+    }
+  }
+
+  return clusters.map((cluster) => {
+    const newestMs = Math.max(...cluster.map((c) => c.item.timestampMs));
+    const oldestMs = Math.min(...cluster.map((c) => c.item.timestampMs));
+    const spanMs = Math.max(1, newestMs - oldestMs);
+
+    // Pick the cleanest, highest-credibility, freshest representative for this viral story
+    let winner = cluster[0];
+    let bestScore = -Infinity;
+    for (const entry of cluster) {
+      const it = entry.item;
+      const isRepost = /^#?repost\b/i.test(it.headline.trim());
+      const hasTruncatedUrl = /https?:\/\/t\.co/i.test(it.headline);
+      const cred = scoreSourceCredibility(
+        it.sourceChannel,
+        it.sourceName,
+        `${it.headline} ${it.summary}`,
+        it.sourceAccount
+      );
+      const recencyBonus = ((it.timestampMs - oldestMs) / spanMs) * 12;
+      const featuredBonus = it.sourceAccount ? 10 : it.sourceChannel === 'prensa' ? 6 : 2;
+      const lengthBonus = it.headline.length >= 45 && it.headline.length <= 145 ? 8 : 0;
+      const score =
+        cred * 0.65 +
+        recencyBonus +
+        featuredBonus +
+        lengthBonus -
+        (isRepost ? 35 : 0) -
+        (hasTruncatedUrl ? 8 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        winner = entry;
+      }
+    }
+
+    const distinctSources = Array.from(
+      new Set(
+        cluster
+          .map((c) => c.item.sourceName)
+          .filter((name) => name && name !== winner.item.sourceName)
+      )
+    ).slice(0, 4);
+
+    // Prefer the most specific non-default municipality found inside the cluster
+    const specificMuniEntry = cluster.find((c) => c.muniId !== 'miranda') ?? winner;
+
+    const cleanedWinnerHeadline = cleanSocialHeadline(winner.item.headline) || winner.item.headline;
+    return {
+      ...winner.item,
+      headline: cleanedWinnerHeadline.slice(0, 160),
+      timestampMs: newestMs,
+      viralCount: cluster.length,
+      relatedSources: distinctSources,
+      muniId: specificMuniEntry.muniId,
+    };
+  });
 }
 
 function parseRssXml(
@@ -703,11 +921,11 @@ export async function getFalconFeedPayload(
     }
 
     // 1b. Public social media networks filtered strictly to Estado Falcón & fresh time window
+    // Keep simultaneous Google News RSS calls compact (<=5) to prevent upstream 503 burst throttling
     if (!singleFeaturedIg) {
-      const targetSocials = singleSocialFilter ? [singleSocialFilter] : SOCIAL_CHANNELS;
-      for (const sc of targetSocials) {
+      if (singleSocialFilter) {
         const socialQuery = buildFalconSocialRssQuery(
-          sc.site,
+          singleSocialFilter.site,
           axis,
           category,
           searchQuery,
@@ -717,21 +935,89 @@ export async function getFalconFeedPayload(
         tasks.push(
           fetchXmlWithTimeout(socialUrl, 6500).then((xml) =>
             parseRssXml(xml, {
-              fallbackSource: sc.label,
-              sourceChannel: sc.channel,
+              fallbackSource: singleSocialFilter.label,
+              sourceChannel: singleSocialFilter.channel,
               stripGoogleDash: true,
             })
           )
+        );
+      } else {
+        // Primary high-velocity Falcón social channels: Instagram & X
+        const primarySocials = SOCIAL_CHANNELS.filter(
+          (s) => s.channel === 'instagram' || s.channel === 'x'
+        );
+        for (const sc of primarySocials) {
+          const socialQuery = buildFalconSocialRssQuery(
+            sc.site,
+            axis,
+            category,
+            searchQuery,
+            whenClause
+          );
+          const socialUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(socialQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
+          tasks.push(
+            fetchXmlWithTimeout(socialUrl, 6500).then((xml) =>
+              parseRssXml(xml, {
+                fallbackSource: sc.label,
+                sourceChannel: sc.channel,
+                stripGoogleDash: true,
+              })
+            )
+          );
+        }
+
+        // Combined secondary social networks: Facebook, YouTube, TikTok & Telegram (1 single call)
+        const axisClause = buildAxisClause(axis);
+        const catClause =
+          buildCategoryClause(category) ||
+          ' (noticia OR suceso OR alerta OR detenido OR accidente OR incendio OR operativo OR Polifalcón OR bomberos OR CICPC OR denuncia OR emergencia OR lluvias OR agua OR electricidad OR ZODI)';
+        const userClause = searchQuery ? ` ${searchQuery}` : '';
+        const combinedSocialQuery = `(site:facebook.com OR site:youtube.com OR site:tiktok.com OR site:t.me) ${axisClause}${catClause}${userClause} ${whenClause} -"Coro Infantil" -"Colo Colo"`;
+        const combinedSocialUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(combinedSocialQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
+        tasks.push(
+          fetchXmlWithTimeout(combinedSocialUrl, 6500).then((xml) => {
+            const rawItems = parseRssXml(xml, {
+              fallbackSource: 'REDES · FALCÓN',
+              sourceChannel: 'facebook',
+              stripGoogleDash: false,
+            });
+            return rawItems
+              .map((it) => {
+                const lower = `${it.headline} ${it.sourceName}`.toLowerCase();
+                let ch: Exclude<OsintSourceChannel, 'prensa'> = 'facebook';
+                let label = 'FACEBOOK · FALCÓN';
+                if (/youtube/.test(lower)) {
+                  ch = 'youtube';
+                  label = 'YOUTUBE · FALCÓN';
+                } else if (/tiktok/.test(lower)) {
+                  ch = 'tiktok';
+                  label = 'TIKTOK · FALCÓN';
+                } else if (/telegram|t\.me/.test(lower)) {
+                  ch = 'telegram';
+                  label = 'TELEGRAM · FALCÓN';
+                }
+                const dashIdx = it.headline.lastIndexOf(' - ');
+                const cleanTitle =
+                  dashIdx > 15 ? it.headline.slice(0, dashIdx).trim() : it.headline;
+                return {
+                  ...it,
+                  headline: cleanTitle.slice(0, 160),
+                  sourceChannel: ch,
+                  sourceName: label,
+                };
+              })
+              .filter((it) => !isSocialProfileStub(it.headline));
+          })
         );
       }
     }
 
     if (!isSocialOnlyMode) {
-      // 2a. Breaking last-24h Falcón news (captures breaking police/civil reports within minutes/hours)
-      const breakingQuery = buildFalconRssQuery(axis, category, searchQuery, 'when:1d');
-      const breakingUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(breakingQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
+      // 2. Windowed Falcón regional & national press RSS
+      const rssQuery = buildFalconRssQuery(axis, category, searchQuery, whenClause);
+      const primaryUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(rssQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
       tasks.push(
-        fetchXmlWithTimeout(breakingUrl, 6500).then((xml) =>
+        fetchXmlWithTimeout(primaryUrl, 6500).then((xml) =>
           parseRssXml(xml, {
             fallbackSource: 'Prensa Regional Falcón',
             sourceChannel: 'prensa',
@@ -740,26 +1026,12 @@ export async function getFalconFeedPayload(
         )
       );
 
-      // 2b. Windowed Falcón news (when > 24h)
-      if (maxAgeHours > 24) {
-        const rssQuery = buildFalconRssQuery(axis, category, searchQuery, whenClause);
-        const primaryUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(rssQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
-        tasks.push(
-          fetchXmlWithTimeout(primaryUrl, 6500).then((xml) =>
-            parseRssXml(xml, {
-              fallbackSource: 'Prensa Regional Falcón',
-              sourceChannel: 'prensa',
-              stripGoogleDash: true,
-            })
-          )
-        );
-      }
-
-      // 3. Direct regional Falcón newsrooms (NotiFalcón, Nuevo Día, Cactus24 — fastest local publishing)
+      // 3. Direct regional Falcón newsrooms (NotiFalcón, Nuevo Día, Cactus24, La Mañana — fastest local publishing)
       const regionalFeeds: Array<{ url: string; source: string }> = [
         { url: 'https://notifalcon.com/feed/', source: 'NotiFalcón' },
         { url: 'https://nuevodia.com.ve/feed/', source: 'Nuevo Día' },
         { url: 'https://cactus24.com.ve/feed/', source: 'Cactus24' },
+        { url: 'https://lamananadigital.com/feed/', source: 'La Mañana Digital' },
       ];
       for (const rf of regionalFeeds) {
         tasks.push(
@@ -788,8 +1060,7 @@ export async function getFalconFeedPayload(
 
     const nowMs = Date.now();
     const searchNorm = normalizeText(searchQuery);
-    const seenHeadlines = new Set<string>();
-    const filteredAll = allParsed
+    const eligibleAll = allParsed
       // Hard freshness cutoff: reject old/stale articles & invalid far-future timestamps
       .filter((it) => it.timestampMs >= cutoffMs && it.timestampMs <= nowMs + 6 * 3600_000)
       // Strict Estado Falcón relevance on article text ONLY (never pass national wire stories just because sourceName says NotiFalcón)
@@ -798,78 +1069,70 @@ export async function getFalconFeedPayload(
         if (!searchNorm) return true;
         return normalizeText(`${it.headline} ${it.summary} ${it.sourceName}`).includes(searchNorm);
       })
-      .filter((it) => {
-        const key = normalizeText(it.headline).slice(0, 62);
-        if (seenHeadlines.has(key)) return false;
-        seenHeadlines.add(key);
-        return true;
-      })
       .sort((a, b) => b.timestampMs - a.timestampMs);
 
-    // Balance items across featured Instagram accounts, social networks, and regional press (newest-first)
-    let falconItems: ParsedRssItem[] = [];
+    // Deduplicate repeated stories across press & social networks into a single most-viral representative
+    const clusteredAll = clusterAndPickMostViral(eligibleAll).sort(
+      (a, b) => b.timestampMs - a.timestampMs
+    );
+
+    // Balance unique stories across featured Instagram accounts, social networks, and regional press (newest-first)
+    let falconItems: ClusteredStoryItem[] = [];
     if (singleFeaturedIg) {
-      falconItems = filteredAll
+      falconItems = clusteredAll
         .filter((it) => it.sourceAccount === singleFeaturedIg.id)
-        .slice(0, 24);
+        .slice(0, 20);
     } else if (singleSocialFilter) {
-      falconItems = filteredAll
+      falconItems = clusteredAll
         .filter((it) => it.sourceChannel === singleSocialFilter.channel)
-        .slice(0, 28);
+        .slice(0, 24);
     } else if (category === 'redes') {
-      const selected: ParsedRssItem[] = [];
+      const selected: ClusteredStoryItem[] = [];
       for (const acct of FEATURED_INSTAGRAM_ACCOUNTS) {
         selected.push(
-          ...filteredAll.filter((it) => it.sourceAccount === acct.id).slice(0, 6)
+          ...clusteredAll.filter((it) => it.sourceAccount === acct.id).slice(0, 6)
         );
       }
       for (const sc of SOCIAL_CHANNELS) {
         selected.push(
-          ...filteredAll
+          ...clusteredAll
             .filter((it) => it.sourceChannel === sc.channel && !it.sourceAccount)
             .slice(0, 6)
         );
       }
-      falconItems = selected.sort((a, b) => b.timestampMs - a.timestampMs).slice(0, 34);
+      falconItems = selected.sort((a, b) => b.timestampMs - a.timestampMs).slice(0, 28);
     } else {
-      const featuredSelected: ParsedRssItem[] = [];
+      const featuredSelected: ClusteredStoryItem[] = [];
       for (const acct of FEATURED_INSTAGRAM_ACCOUNTS) {
         featuredSelected.push(
-          ...filteredAll.filter((it) => it.sourceAccount === acct.id).slice(0, 6)
+          ...clusteredAll.filter((it) => it.sourceAccount === acct.id).slice(0, 6)
         );
       }
-      const socialSelected: ParsedRssItem[] = [];
+      const socialSelected: ClusteredStoryItem[] = [];
       for (const sc of SOCIAL_CHANNELS) {
         const cap = sc.channel === 'instagram' || sc.channel === 'x' ? 4 : 3;
         socialSelected.push(
-          ...filteredAll
+          ...clusteredAll
             .filter((it) => it.sourceChannel === sc.channel && !it.sourceAccount)
             .slice(0, cap)
         );
       }
-      const pressSelected = filteredAll
+      const pressSelected = clusteredAll
         .filter((it) => it.sourceChannel === 'prensa')
-        .slice(0, 18);
+        .slice(0, 16);
       falconItems = [...featuredSelected, ...socialSelected, ...pressSelected].sort(
         (a, b) => b.timestampMs - a.timestampMs
       );
     }
 
-    const tokenSets = falconItems.map((it) =>
-      new Set(
-        normalizeText(it.headline)
-          .split(/[^a-z0-9]+/)
-          .filter(
-            (w) => w.length >= 5 && !['falcon', 'estado', 'venezuela', 'punto', 'coro'].includes(w)
-          )
-      )
-    );
-
     const sourcesMap = new Map<string, { title: string; uri: string }>();
+    const muniOffsetCount = new Map<string, number>();
 
     const normalizedItems = falconItems.map((it, idx) => {
       const fullContext = `${it.headline} ${it.summary}`;
-      const muni = resolveFalconMunicipality(fullContext);
+      const muni =
+        FALCON_MUNICIPALITIES.find((m) => m.id === it.muniId) ??
+        resolveFalconMunicipality(fullContext);
       const cls = classifyNewsItem(fullContext);
       const credibility = scoreSourceCredibility(
         it.sourceChannel,
@@ -878,22 +1141,10 @@ export async function getFalconFeedPayload(
         it.sourceAccount
       );
 
-      let corroboratingPeers = 0;
-      const myTokens = tokenSets[idx];
-      for (let j = 0; j < tokenSets.length; j++) {
-        if (j === idx) continue;
-        if (falconItems[j].sourceName === it.sourceName) continue;
-        let overlap = 0;
-        for (const tok of myTokens) {
-          if (tokenSets[j].has(tok)) overlap++;
-        }
-        if (overlap >= 2) corroboratingPeers++;
-      }
-
       const corroboration: 'VERIFICADO' | 'MULTI-FUENTE' | 'UN SOLO MEDIO' =
         credibility >= 90
           ? 'VERIFICADO'
-          : corroboratingPeers > 0
+          : it.viralCount >= 2 || it.relatedSources.length > 0
             ? 'MULTI-FUENTE'
             : 'UN SOLO MEDIO';
 
@@ -901,8 +1152,13 @@ export async function getFalconFeedPayload(
         sourcesMap.set(it.sourceName, { title: it.sourceName, uri: it.sourceUrl });
       }
 
-      const jitterLat = ((idx % 5) - 2) * 0.0085;
-      const jitterLng = ((idx % 3) - 1) * 0.0095;
+      // Golden-angle spiral offset per municipality so distinct stories never stack on the same pixel
+      const localSlot = muniOffsetCount.get(muni.id) ?? 0;
+      muniOffsetCount.set(muni.id, localSlot + 1);
+      const radius = localSlot === 0 ? 0 : 0.011 * Math.sqrt(localSlot);
+      const angle = localSlot * 2.3999632297; // golden angle in radians
+      const jitterLat = Math.sin(angle) * radius;
+      const jitterLng = Math.cos(angle) * radius;
 
       const socialLabel =
         it.sourceChannel !== 'prensa' ? SOCIAL_CHANNEL_DISPLAY[it.sourceChannel] : null;
@@ -915,6 +1171,8 @@ export async function getFalconFeedPayload(
         origin: 'osint' as const,
         sourceChannel: it.sourceChannel,
         sourceAccount: it.sourceAccount,
+        viralCount: it.viralCount,
+        relatedSources: it.relatedSources,
         headline: it.headline,
         summary:
           it.summary ||
@@ -945,6 +1203,19 @@ export async function getFalconFeedPayload(
       if (!sourcesMap.has(acct.handle)) {
         sourcesMap.set(acct.handle, { title: `IG ${acct.handle}`, uri: acct.profileUrl });
       }
+    }
+
+    // If upstream Google News momentarily throttled (e.g. HTTP 503) and we have a richer recent cache, preserve it
+    const existingItems = Array.isArray(existing?.payload?.items)
+      ? (existing.payload.items as unknown[])
+      : [];
+    if (
+      normalizedItems.length < 6 &&
+      existing &&
+      existingItems.length > normalizedItems.length &&
+      Date.now() - existing.expiresAt < 10 * 60_000
+    ) {
+      return { status: 200, body: existing.payload };
     }
 
     const payload: Record<string, unknown> = {

@@ -948,24 +948,7 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
                     Escribe la cédula, nombre, placa o serial para verificar si está solicitado o ya fue chequeado antes.
                   </p>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <a
-                    href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.ven911.phone)}`}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-red-700 hover:bg-red-600 border border-red-400/70 text-[11px] font-bold text-white transition-colors"
-                    title={`${EMERGENCY_CALL_CONTACTS.ven911.fullLabel} (${EMERGENCY_CALL_CONTACTS.ven911.phone})`}
-                  >
-                    <Phone className="w-3.5 h-3.5" />
-                    Llamar 911
-                  </a>
-                  <a
-                    href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.siipol.phone)}`}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-sky-700 hover:bg-sky-600 border border-sky-400/70 text-[11px] font-bold text-white transition-colors"
-                    title={`${EMERGENCY_CALL_CONTACTS.siipol.fullLabel} (${EMERGENCY_CALL_CONTACTS.siipol.phone})`}
-                  >
-                    <Phone className="w-3.5 h-3.5" />
-                    Llamar SIIPOL
-                  </a>
-                </div>
+                <div className="flex items-center gap-1.5 shrink-0"></div>
               </div>
 
               <div className="grid grid-cols-2 gap-2">

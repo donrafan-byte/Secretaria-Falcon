@@ -282,6 +282,8 @@ export const BUILT_IN_OSC_AGENCIES: OscAgencyMeta[] = [
   },
 ];
 
+export const OSC_AGENCY_LIST = BUILT_IN_OSC_AGENCIES;
+
 const BUILT_IN_MAP = new Map<string, OscAgencyMeta>(
   BUILT_IN_OSC_AGENCIES.map((a) => [a.id, a])
 );

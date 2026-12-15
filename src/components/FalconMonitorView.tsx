@@ -65,6 +65,8 @@ export type FalconMonitorCategory =
   | 'alertas'
   | 'redes'
   | 'instagram'
+  | 'gerardo_moron'
+  | 'notivelita'
   | 'x'
   | 'facebook'
   | 'youtube'
@@ -82,6 +84,7 @@ export interface FalconMonitorFeedItem {
   id: string;
   origin: 'osint' | 'ssc_incident' | 'ssc_gedo' | 'ssc_commission' | 'ssc_drone';
   sourceChannel?: 'prensa' | SocialChannelId;
+  sourceAccount?: string;
   headline: string;
   summary: string;
   sourceName: string;
@@ -940,6 +943,12 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
         if (selectedCategory === 'alertas' && !item.isAlert) return false;
         if (selectedCategory === 'redes' && !isSocialChannel(item.sourceChannel)) return false;
         if (
+          (selectedCategory === 'gerardo_moron' || selectedCategory === 'notivelita') &&
+          item.sourceAccount !== selectedCategory
+        ) {
+          return false;
+        }
+        if (
           (selectedCategory === 'instagram' ||
             selectedCategory === 'x' ||
             selectedCategory === 'facebook' ||
@@ -955,6 +964,8 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
           selectedCategory !== 'alertas' &&
           selectedCategory !== 'redes' &&
           selectedCategory !== 'instagram' &&
+          selectedCategory !== 'gerardo_moron' &&
+          selectedCategory !== 'notivelita' &&
           selectedCategory !== 'x' &&
           selectedCategory !== 'facebook' &&
           selectedCategory !== 'youtube' &&
@@ -1154,6 +1165,8 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
   const socialCounts = {
     total: axisScopedAll.filter((i) => isSocialChannel(i.sourceChannel)).length,
     instagram: axisScopedAll.filter((i) => i.sourceChannel === 'instagram').length,
+    gerardo_moron: axisScopedAll.filter((i) => i.sourceAccount === 'gerardo_moron').length,
+    notivelita: axisScopedAll.filter((i) => i.sourceAccount === 'notivelita').length,
     x: axisScopedAll.filter((i) => i.sourceChannel === 'x').length,
     facebook: axisScopedAll.filter((i) => i.sourceChannel === 'facebook').length,
     youtube: axisScopedAll.filter((i) => i.sourceChannel === 'youtube').length,
@@ -1985,6 +1998,8 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
               { id: 'alertas', label: `⚡ Alertas (${alertCount})`, tone: 'amber' },
               { id: 'redes', label: `Redes Sociales (${socialCounts.total})`, tone: 'pink' },
               { id: 'instagram', label: `Instagram (${socialCounts.instagram})`, tone: 'pink' },
+              { id: 'gerardo_moron', label: `@version_moron_gerardo (${socialCounts.gerardo_moron})`, tone: 'pink' },
+              { id: 'notivelita', label: `@notivelita (${socialCounts.notivelita})`, tone: 'pink' },
               { id: 'x', label: `X (${socialCounts.x})`, tone: 'sky' },
               { id: 'facebook', label: `Facebook (${socialCounts.facebook})`, tone: 'blue' },
               { id: 'youtube', label: `YouTube (${socialCounts.youtube})`, tone: 'rose' },
@@ -2004,17 +2019,21 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                 ? socialCounts.total
                 : pill.id === 'instagram'
                   ? socialCounts.instagram
-                  : pill.id === 'x'
-                    ? socialCounts.x
-                    : pill.id === 'facebook'
-                      ? socialCounts.facebook
-                      : pill.id === 'youtube'
-                        ? socialCounts.youtube
-                        : pill.id === 'tiktok'
-                          ? socialCounts.tiktok
-                          : pill.id === 'telegram'
-                            ? socialCounts.telegram
-                            : null;
+                  : pill.id === 'gerardo_moron'
+                    ? socialCounts.gerardo_moron
+                    : pill.id === 'notivelita'
+                      ? socialCounts.notivelita
+                      : pill.id === 'x'
+                        ? socialCounts.x
+                        : pill.id === 'facebook'
+                          ? socialCounts.facebook
+                          : pill.id === 'youtube'
+                            ? socialCounts.youtube
+                            : pill.id === 'tiktok'
+                              ? socialCounts.tiktok
+                              : pill.id === 'telegram'
+                                ? socialCounts.telegram
+                                : null;
             return (
               <button
                 key={pill.id}

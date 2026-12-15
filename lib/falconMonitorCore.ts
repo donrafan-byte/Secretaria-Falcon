@@ -42,11 +42,11 @@ const FALCON_MUNICIPALITIES: Array<{
   lng: number;
   aliases: string[];
 }> = [
-  { id: 'miranda', nombre: 'Miranda', capital: 'Santa Ana de Coro', eje: 'Eje Central', lat: 11.4045, lng: -69.6734, aliases: ['santa ana de coro', 'ciudad de coro', 'coro', 'medanos', 'caujarao', 'sabaneta', 'mitare'] },
+  { id: 'miranda', nombre: 'Miranda', capital: 'Santa Ana de Coro', eje: 'Eje Central', lat: 11.4045, lng: -69.6734, aliases: ['santa ana de coro', 'ciudad de coro', 'coro', 'medanos', 'caujarao', 'sabaneta', 'mitare', 'la velita', 'las velitas', 'avenida manaure', 'av manaure', 'van grieken', 'wilfredo medina', 'san jose de coro', 'cruz verde', 'la negrita', 'guzman guillermo', 'el jebe', 'pantano', 'bobare', 'capital falconiana'] },
   { id: 'colina', nombre: 'Colina', capital: 'La Vela de Coro', eje: 'Eje Central', lat: 11.4567, lng: -69.5667, aliases: ['la vela', 'vela de coro', 'colina', 'muaco', 'guaibacoa'] },
   { id: 'zamora', nombre: 'Zamora', capital: 'Puerto Cumarebo', eje: 'Eje Central', lat: 11.4875, lng: -69.3519, aliases: ['cumarebo', 'puerto cumarebo', 'zamora', 'la cienaga', 'tucupido'] },
   { id: 'tocopero', nombre: 'Tocópero', capital: 'Tocópero', eje: 'Eje Central', lat: 11.5015, lng: -69.2542, aliases: ['tocopero'] },
-  { id: 'carirubana', nombre: 'Carirubana', capital: 'Punto Fijo', eje: 'Eje Península', lat: 11.6919, lng: -70.1995, aliases: ['punto fijo', 'carirubana', 'paraguana', 'cardon', 'punta cardon', 'las piedras', 'crp', 'refineria cardon', 'zona franca'] },
+  { id: 'carirubana', nombre: 'Carirubana', capital: 'Punto Fijo', eje: 'Eje Península', lat: 11.6919, lng: -70.1995, aliases: ['punto fijo', 'carirubana', 'paraguana', 'cardon', 'punta cardon', 'las piedras', 'crp', 'refineria cardon', 'zona franca', 'puerta maraven', 'maraven', 'antiguo aeropuerto', 'caja de agua'] },
   { id: 'los-taques', nombre: 'Los Taques', capital: 'Santa Cruz de Los Taques', eje: 'Eje Península', lat: 11.8256, lng: -70.2533, aliases: ['los taques', 'amuay', 'judibana', 'villa marina', 'el pico'] },
   { id: 'falcon', nombre: 'Falcón', capital: 'Pueblo Nuevo', eje: 'Eje Península', lat: 11.9583, lng: -69.9089, aliases: ['pueblo nuevo', 'adicora', 'jadacaquiva', 'buena vista', 'el vinculo', 'cabo san roman', 'municipio falcon'] },
   { id: 'silva', nombre: 'Silva', capital: 'Tucacas', eje: 'Eje Oriental', lat: 10.7908, lng: -68.3256, aliases: ['tucacas', 'morrocoy', 'boca de aroa', 'municipio silva', 'parque nacional morrocoy'] },
@@ -100,11 +100,39 @@ const SOCIAL_CHANNELS: ReadonlyArray<{
   { channel: 'telegram', site: 't.me', label: 'TELEGRAM · FALCÓN' },
 ];
 
+const FEATURED_INSTAGRAM_ACCOUNTS: ReadonlyArray<{
+  id: 'gerardo_moron' | 'notivelita';
+  handle: string;
+  label: string;
+  profileUrl: string;
+  queryTerms: string;
+  credibility: number;
+}> = [
+  {
+    id: 'gerardo_moron',
+    handle: '@version_moron_gerardo',
+    label: 'INSTAGRAM · @version_moron_gerardo',
+    profileUrl: 'https://www.instagram.com/version_moron_gerardo/',
+    queryTerms: '("version_moron_gerardo" OR "gerardomoron" OR "Gerardo Morón" OR "Versión Morón")',
+    credibility: 86,
+  },
+  {
+    id: 'notivelita',
+    handle: '@notivelita',
+    label: 'INSTAGRAM · @notivelita',
+    profileUrl: 'https://www.instagram.com/notivelita/',
+    queryTerms: '("notivelita" OR "NotiVelita" OR "Noti Velita")',
+    credibility: 84,
+  },
+];
+
 const ALLOWED_CATEGORIES = new Set([
   'todos',
   'alertas',
   'redes',
   'instagram',
+  'gerardo_moron',
+  'notivelita',
   'facebook',
   'x',
   'tiktok',
@@ -185,10 +213,22 @@ function formatRelativeTimeEs(ms: number): string {
 
 function isSocialProfileStub(headline: string): boolean {
   const trimmed = headline.trim();
+  const norm = normalizeText(trimmed);
   if (trimmed.length < 36) return true;
-  if (/\(@[a-z0-9_.]+\)\s*(?:[·|•-].*)?$/i.test(trimmed) && trimmed.length < 95) return true;
+  if (/\(@[a-z0-9_.]+\)\s*(?:[·|•-].*)?$/i.test(trimmed) && trimmed.length < 110) return true;
   if (/^(telegram:\s*contact|view\s+@|join\s+channel)/i.test(trimmed)) return true;
   if (/telegram messenger$/i.test(trimmed) && trimmed.length < 70) return true;
+  // Filter out routine social greetings & ads that are not news/events
+  if (
+    /^(buenos dias|buenas noches|feliz (lunes|martes|miercoles|jueves|viernes|sabado|domingo|inicio de semana|dia|fin de semana)|bendecido (lunes|martes|miercoles|jueves|viernes|sabado|domingo|inicio|dia))/.test(
+      norm
+    )
+  ) {
+    return true;
+  }
+  if (/(#publicidad|#buenosdias|#felizdomingo|#felizviernes|ven y disfruta en compania)/.test(norm)) {
+    return true;
+  }
   return false;
 }
 
@@ -199,11 +239,11 @@ function isTrulyFalconRelated(text: string): boolean {
       norm
     );
   const foreignOrIdiomNoise =
-    /\b(maximiliano falcon|colo colo|joseph gonzalez falcon|puerto rico|republica dominicana|ford falcon|millennium falcon|falcon heavy|spacex|vista en un punto fijo|mirar un punto fijo|en un punto fijo|hacia un punto fijo|fijar la vista)\b/.test(
+    /\b(maximiliano falcon|colo colo|joseph gonzalez falcon|puerto rico|republica dominicana|ford falcon|millennium falcon|falcon heavy|spacex|vista en un punto fijo|mirar un punto fijo|en un punto fijo|hacia un punto fijo|fijar la vista|chiclayo|peru)\b/.test(
       norm
     );
   const strongFalconAnchor =
-    /\b(estado falcon|#falcon|falconiano|falconiana|polifalcon|notifalcon|zodi falcon|hidrofalcon|bomberos del estado falcon|punto fijo|paraguana|tucacas|chichiriviche|morrocoy|cumarebo|la vela|santa ana de coro|carirubana|los taques|amuay|cardon|dabajuro|churuguara|capatarida|mauroa|urumaco|yaracal|mirimire|adicora|puerto cumarebo|medanos de coro|moron-coro|falcon-zulia|las velitas|peninsula de paraguana)\b/.test(
+    /\b(estado falcon|#falcon|falconiano|falconiana|capital falconiana|polifalcon|notifalcon|zodi falcon|hidrofalcon|bomberos de falcon|bomberos del estado falcon|punto fijo|paraguana|tucacas|chichiriviche|morrocoy|cumarebo|la vela|santa ana de coro|carirubana|los taques|amuay|cardon|dabajuro|churuguara|capatarida|mauroa|urumaco|yaracal|mirimire|adicora|puerto cumarebo|medanos de coro|moron-coro|falcon-zulia|las velitas|la velita|peninsula de paraguana|avenida manaure|av manaure|van grieken|wilfredo medina|puerta maraven|guzman guillermo|el jebe|cruz verde|san jose de coro)\b/.test(
       norm
     );
   if (foreignOrIdiomNoise) {
@@ -314,8 +354,13 @@ function classifyNewsItem(text: string): {
 function scoreSourceCredibility(
   sourceChannel: OsintSourceChannel,
   sourceName: string,
-  fullContext = ''
+  fullContext = '',
+  sourceAccount?: string
 ): number {
+  if (sourceAccount) {
+    const featured = FEATURED_INSTAGRAM_ACCOUNTS.find((a) => a.id === sourceAccount);
+    if (featured) return featured.credibility;
+  }
   if (sourceChannel !== 'prensa') {
     if (
       /\b(polifalc[oó]n|bomberos|protecci[oó]n civil|cicpc|zodi|gnb|ven\s?911|notifalc[oó]n|nuevo d[ií]a|vtv|uni[oó]n radio|el pitazo)\b/i.test(
@@ -338,6 +383,7 @@ interface ParsedRssItem {
   sourceName: string;
   sourceUrl?: string;
   sourceChannel: OsintSourceChannel;
+  sourceAccount?: string;
   timestampMs: number;
 }
 
@@ -346,6 +392,7 @@ function parseRssXml(
   defaults: {
     fallbackSource: string;
     sourceChannel: OsintSourceChannel;
+    sourceAccount?: string;
     stripGoogleDash?: boolean;
   }
 ): ParsedRssItem[] {
@@ -398,6 +445,7 @@ function parseRssXml(
         sourceName: sourceName.slice(0, 50),
         sourceUrl,
         sourceChannel: defaults.sourceChannel,
+        sourceAccount: defaults.sourceAccount,
         timestampMs,
       });
     }
@@ -623,29 +671,59 @@ export async function getFalconFeedPayload(
 
   try {
     const tasks: Array<Promise<ParsedRssItem[]>> = [];
+    const singleFeaturedIg = FEATURED_INSTAGRAM_ACCOUNTS.find((a) => a.id === category);
     const singleSocialFilter = SOCIAL_CHANNELS.find((s) => s.channel === category);
-    const isSocialOnlyMode = category === 'redes' || Boolean(singleSocialFilter);
+    const isSocialOnlyMode =
+      category === 'redes' || Boolean(singleSocialFilter) || Boolean(singleFeaturedIg);
 
-    // 1. Public social media networks filtered strictly to Estado Falcón & fresh time window
-    const targetSocials = singleSocialFilter ? [singleSocialFilter] : SOCIAL_CHANNELS;
-    for (const sc of targetSocials) {
-      const socialQuery = buildFalconSocialRssQuery(
-        sc.site,
-        axis,
-        category,
-        searchQuery,
-        whenClause
-      );
-      const socialUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(socialQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
-      tasks.push(
-        fetchXmlWithTimeout(socialUrl, 6500).then((xml) =>
-          parseRssXml(xml, {
-            fallbackSource: sc.label,
-            sourceChannel: sc.channel,
-            stripGoogleDash: true,
-          })
-        )
-      );
+    // 1a. Featured Falcón Instagram accounts (@version_moron_gerardo · Gerardo Morón, @notivelita · NotiVelita)
+    const shouldQueryFeaturedIg =
+      Boolean(singleFeaturedIg) ||
+      !singleSocialFilter ||
+      singleSocialFilter.channel === 'instagram';
+    if (shouldQueryFeaturedIg) {
+      const targetAccounts = singleFeaturedIg
+        ? [singleFeaturedIg]
+        : FEATURED_INSTAGRAM_ACCOUNTS;
+      const userClause = searchQuery ? ` ${searchQuery}` : '';
+      for (const acct of targetAccounts) {
+        const acctQuery = `site:instagram.com ${acct.queryTerms}${userClause} ${whenClause}`;
+        const acctUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(acctQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
+        tasks.push(
+          fetchXmlWithTimeout(acctUrl, 6500).then((xml) =>
+            parseRssXml(xml, {
+              fallbackSource: acct.label,
+              sourceChannel: 'instagram',
+              sourceAccount: acct.id,
+              stripGoogleDash: true,
+            })
+          )
+        );
+      }
+    }
+
+    // 1b. Public social media networks filtered strictly to Estado Falcón & fresh time window
+    if (!singleFeaturedIg) {
+      const targetSocials = singleSocialFilter ? [singleSocialFilter] : SOCIAL_CHANNELS;
+      for (const sc of targetSocials) {
+        const socialQuery = buildFalconSocialRssQuery(
+          sc.site,
+          axis,
+          category,
+          searchQuery,
+          whenClause
+        );
+        const socialUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(socialQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
+        tasks.push(
+          fetchXmlWithTimeout(socialUrl, 6500).then((xml) =>
+            parseRssXml(xml, {
+              fallbackSource: sc.label,
+              sourceChannel: sc.channel,
+              stripGoogleDash: true,
+            })
+          )
+        );
+      }
     }
 
     if (!isSocialOnlyMode) {
@@ -728,35 +806,51 @@ export async function getFalconFeedPayload(
       })
       .sort((a, b) => b.timestampMs - a.timestampMs);
 
-    // Balance items across every social network + regional press while keeping newest items first
+    // Balance items across featured Instagram accounts, social networks, and regional press (newest-first)
     let falconItems: ParsedRssItem[] = [];
-    if (singleSocialFilter) {
+    if (singleFeaturedIg) {
+      falconItems = filteredAll
+        .filter((it) => it.sourceAccount === singleFeaturedIg.id)
+        .slice(0, 24);
+    } else if (singleSocialFilter) {
       falconItems = filteredAll
         .filter((it) => it.sourceChannel === singleSocialFilter.channel)
-        .slice(0, 24);
+        .slice(0, 28);
     } else if (category === 'redes') {
-      const perNetworkLimit = 8;
       const selected: ParsedRssItem[] = [];
+      for (const acct of FEATURED_INSTAGRAM_ACCOUNTS) {
+        selected.push(
+          ...filteredAll.filter((it) => it.sourceAccount === acct.id).slice(0, 6)
+        );
+      }
       for (const sc of SOCIAL_CHANNELS) {
         selected.push(
           ...filteredAll
-            .filter((it) => it.sourceChannel === sc.channel)
-            .slice(0, perNetworkLimit)
+            .filter((it) => it.sourceChannel === sc.channel && !it.sourceAccount)
+            .slice(0, 6)
         );
       }
-      falconItems = selected.sort((a, b) => b.timestampMs - a.timestampMs).slice(0, 30);
+      falconItems = selected.sort((a, b) => b.timestampMs - a.timestampMs).slice(0, 34);
     } else {
+      const featuredSelected: ParsedRssItem[] = [];
+      for (const acct of FEATURED_INSTAGRAM_ACCOUNTS) {
+        featuredSelected.push(
+          ...filteredAll.filter((it) => it.sourceAccount === acct.id).slice(0, 6)
+        );
+      }
       const socialSelected: ParsedRssItem[] = [];
       for (const sc of SOCIAL_CHANNELS) {
-        const cap = sc.channel === 'instagram' || sc.channel === 'x' ? 6 : 4;
+        const cap = sc.channel === 'instagram' || sc.channel === 'x' ? 4 : 3;
         socialSelected.push(
-          ...filteredAll.filter((it) => it.sourceChannel === sc.channel).slice(0, cap)
+          ...filteredAll
+            .filter((it) => it.sourceChannel === sc.channel && !it.sourceAccount)
+            .slice(0, cap)
         );
       }
       const pressSelected = filteredAll
         .filter((it) => it.sourceChannel === 'prensa')
         .slice(0, 18);
-      falconItems = [...socialSelected, ...pressSelected].sort(
+      falconItems = [...featuredSelected, ...socialSelected, ...pressSelected].sort(
         (a, b) => b.timestampMs - a.timestampMs
       );
     }
@@ -777,7 +871,12 @@ export async function getFalconFeedPayload(
       const fullContext = `${it.headline} ${it.summary}`;
       const muni = resolveFalconMunicipality(fullContext);
       const cls = classifyNewsItem(fullContext);
-      const credibility = scoreSourceCredibility(it.sourceChannel, it.sourceName, fullContext);
+      const credibility = scoreSourceCredibility(
+        it.sourceChannel,
+        it.sourceName,
+        fullContext,
+        it.sourceAccount
+      );
 
       let corroboratingPeers = 0;
       const myTokens = tokenSets[idx];
@@ -807,19 +906,25 @@ export async function getFalconFeedPayload(
 
       const socialLabel =
         it.sourceChannel !== 'prensa' ? SOCIAL_CHANNEL_DISPLAY[it.sourceChannel] : null;
+      const featuredAcct = it.sourceAccount
+        ? FEATURED_INSTAGRAM_ACCOUNTS.find((a) => a.id === it.sourceAccount)
+        : undefined;
 
       return {
-        id: `osint_${it.sourceChannel}_${it.timestampMs}_${idx}`,
+        id: `osint_${it.sourceAccount || it.sourceChannel}_${it.timestampMs}_${idx}`,
         origin: 'osint' as const,
         sourceChannel: it.sourceChannel,
+        sourceAccount: it.sourceAccount,
         headline: it.headline,
         summary:
           it.summary ||
-          (socialLabel
-            ? `Publicación pública de ${socialLabel} geolocalizada en ${muni.capital}, municipio ${muni.nombre} (${muni.eje}).`
-            : `Reporte regional captado en ${muni.capital}, municipio ${muni.nombre} (${muni.eje}).`),
+          (featuredAcct
+            ? `Publicación de ${featuredAcct.handle} (Instagram) geolocalizada en ${muni.capital}, municipio ${muni.nombre} (${muni.eje}).`
+            : socialLabel
+              ? `Publicación pública de ${socialLabel} geolocalizada en ${muni.capital}, municipio ${muni.nombre} (${muni.eje}).`
+              : `Reporte regional captado en ${muni.capital}, municipio ${muni.nombre} (${muni.eje}).`),
         sourceName: it.sourceName,
-        sourceUrl: it.sourceUrl,
+        sourceUrl: it.sourceUrl || featuredAcct?.profileUrl,
         credibility,
         corroboration,
         category: cls.category,
@@ -834,6 +939,13 @@ export async function getFalconFeedPayload(
         timestampMs: it.timestampMs,
       };
     });
+
+    // Always expose direct profile links to featured monitored Instagram accounts in verified sources
+    for (const acct of FEATURED_INSTAGRAM_ACCOUNTS) {
+      if (!sourcesMap.has(acct.handle)) {
+        sourcesMap.set(acct.handle, { title: `IG ${acct.handle}`, uri: acct.profileUrl });
+      }
+    }
 
     const payload: Record<string, unknown> = {
       items: normalizedItems,

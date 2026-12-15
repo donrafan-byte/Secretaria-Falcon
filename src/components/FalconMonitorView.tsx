@@ -63,6 +63,7 @@ export type FalconMonitorAxis =
 export type FalconMonitorCategory =
   | 'todos'
   | 'alertas'
+  | 'instagram'
   | 'seguridad'
   | 'inteligencia'
   | 'vialidad'
@@ -72,6 +73,7 @@ export type FalconMonitorCategory =
 export interface FalconMonitorFeedItem {
   id: string;
   origin: 'osint' | 'ssc_incident' | 'ssc_gedo' | 'ssc_commission' | 'ssc_drone';
+  sourceChannel?: 'prensa' | 'instagram';
   headline: string;
   summary: string;
   sourceName: string;
@@ -342,6 +344,7 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
   const [legendPopoverOpen, setLegendPopoverOpen] = useState(false);
   const [monitorLayers, setMonitorLayers] = useState({
     osintNews: true,
+    instagramNews: true,
     sscIncidents: true,
     gedoZones: true,
     commissions: true,
@@ -849,9 +852,11 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
       .filter((item) => {
         if (selectedAxis !== 'Todos' && item.eje !== selectedAxis) return false;
         if (selectedCategory === 'alertas' && !item.isAlert) return false;
+        if (selectedCategory === 'instagram' && item.sourceChannel !== 'instagram') return false;
         if (
           selectedCategory !== 'todos' &&
           selectedCategory !== 'alertas' &&
+          selectedCategory !== 'instagram' &&
           item.category !== selectedCategory
         ) {
           return false;
@@ -875,7 +880,12 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
 
   const mapMarkers = useMemo(() => {
     return combinedFeed.filter((item) => {
-      if (item.origin === 'osint' && !monitorLayers.osintNews) return false;
+      if (item.origin === 'osint' && item.sourceChannel === 'instagram' && !monitorLayers.instagramNews) {
+        return false;
+      }
+      if (item.origin === 'osint' && item.sourceChannel !== 'instagram' && !monitorLayers.osintNews) {
+        return false;
+      }
       if (item.origin === 'ssc_incident' && !monitorLayers.sscIncidents) return false;
       if (item.origin === 'ssc_gedo' && !monitorLayers.gedoZones) return false;
       if (item.origin === 'ssc_commission' && !monitorLayers.commissions) return false;
@@ -1022,7 +1032,12 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
         ? 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png'
         : 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
 
-  const alertCount = combinedFeed.filter((i) => i.isAlert).length;
+  const alertCount = [...osintItems, ...internalFeedItems].filter(
+    (i) => (selectedAxis === 'Todos' || i.eje === selectedAxis) && i.isAlert
+  ).length;
+  const instagramCount = osintItems.filter(
+    (i) => (selectedAxis === 'Todos' || i.eje === selectedAxis) && i.sourceChannel === 'instagram'
+  ).length;
 
   return (
     <div className="min-h-full bg-[#060B09] text-slate-100 pb-10">
@@ -1294,11 +1309,13 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                   const dotClasses =
                     item.severity === 'critica'
                       ? 'bg-red-500 border-red-200 shadow-[0_0_16px_rgba(239,68,68,0.95)]'
-                      : item.severity === 'alta'
-                        ? 'bg-amber-500 border-amber-200 shadow-[0_0_14px_rgba(245,158,11,0.9)]'
-                        : item.origin === 'ssc_drone'
-                          ? 'bg-violet-500 border-violet-200 shadow-[0_0_12px_rgba(139,92,246,0.9)]'
-                          : 'bg-emerald-400 border-emerald-100 shadow-[0_0_12px_rgba(52,211,153,0.85)]';
+                      : item.sourceChannel === 'instagram'
+                        ? 'bg-pink-500 border-pink-200 shadow-[0_0_14px_rgba(236,72,153,0.9)]'
+                        : item.severity === 'alta'
+                          ? 'bg-amber-500 border-amber-200 shadow-[0_0_14px_rgba(245,158,11,0.9)]'
+                          : item.origin === 'ssc_drone'
+                            ? 'bg-violet-500 border-violet-200 shadow-[0_0_12px_rgba(139,92,246,0.9)]'
+                            : 'bg-emerald-400 border-emerald-100 shadow-[0_0_12px_rgba(52,211,153,0.85)]';
 
                   return (
                     <RadarMarker
@@ -1399,7 +1416,8 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                       </div>
                       {(
                         [
-                          { key: 'osintNews', label: 'Noticias OSINT Falcón' },
+                          { key: 'osintNews', label: 'Prensa Regional Falcón' },
+                          { key: 'instagramNews', label: 'Instagram Público Falcón' },
                           { key: 'sscIncidents', label: 'Novedades SSC' },
                           { key: 'gedoZones', label: 'Alertas GEDO' },
                           { key: 'commissions', label: 'Comisiones Activas / S.O.S' },
@@ -1458,6 +1476,10 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                       <div className="flex items-center gap-2 text-slate-200">
                         <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                         <span>Alerta Crítica / GEDO / S.O.S</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-slate-200">
+                        <span className="w-3 h-3 rounded-full bg-pink-500 border border-pink-200 shrink-0" />
+                        <span>Instagram Público (Falcón)</span>
                       </div>
                       <div className="flex items-center gap-2 text-slate-200">
                         <span className="w-3 h-3 rounded-full bg-amber-500 border border-amber-200 shrink-0" />
@@ -1782,7 +1804,8 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
           {(
             [
               { id: 'todos', label: 'Todos' },
-              { id: 'alertas', label: `⚡ Alertas (${alertCount})`, highlight: true },
+              { id: 'alertas', label: `⚡ Alertas (${alertCount})`, tone: 'amber' },
+              { id: 'instagram', label: `Instagram (${instagramCount})`, tone: 'pink' },
               { id: 'seguridad', label: 'Seguridad' },
               { id: 'inteligencia', label: 'Inteligencia' },
               { id: 'vialidad', label: 'Vialidad' },
@@ -1791,18 +1814,29 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
             ] as const
           ).map((pill) => {
             const active = selectedCategory === pill.id;
-            const isAlertPill = 'highlight' in pill && pill.highlight;
+            const tone = 'tone' in pill ? pill.tone : undefined;
             return (
               <button
                 key={pill.id}
                 type="button"
-                onClick={() => setSelectedCategory(pill.id)}
+                onClick={() => {
+                  setSelectedCategory(pill.id);
+                  if (pill.id === 'instagram' && instagramCount === 0) {
+                    void fetchOsintFeed({
+                      axis: selectedAxis,
+                      category: 'instagram',
+                      query: searchTerm.trim(),
+                    });
+                  }
+                }}
                 className={`px-3.5 py-1.5 rounded-full font-mono text-xs font-bold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'bg-white text-slate-950 border-white shadow-sm'
-                    : isAlertPill
+                    : tone === 'amber'
                       ? 'bg-amber-950/40 text-amber-300 border-amber-500/60 hover:bg-amber-900/50'
-                      : 'bg-[#0C1310] text-slate-300 border-slate-700/80 hover:border-slate-500 hover:text-white'
+                      : tone === 'pink'
+                        ? 'bg-pink-950/40 text-pink-200 border-pink-500/55 hover:bg-pink-900/50'
+                        : 'bg-[#0C1310] text-slate-300 border-slate-700/80 hover:border-slate-500 hover:text-white'
                 }`}
               >
                 {pill.label}
@@ -1906,11 +1940,13 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                 const leftBarColor =
                   item.severity === 'critica'
                     ? 'border-l-red-500'
-                    : item.severity === 'alta'
-                      ? 'border-l-amber-500'
-                      : item.origin === 'ssc_drone'
-                        ? 'border-l-violet-500'
-                        : 'border-l-emerald-500';
+                    : item.sourceChannel === 'instagram'
+                      ? 'border-l-pink-500'
+                      : item.severity === 'alta'
+                        ? 'border-l-amber-500'
+                        : item.origin === 'ssc_drone'
+                          ? 'border-l-violet-500'
+                          : 'border-l-emerald-500';
                 return (
                   <article
                     key={item.id}
@@ -1918,10 +1954,19 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                   >
                     {/* Metadata Row matching World Monitor card anatomy */}
                     <div className="flex items-center flex-wrap gap-1.5 text-[10px] font-mono">
-                      <span className="w-2 h-2 rounded-full bg-slate-200 shrink-0" />
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          item.sourceChannel === 'instagram' ? 'bg-pink-400' : 'bg-slate-200'
+                        }`}
+                      />
                       <span className="font-bold text-slate-300 uppercase tracking-wide">
                         {item.sourceName}
                       </span>
+                      {item.sourceChannel === 'instagram' && (
+                        <span className="px-1.5 py-0.5 rounded bg-pink-950/90 border border-pink-500/55 text-pink-200 font-bold">
+                          INSTAGRAM
+                        </span>
+                      )}
                       <span className="px-1.5 py-0.5 rounded bg-emerald-950/90 border border-emerald-500/40 text-emerald-300 font-bold">
                         CRED {item.credibility}
                       </span>

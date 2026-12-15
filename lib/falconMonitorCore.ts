@@ -81,6 +81,7 @@ const ALLOWED_AXES = new Set([
 const ALLOWED_CATEGORIES = new Set([
   'todos',
   'alertas',
+  'instagram',
   'seguridad',
   'inteligencia',
   'vialidad',
@@ -92,7 +93,8 @@ const SOURCE_CREDIBILITY: Array<{ pattern: RegExp; score: number }> = [
   { pattern: /notifalc[oó]n|nuevo d[ií]a|la ma[nñ]ana|cactus24/i, score: 88 },
   { pattern: /uni[oó]n radio|el pitazo|efecto cocuyo|el nacional|el universal|tal cual|cr[oó]nica uno/i, score: 86 },
   { pattern: /[uú]ltimas noticias|globovisi[oó]n|vpitv|ntn24|caraota|runrunes|2001|vtv|avn/i, score: 82 },
-  { pattern: /polifalc[oó]n|cicpc|protecci[oó]n civil|inamet|gobernaci[oó]n|ven\s?911|ssc/i, score: 94 },
+  { pattern: /polifalc[oó]n|cicpc|protecci[oó]n civil|inamet|gobernaci[oó]n|ven\s?911|ssc|bomberos|zodi/i, score: 94 },
+  { pattern: /instagram/i, score: 75 },
 ];
 
 function normalizeText(raw: string): string {
@@ -153,18 +155,33 @@ function formatRelativeTimeEs(ms: number): string {
   return new Date(ms).toLocaleDateString('es-VE', { day: '2-digit', month: 'short' });
 }
 
+function isInstagramProfileStub(headline: string): boolean {
+  const trimmed = headline.trim();
+  if (trimmed.length < 38) return true;
+  // Filter out profile bio stubs like "Tiendas DAMASCO+ (@damascovzla) · Caracas" or "Policía de Falcón (@policiadefalcon)"
+  if (/\(@[a-z0-9_.]+\)\s*(?:[·|•-].*)?$/i.test(trimmed) && trimmed.length < 95) return true;
+  return false;
+}
+
 function isTrulyFalconRelated(text: string): boolean {
   const norm = normalizeText(text);
   const choirNoise =
     /\bcoro\s+(infantil|juvenil|polifonico|sinfonico|gospel|municipal|regional|de ninos|de voces|universitario)\b/.test(
       norm
     );
-  const explicitFalconAnchor =
-    /\b(falcon|falconiano|falconiana|polifalcon|notifalcon|punto fijo|paraguana|tucacas|chichiriviche|morrocoy|cumarebo|la vela|santa ana de coro|carirubana|los taques|amuay|cardon|dabajuro|churuguara|capatarida|mauroa|urumaco|yaracal|mirimire|adicora|puerto cumarebo|medanos de coro|moron-coro|falcon-zulia|nuevo dia|cactus24)\b/.test(
+  const foreignSurnameNoise =
+    /\b(maximiliano falcon|colo colo|joseph gonzalez falcon|puerto rico|republica dominicana|ford falcon|millennium falcon|falcon heavy|spacex)\b/.test(
       norm
     );
-  if (explicitFalconAnchor) return true;
-  if (choirNoise) return false;
+  const strongFalconAnchor =
+    /\b(estado falcon|#falcon|falconiano|falconiana|polifalcon|notifalcon|zodi falcon|hidrofalcon|bomberos del estado falcon|punto fijo|paraguana|tucacas|chichiriviche|morrocoy|cumarebo|la vela|santa ana de coro|carirubana|los taques|amuay|cardon|dabajuro|churuguara|capatarida|mauroa|urumaco|yaracal|mirimire|adicora|puerto cumarebo|medanos de coro|moron-coro|falcon-zulia|las velitas|peninsula de paraguana)\b/.test(
+      norm
+    );
+  if (strongFalconAnchor) return true;
+  if (foreignSurnameNoise || choirNoise) return false;
+  if (/\b(falcon)\b/.test(norm) && /\b(venezuela|coro|venezolano|gobernacion|municipio|alcaldia|cicpc|gnb|proteccion civil|bomberos)\b/.test(norm)) {
+    return true;
+  }
   if (
     /\b(en coro|de coro|ciudad de coro|carcel de coro|aeropuerto de coro|hospital de coro|coro,)\b/.test(
       norm
@@ -204,35 +221,35 @@ function classifyNewsItem(text: string): {
   const norm = normalizeText(text);
 
   const isCritical =
-    /\b(asesin|homicid|sicariat|enfrentamiento|tiroteo|explosion|incendio de gran|colapso|fallecid|muerto|muerte|secuestr|alerta roja|emergencia|deslizamiento|inundacion|derrumbe|tranca total|motin|fuga)\b/.test(
+    /\b(asesin|homicid|sicariat|enfrentamiento|tiroteo|explosion|incendio|colapso|fallecid|muerto|muerte|secuestr|alerta roja|emergencia|deslizamiento|inundacion|derrumbe|tranca total|cerraron el paso|motin|fuga)\b/.test(
       norm
     );
   const isHigh =
-    /\b(detenid|aprehendid|incaut|droga|banda|gedo|extorsion|robo|hurto|accidente|volcamiento|colision|arrollado|protesta|manifestacion|cierre vial|apagon|sin agua|falla electrica|tormenta|lluvias fuertes|oleaje|proteccion civil|polifalcon|cicpc|gnb|conas|ven 911)\b/.test(
+    /\b(detenid|aprehendid|incaut|droga|banda|gedo|extorsion|robo|hurto|accidente|volcamiento|colision|arrollado|protesta|manifestacion|cierre vial|apagon|sin agua|falla electrica|tormenta|lluvias fuertes|oleaje|proteccion civil|polifalcon|cicpc|gnb|conas|ven 911|bomberos)\b/.test(
       norm
     );
 
   let category: 'seguridad' | 'inteligencia' | 'vialidad' | 'servicios' | 'clima' = 'seguridad';
   if (
-    /\b(lluvia|tormenta|oleaje|inundacion|vaguada|clima|inamet|playa|costa|morrocoy|adicora|deslizamiento|proteccion civil|rio|desbordamiento)\b/.test(
+    /\b(lluvia|tormenta|oleaje|inundacion|vaguada|clima|inamet|playa|costa|morrocoy|adicora|deslizamiento|proteccion civil|rio|desbordamiento|incendio de vegetacion)\b/.test(
       norm
     )
   ) {
     category = 'clima';
   } else if (
-    /\b(accidente|colision|volcamiento|choque|carretera|autopista|troncal|moron-coro|falcon-zulia|coro-punto fijo|transito|vialidad|vial|motorizado|arrollado|puente)\b/.test(
+    /\b(accidente|colision|volcamiento|choque|carretera|autopista|troncal|moron-coro|falcon-zulia|coro-punto fijo|transito|vialidad|vial|motorizado|arrollado|puente|cerraron el paso)\b/.test(
       norm
     )
   ) {
     category = 'vialidad';
   } else if (
-    /\b(agua|hidrofalcon|electric|corpoelec|apagon|gas|combustible|gasolina|refineria|cardon|amuay|crp|telecomunic|cantv|protesta|servicio|hospital|salud)\b/.test(
+    /\b(agua|hidrofalcon|hidroven|electric|corpoelec|apagon|gas|combustible|gasolina|refineria|cardon|amuay|crp|telecomunic|cantv|protesta|servicio|hospital|salud|saneamiento)\b/.test(
       norm
     )
   ) {
     category = 'servicios';
   } else if (
-    /\b(banda|gedo|narcotraf|droga|incaut|contrabando|cicpc|conas|dgcim|sebin|inteligencia|operativo|desmantel|solicitado|trata|extorsion)\b/.test(
+    /\b(banda|gedo|narcotraf|droga|incaut|contrabando|cicpc|conas|dgcim|sebin|inteligencia|operativo|desmantel|solicitado|trata|extorsion|zodi)\b/.test(
       norm
     )
   ) {
@@ -252,7 +269,13 @@ function classifyNewsItem(text: string): {
   };
 }
 
-function scoreSourceCredibility(sourceName: string): number {
+function scoreSourceCredibility(sourceName: string, fullContext = ''): number {
+  if (/instagram/i.test(sourceName)) {
+    if (/\b(polifalc[oó]n|bomberos|protecci[oó]n civil|cicpc|zodi|gnb|ven\s?911|notifalc[oó]n|nuevo d[ií]a)\b/i.test(fullContext)) {
+      return 84;
+    }
+    return 74;
+  }
   for (const rule of SOURCE_CREDIBILITY) {
     if (rule.pattern.test(sourceName)) return rule.score;
   }
@@ -264,10 +287,14 @@ interface ParsedRssItem {
   summary: string;
   sourceName: string;
   sourceUrl?: string;
+  sourceChannel: 'prensa' | 'instagram';
   timestampMs: number;
 }
 
-function parseGoogleNewsRss(xml: string): ParsedRssItem[] {
+function parseRssXml(
+  xml: string,
+  defaults: { fallbackSource: string; sourceChannel: 'prensa' | 'instagram'; stripGoogleDash?: boolean }
+): ParsedRssItem[] {
   const results: ParsedRssItem[] = [];
   const itemMatches = xml.matchAll(/<item>([\s\S]*?)<\/item>/gi);
   for (const match of itemMatches) {
@@ -281,14 +308,21 @@ function parseGoogleNewsRss(xml: string): ParsedRssItem[] {
     const fullTitle = decodeHtmlEntities(rawTitle);
     const sourceFromTag = decodeHtmlEntities(rawSource);
     let headline = fullTitle;
-    let sourceName = sourceFromTag || 'Prensa Regional Falcón';
+    let sourceName = sourceFromTag || defaults.fallbackSource;
 
-    const dashIdx = fullTitle.lastIndexOf(' - ');
-    if (dashIdx > 15) {
-      headline = fullTitle.slice(0, dashIdx).trim();
-      if (!sourceFromTag) {
-        sourceName = fullTitle.slice(dashIdx + 3).trim() || sourceName;
+    if (defaults.stripGoogleDash !== false) {
+      const dashIdx = fullTitle.lastIndexOf(' - ');
+      if (dashIdx > 15) {
+        headline = fullTitle.slice(0, dashIdx).trim();
+        if (!sourceFromTag) {
+          sourceName = fullTitle.slice(dashIdx + 3).trim() || sourceName;
+        }
       }
+    }
+
+    if (defaults.sourceChannel === 'instagram') {
+      sourceName = 'INSTAGRAM · FALCÓN';
+      if (isInstagramProfileStub(headline)) continue;
     }
 
     const cleanDesc = decodeHtmlEntities(rawDesc);
@@ -303,12 +337,13 @@ function parseGoogleNewsRss(xml: string): ParsedRssItem[] {
     const timestampMs = Number.isFinite(parsedTime) ? parsedTime : Date.now();
     const sourceUrl = sanitizeHttpUrl(decodeHtmlEntities(rawLink));
 
-    if (headline.length >= 12) {
+    if (headline.length >= 14) {
       results.push({
-        headline: headline.slice(0, 150),
+        headline: headline.slice(0, 160),
         summary,
         sourceName: sourceName.slice(0, 50),
         sourceUrl,
+        sourceChannel: defaults.sourceChannel,
         timestampMs,
       });
     }
@@ -316,37 +351,70 @@ function parseGoogleNewsRss(xml: string): ParsedRssItem[] {
   return results;
 }
 
+function buildAxisClause(axis: string): string {
+  return axis === 'Eje Central'
+    ? '("Santa Ana de Coro" OR "La Vela de Coro" OR Cumarebo OR Tocópero OR "Estado Falcón")'
+    : axis === 'Eje Península'
+      ? '("Punto Fijo" OR Paraguaná OR Carirubana OR "Los Taques" OR Amuay OR Cardón OR Adícora)'
+      : axis === 'Eje Oriental'
+        ? '(Tucacas OR Chichiriviche OR Morrocoy OR "San Juan de los Cayos" OR Yaracal OR Mirimire OR Píritu Falcón)'
+        : axis === 'Eje Occidental'
+          ? '(Dabajuro OR Capatárida OR Buchivacoa OR "Mene de Mauroa" OR Urumaco OR Pedregal Falcón)'
+          : axis === 'Eje La Sierra'
+            ? '(Churuguara OR Cabure OR "Sierra de Falcón" OR Curimagua OR "Santa Cruz de Bucaral" OR "Estado Falcón")'
+            : '("Estado Falcón" OR "Punto Fijo" OR Paraguaná OR Polifalcón OR Tucacas OR Chichiriviche OR Cumarebo OR "La Vela de Coro" OR "Santa Ana de Coro" OR NotiFalcón)';
+}
+
+function buildCategoryClause(category: string): string {
+  return category === 'seguridad'
+    ? ' (Polifalcón OR seguridad OR detenido OR suceso OR policía OR CICPC OR bomberos)'
+    : category === 'inteligencia'
+      ? ' (CICPC OR GNB OR operativo OR incautación OR banda OR droga OR ZODI)'
+      : category === 'vialidad'
+        ? ' (accidente OR tránsito OR carretera OR Morón-Coro OR Falcón-Zulia OR vialidad OR tranca)'
+        : category === 'servicios'
+          ? ' (agua OR Hidrofalcón OR electricidad OR Corpoelec OR gas OR combustible OR protesta)'
+          : category === 'clima'
+            ? ' (lluvias OR clima OR Protección Civil OR inundación OR oleaje OR Morrocoy OR incendio)'
+            : category === 'alertas'
+              ? ' (alerta OR emergencia OR accidente OR incendio OR Polifalcón OR Protección Civil OR bomberos)'
+              : '';
+}
+
 function buildFalconRssQuery(axis: string, category: string, customQuery: string): string {
-  const axisClause =
-    axis === 'Eje Central'
-      ? '("Santa Ana de Coro" OR "La Vela de Coro" OR Cumarebo OR Tocópero OR "Estado Falcón")'
-      : axis === 'Eje Península'
-        ? '("Punto Fijo" OR Paraguaná OR Carirubana OR "Los Taques" OR Amuay OR Cardón OR Adícora)'
-        : axis === 'Eje Oriental'
-          ? '(Tucacas OR Chichiriviche OR Morrocoy OR "San Juan de los Cayos" OR Yaracal OR Mirimire OR Píritu Falcón)'
-          : axis === 'Eje Occidental'
-            ? '(Dabajuro OR Capatárida OR Buchivacoa OR "Mene de Mauroa" OR Urumaco OR Pedregal Falcón)'
-            : axis === 'Eje La Sierra'
-              ? '(Churuguara OR Cabure OR "Sierra de Falcón" OR Curimagua OR "Santa Cruz de Bucaral" OR "Estado Falcón")'
-              : '("Estado Falcón" OR "Punto Fijo" OR Paraguaná OR Polifalcón OR Tucacas OR Chichiriviche OR Cumarebo OR "La Vela de Coro" OR "Santa Ana de Coro" OR NotiFalcón)';
-
-  const catClause =
-    category === 'seguridad'
-      ? ' (Polifalcón OR seguridad OR detenido OR suceso OR policía OR CICPC)'
-      : category === 'inteligencia'
-        ? ' (CICPC OR GNB OR operativo OR incautación OR banda OR droga)'
-        : category === 'vialidad'
-          ? ' (accidente OR tránsito OR carretera OR Morón-Coro OR Falcón-Zulia OR vialidad)'
-          : category === 'servicios'
-            ? ' (agua OR Hidrofalcón OR electricidad OR Corpoelec OR gas OR combustible OR protesta)'
-            : category === 'clima'
-              ? ' (lluvias OR clima OR Protección Civil OR inundación OR oleaje OR Morrocoy)'
-              : category === 'alertas'
-                ? ' (alerta OR emergencia OR accidente OR incendio OR Polifalcón OR Protección Civil)'
-                : '';
-
+  const axisClause = buildAxisClause(axis);
+  const catClause = buildCategoryClause(category);
   const userClause = customQuery ? ` ${customQuery}` : '';
   return `${axisClause}${catClause}${userClause} -"Coro Infantil" -"coro polifónico" -"coro sinfónico"`;
+}
+
+function buildFalconInstagramRssQuery(axis: string, category: string, customQuery: string): string {
+  const axisClause = buildAxisClause(axis);
+  const catClause =
+    buildCategoryClause(category) ||
+    ' (noticia OR suceso OR alerta OR detenido OR accidente OR incendio OR operativo OR Polifalcón OR bomberos OR CICPC OR denuncia OR emergencia OR lluvias OR agua OR electricidad OR ZODI OR "Protección Civil")';
+  const userClause = customQuery ? ` ${customQuery}` : '';
+  return `site:instagram.com ${axisClause}${catClause}${userClause} -"Coro Infantil" -"Colo Colo"`;
+}
+
+async function fetchXmlWithTimeout(url: string, timeoutMs = 6500): Promise<string> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; SSCFalconMonitor/1.0)',
+        Accept: 'application/rss+xml, application/xml, text/xml',
+      },
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    return await resp.text();
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 function extractJsonPayload(rawText: string): unknown {
@@ -472,40 +540,93 @@ export async function getFalconFeedPayload(
   }
 
   try {
-    const rssQuery = buildFalconRssQuery(axis, category, searchQuery);
-    const primaryUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(rssQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
+    const tasks: Array<Promise<ParsedRssItem[]>> = [];
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 9000);
-    let xml = '';
-    try {
-      const resp = await fetch(primaryUrl, {
-        signal: controller.signal,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; SSCFalconMonitor/1.0)',
-          Accept: 'application/rss+xml, application/xml, text/xml',
-        },
-      });
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status} desde el servicio de noticias`);
+    // 1. Public Instagram posts from Estado Falcón (indexed via Google News RSS site:instagram.com)
+    const igQuery = buildFalconInstagramRssQuery(axis, category, searchQuery);
+    const igUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(igQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
+    tasks.push(
+      fetchXmlWithTimeout(igUrl, 7000).then((xml) =>
+        parseRssXml(xml, {
+          fallbackSource: 'INSTAGRAM · FALCÓN',
+          sourceChannel: 'instagram',
+          stripGoogleDash: true,
+        })
+      )
+    );
+
+    if (category !== 'instagram') {
+      // 2. Google News Venezuela RSS filtered to Estado Falcón
+      const rssQuery = buildFalconRssQuery(axis, category, searchQuery);
+      const primaryUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(rssQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
+      tasks.push(
+        fetchXmlWithTimeout(primaryUrl, 7000).then((xml) =>
+          parseRssXml(xml, {
+            fallbackSource: 'Prensa Regional Falcón',
+            sourceChannel: 'prensa',
+            stripGoogleDash: true,
+          })
+        )
+      );
+
+      // 3. Direct regional Falcón newsrooms (NotiFalcón, Nuevo Día, Cactus24)
+      const regionalFeeds: Array<{ url: string; source: string }> = [
+        { url: 'https://notifalcon.com/feed/', source: 'NotiFalcón' },
+        { url: 'https://nuevodia.com.ve/feed/', source: 'Nuevo Día' },
+        { url: 'https://cactus24.com.ve/feed/', source: 'Cactus24' },
+      ];
+      for (const rf of regionalFeeds) {
+        tasks.push(
+          fetchXmlWithTimeout(rf.url, 5500).then((xml) =>
+            parseRssXml(xml, {
+              fallbackSource: rf.source,
+              sourceChannel: 'prensa',
+              stripGoogleDash: false,
+            })
+          )
+        );
       }
-      xml = await resp.text();
-    } finally {
-      clearTimeout(timeoutId);
     }
 
-    const parsedItems = parseGoogleNewsRss(xml);
+    const settled = await Promise.allSettled(tasks);
+    const allParsed: ParsedRssItem[] = [];
+    for (const res of settled) {
+      if (res.status === 'fulfilled') {
+        allParsed.push(...res.value);
+      }
+    }
+
+    if (allParsed.length === 0) {
+      throw new Error('No se obtuvo respuesta de las fuentes RSS de Falcón en este momento.');
+    }
+
+    const searchNorm = normalizeText(searchQuery);
     const seenHeadlines = new Set<string>();
-    const falconItems = parsedItems
+    const filteredAll = allParsed
       .filter((it) => isTrulyFalconRelated(`${it.headline} ${it.summary} ${it.sourceName}`))
       .filter((it) => {
-        const key = normalizeText(it.headline).slice(0, 65);
+        if (!searchNorm) return true;
+        return normalizeText(`${it.headline} ${it.summary} ${it.sourceName}`).includes(searchNorm);
+      })
+      .filter((it) => {
+        const key = normalizeText(it.headline).slice(0, 62);
         if (seenHeadlines.has(key)) return false;
         seenHeadlines.add(key);
         return true;
       })
-      .sort((a, b) => b.timestampMs - a.timestampMs)
-      .slice(0, 22);
+      .sort((a, b) => b.timestampMs - a.timestampMs);
+
+    // Balance Instagram + Press items so Instagram public posts always surface cleanly alongside regional press
+    const igSelected = filteredAll
+      .filter((it) => it.sourceChannel === 'instagram')
+      .slice(0, category === 'instagram' ? 22 : 10);
+    const pressSelected = filteredAll
+      .filter((it) => it.sourceChannel === 'prensa')
+      .slice(0, category === 'instagram' ? 0 : 18);
+
+    const falconItems = [...igSelected, ...pressSelected].sort(
+      (a, b) => b.timestampMs - a.timestampMs
+    );
 
     const tokenSets = falconItems.map((it) =>
       new Set(
@@ -523,7 +644,7 @@ export async function getFalconFeedPayload(
       const fullContext = `${it.headline} ${it.summary}`;
       const muni = resolveFalconMunicipality(fullContext);
       const cls = classifyNewsItem(fullContext);
-      const credibility = scoreSourceCredibility(it.sourceName);
+      const credibility = scoreSourceCredibility(it.sourceName, fullContext);
 
       let corroboratingPeers = 0;
       const myTokens = tokenSets[idx];
@@ -552,12 +673,15 @@ export async function getFalconFeedPayload(
       const jitterLng = ((idx % 3) - 1) * 0.0095;
 
       return {
-        id: `osint_rss_${it.timestampMs}_${idx}`,
+        id: `osint_${it.sourceChannel}_${it.timestampMs}_${idx}`,
         origin: 'osint' as const,
+        sourceChannel: it.sourceChannel,
         headline: it.headline,
         summary:
           it.summary ||
-          `Reporte regional captado en ${muni.capital}, municipio ${muni.nombre} (${muni.eje}).`,
+          (it.sourceChannel === 'instagram'
+            ? `Publicación pública de Instagram geolocalizada en ${muni.capital}, municipio ${muni.nombre} (${muni.eje}).`
+            : `Reporte regional captado en ${muni.capital}, municipio ${muni.nombre} (${muni.eje}).`),
         sourceName: it.sourceName,
         sourceUrl: it.sourceUrl,
         credibility,

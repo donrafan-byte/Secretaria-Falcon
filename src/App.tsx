@@ -43,6 +43,7 @@ import {
   Navigation,
   Phone,
   Plus,
+  Radar,
   Radio,
   Search,
   Settings,
@@ -252,9 +253,11 @@ import {
   type OrphanLiveLocationFinding,
 } from './lib/dataAudit';
 import { DataAuditModal } from './components/DataAuditModal';
+import { FalconMonitorView } from './components/FalconMonitorView';
 
 type AppTab =
   | 'mapa'
+  | 'monitor'
   | 'comando'
   | 'unidades'
   | 'comisiones'
@@ -762,6 +765,7 @@ export default function App() {
   useEffect(() => {
     if (!isStrictOperator) return;
     if (
+      activeTab === 'monitor' ||
       activeTab === 'comando' ||
       activeTab === 'criminalidad' ||
       activeTab === 'comisiones'
@@ -5392,6 +5396,7 @@ export default function App() {
           {(
             [
               { id: 'mapa', label: 'Mapa', restrictedForOperator: false },
+              { id: 'monitor', label: 'Monitor', restrictedForOperator: true },
               { id: 'comando', label: 'Comando', restrictedForOperator: true },
               { id: 'unidades', label: 'Polifalcón', restrictedForOperator: false },
               { id: 'comisiones', label: 'Comisiones', restrictedForOperator: true },
@@ -6941,6 +6946,26 @@ export default function App() {
 
         {activeTab !== 'mapa' && (
           <div className="h-full overflow-y-auto pb-16 md:pb-0">
+            {activeTab === 'monitor' && canViewOperationalOverview && (
+              <FalconMonitorView
+                incidents={incidents}
+                liveIncidents24h={liveIncidents24h}
+                commissions={commissions}
+                gangZones={gangZones}
+                patrolPoints={patrolPoints}
+                canUseGeminiAi={canUseGeminiAi}
+                onLocateOnMainMap={(lat, lng, zoom) => {
+                  setLayers((prev) => ({
+                    ...prev,
+                    boundaries: true,
+                    incidents: true,
+                    commissions: true,
+                  }));
+                  focusOnCoords(lat, lng, zoom ?? 13);
+                }}
+              />
+            )}
+
             {activeTab === 'comando' && canViewOperationalOverview && (
               <CommandDashboardView
                 commissions={commissions}
@@ -7314,7 +7339,7 @@ export default function App() {
             {(
               [
                 { id: 'mapa', label: 'Mapa', Icon: MapPin },
-                { id: 'comisiones', label: 'Comisiones', Icon: Users },
+                { id: 'monitor', label: 'Monitor', Icon: Radar },
                 { id: 'criminalidad', label: 'Delitos', Icon: Flame },
                 { id: 'comando', label: 'Comando', Icon: BarChart3 },
               ] as const
@@ -7346,18 +7371,21 @@ export default function App() {
 
             {(() => {
               const isSecondaryActive =
+                activeTab === 'comisiones' ||
                 activeTab === 'unidades' ||
                 activeTab === 'verificacion' ||
                 activeTab === 'inteligencia';
               const active = mobileMoreSheetOpen || isSecondaryActive;
               const secondaryLabel =
-                activeTab === 'unidades'
-                  ? 'Polifalcón'
-                  : activeTab === 'verificacion'
-                    ? 'SIIPOL'
-                    : activeTab === 'inteligencia'
-                      ? 'OSC'
-                      : 'Más';
+                activeTab === 'comisiones'
+                  ? 'Comisiones'
+                  : activeTab === 'unidades'
+                    ? 'Polifalcón'
+                    : activeTab === 'verificacion'
+                      ? 'SIIPOL'
+                      : activeTab === 'inteligencia'
+                        ? 'OSC'
+                        : 'Más';
               return (
                 <button
                   type="button"
@@ -7422,6 +7450,13 @@ export default function App() {
                 <div className="grid grid-cols-1 gap-2">
                   {(
                     [
+                      {
+                        id: 'comisiones',
+                        title: 'Comisiones Activas',
+                        subtitle: 'Despliegues terrestres, marítimos y patrullaje dron',
+                        Icon: Users,
+                        accent: 'text-emerald-300 bg-emerald-500/12 border-emerald-500/30',
+                      },
                       {
                         id: 'unidades',
                         title: 'Unidades SSC / Polifalcón',

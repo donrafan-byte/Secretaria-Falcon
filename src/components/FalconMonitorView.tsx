@@ -1,0 +1,1868 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import L from 'leaflet';
+import {
+  MapContainer as LeafletMap,
+  Marker as RawLeafletMarker,
+  Polygon as LeafletPolygon,
+  TileLayer,
+  useMap as useLeafletMap,
+} from 'react-leaflet';
+import {
+  AlertTriangle,
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Copy,
+  Download,
+  ExternalLink,
+  Layers,
+  Loader2,
+  MapPin,
+  Maximize2,
+  Minimize2,
+  Minus,
+  Plus,
+  Radar,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  X,
+  Zap,
+} from 'lucide-react';
+import { auth } from '../lib/firebase';
+import {
+  FALCON_MUNICIPALITY_BOUNDARIES,
+  FALCON_STATE_BOUNDARY,
+  type MunicipalityBoundary,
+} from '../data/trujilloBoundaries';
+import {
+  INCIDENT_TYPE_LABELS,
+  getDestacamentoMeta,
+  isEnvironmentalIncidentType,
+  isPublicOrderIncidentType,
+  isTrafficIncidentType,
+  type Commission,
+  type GangZone,
+  type Incident,
+  type PatrolPoint,
+} from '../types/operations';
+
+export type FalconMonitorAxis =
+  | 'Todos'
+  | 'Eje Central'
+  | 'Eje Península'
+  | 'Eje Oriental'
+  | 'Eje Occidental'
+  | 'Eje La Sierra';
+
+export type FalconMonitorCategory =
+  | 'todos'
+  | 'alertas'
+  | 'seguridad'
+  | 'inteligencia'
+  | 'vialidad'
+  | 'servicios'
+  | 'clima';
+
+export interface FalconMonitorFeedItem {
+  id: string;
+  origin: 'osint' | 'ssc_incident' | 'ssc_gedo' | 'ssc_commission' | 'ssc_drone';
+  headline: string;
+  summary: string;
+  sourceName: string;
+  sourceUrl?: string;
+  credibility: number;
+  corroboration: 'VERIFICADO' | 'MULTI-FUENTE' | 'UN SOLO MEDIO';
+  category: 'seguridad' | 'inteligencia' | 'vialidad' | 'servicios' | 'clima';
+  severity: 'critica' | 'alta' | 'media' | 'baja';
+  isAlert: boolean;
+  municipio: string;
+  eje: string;
+  sector: string;
+  lat: number;
+  lng: number;
+  publishedLabel: string;
+  timestampMs?: number;
+}
+
+interface GroundingSource {
+  title: string;
+  uri: string;
+}
+
+interface AnalystSynthesis {
+  threatLevel: 'BAJO' | 'MODERADO' | 'ELEVADO' | 'CRITICO';
+  headline: string;
+  executiveSummary: string;
+  axisAssessments: Array<{
+    eje: string;
+    status: 'ESTABLE' | 'VIGILANCIA' | 'ALERTA';
+    summary: string;
+  }>;
+  keyRisks: string[];
+  recommendations: string[];
+  sources: GroundingSource[];
+  axis: string;
+  generatedAt: string;
+}
+
+interface FalconMonitorViewProps {
+  incidents: Incident[];
+  liveIncidents24h: Incident[];
+  commissions: Commission[];
+  gangZones: GangZone[];
+  patrolPoints: PatrolPoint[];
+  canUseGeminiAi: boolean;
+  onLocateOnMainMap: (lat: number, lng: number, zoom?: number) => void;
+}
+
+const FALCON_CENTER: [number, number] = [11.22, -69.68];
+const FALCON_MAX_BOUNDS: [[number, number], [number, number]] = [
+  [10.25, -71.55],
+  [12.4, -67.95],
+];
+
+const AXIS_FOCUS_CONFIG: Record<
+  FalconMonitorAxis,
+  { center: [number, number]; zoom: number; destacamento?: string; label: string }
+> = {
+  Todos: { center: [11.22, -69.68], zoom: 8, label: 'Principal' },
+  'Eje Central': {
+    center: [11.43, -69.53],
+    zoom: 10,
+    destacamento: 'REG-CENTRAL',
+    label: 'Eje Central',
+  },
+  'Eje Península': {
+    center: [11.82, -70.06],
+    zoom: 10,
+    destacamento: 'REG-PARAGUANA',
+    label: 'Eje Península',
+  },
+  'Eje Oriental': {
+    center: [10.95, -68.58],
+    zoom: 9,
+    destacamento: 'REG-COSTA-ORIENTAL',
+    label: 'Eje Oriental',
+  },
+  'Eje Occidental': {
+    center: [10.96, -70.64],
+    zoom: 9,
+    destacamento: 'REG-OCCIDENTE',
+    label: 'Eje Occidental',
+  },
+  'Eje La Sierra': {
+    center: [10.96, -69.56],
+    zoom: 10,
+    destacamento: 'REG-SIERRA',
+    label: 'Eje La Sierra',
+  },
+};
+
+const CATEGORY_LABELS: Record<FalconMonitorFeedItem['category'], string> = {
+  seguridad: 'SEGURIDAD',
+  inteligencia: 'INTELIGENCIA',
+  vialidad: 'VIALIDAD',
+  servicios: 'SERVICIOS',
+  clima: 'CLIMA / COSTAS',
+};
+
+const CATEGORY_BADGE_CLASSES: Record<FalconMonitorFeedItem['category'], string> = {
+  seguridad: 'bg-red-950/90 border-red-500/60 text-red-200',
+  inteligencia: 'bg-violet-950/90 border-violet-400/60 text-violet-200',
+  vialidad: 'bg-sky-950/90 border-sky-400/60 text-sky-200',
+  servicios: 'bg-amber-950/90 border-amber-400/60 text-amber-200',
+  clima: 'bg-teal-950/90 border-teal-400/60 text-teal-200',
+};
+
+function sanitizeExternalUrl(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function formatRelativeTimeEs(ms?: number): string {
+  if (!ms || !Number.isFinite(ms)) return 'Reciente';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return 'ahora mismo';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `hace ${diffMin} min`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `hace ${diffHr} ${diffHr === 1 ? 'hora' : 'horas'}`;
+  const diffDays = Math.floor(diffHr / 24);
+  return `hace ${diffDays} ${diffDays === 1 ? 'día' : 'días'}`;
+}
+
+function normalizeSearchText(v: string): string {
+  return v
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function resolveAxisFromMunicipality(muniName?: string): string {
+  const norm = normalizeSearchText(muniName || '');
+  const found = FALCON_MUNICIPALITY_BOUNDARIES.find(
+    (m) =>
+      normalizeSearchText(m.nombre) === norm ||
+      norm.includes(normalizeSearchText(m.nombre)) ||
+      norm.includes(normalizeSearchText(m.capital))
+  );
+  if (!found) return 'Eje Central';
+  return getDestacamentoMeta(found.destacamento).shortLabel;
+}
+
+function MonitorMapController({
+  cameraTarget,
+  zoomAction,
+}: {
+  cameraTarget: { lat: number; lng: number; zoom: number; seq: number } | null;
+  zoomAction: { delta: number; seq: number } | null;
+}) {
+  const map = useLeafletMap();
+  const lastCamSeq = useRef<number>(0);
+  const lastZoomSeq = useRef<number>(0);
+
+  useEffect(() => {
+    if (!map) return;
+    const container = map.getContainer();
+    const timer = window.setTimeout(() => map.invalidateSize({ pan: false }), 160);
+    const observer = new ResizeObserver(() => map.invalidateSize({ pan: false }));
+    observer.observe(container);
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [map]);
+
+  useEffect(() => {
+    if (!map || !cameraTarget || lastCamSeq.current === cameraTarget.seq) return;
+    lastCamSeq.current = cameraTarget.seq;
+    map.flyTo([cameraTarget.lat, cameraTarget.lng], cameraTarget.zoom, { duration: 0.55 });
+  }, [map, cameraTarget]);
+
+  useEffect(() => {
+    if (!map || !zoomAction || lastZoomSeq.current === zoomAction.seq) return;
+    lastZoomSeq.current = zoomAction.seq;
+    const nextZoom = Math.max(7, Math.min(16, map.getZoom() + zoomAction.delta));
+    map.setZoom(nextZoom, { animate: true });
+  }, [map, zoomAction]);
+
+  return null;
+}
+
+function RadarMarker({
+  position,
+  children,
+  onClick,
+  zIndex = 20,
+  title,
+}: {
+  position: [number, number];
+  children: React.ReactNode;
+  onClick?: () => void;
+  zIndex?: number;
+  title?: string;
+}) {
+  const iconCacheRef = useRef<{ html: string; icon: L.DivIcon } | null>(null);
+  const html = `<div style="display:inline-block;transform:translate(-50%,-50%);cursor:pointer;">${renderToStaticMarkup(
+    <>{children}</>
+  )}</div>`;
+
+  if (!iconCacheRef.current || iconCacheRef.current.html !== html) {
+    iconCacheRef.current = {
+      html,
+      icon: L.divIcon({
+        html,
+        className: 'ssc-leaflet-div-icon',
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+      }),
+    };
+  }
+
+  const onClickRef = useRef(onClick);
+  onClickRef.current = onClick;
+
+  const eventHandlers = useMemo(
+    () =>
+      onClick
+        ? {
+            click: (e: L.LeafletMouseEvent) => {
+              L.DomEvent.stopPropagation(e);
+              onClickRef.current?.();
+            },
+          }
+        : undefined,
+    [Boolean(onClick)]
+  );
+
+  return (
+    <RawLeafletMarker
+      position={position}
+      icon={iconCacheRef.current.icon}
+      zIndexOffset={zIndex * 10}
+      title={title}
+      eventHandlers={eventHandlers}
+    />
+  );
+}
+
+export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
+  incidents,
+  liveIncidents24h,
+  commissions,
+  gangZones,
+  patrolPoints,
+  canUseGeminiAi,
+  onLocateOnMainMap,
+}) => {
+  const [showTopAiBanner, setShowTopAiBanner] = useState(true);
+  const [selectedAxis, setSelectedAxis] = useState<FalconMonitorAxis>('Todos');
+  const [selectedCategory, setSelectedCategory] = useState<FalconMonitorCategory>('todos');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [searchDropdownOpen, setSearchDropdownOpen] = useState(false);
+
+  // Map UI controls matching World Monitor
+  const [mapCollapsed, setMapCollapsed] = useState(false);
+  const [mapExpanded, setMapExpanded] = useState(false);
+  const [mapStyle, setMapStyle] = useState<'2d' | 'satellite' | 'terrain'>('2d');
+  const [layersPopoverOpen, setLayersPopoverOpen] = useState(false);
+  const [legendPopoverOpen, setLegendPopoverOpen] = useState(false);
+  const [monitorLayers, setMonitorLayers] = useState({
+    osintNews: true,
+    sscIncidents: true,
+    gedoZones: true,
+    commissions: true,
+    drones: true,
+    municipalities: true,
+  });
+  const [cameraTarget, setCameraTarget] = useState<{
+    lat: number;
+    lng: number;
+    zoom: number;
+    seq: number;
+  } | null>(null);
+  const [zoomAction, setZoomAction] = useState<{ delta: number; seq: number } | null>(null);
+  const [selectedItem, setSelectedItem] = useState<FalconMonitorFeedItem | null>(null);
+  const [selectedMuniId, setSelectedMuniId] = useState<string | null>(null);
+
+  // Live OSINT Feed state
+  const [osintItems, setOsintItems] = useState<FalconMonitorFeedItem[]>([]);
+  const [osintSources, setOsintSources] = useState<GroundingSource[]>([]);
+  const [osintUpdatedAt, setOsintUpdatedAt] = useState<string | null>(null);
+  const [osintLoading, setOsintLoading] = useState(false);
+  const [osintError, setOsintError] = useState<string | null>(null);
+
+  // AI Analyst Synthesis state
+  const [analystOpen, setAnalystOpen] = useState(false);
+  const [analystLoading, setAnalystLoading] = useState(false);
+  const [analystError, setAnalystError] = useState<string | null>(null);
+  const [analystData, setAnalystData] = useState<AnalystSynthesis | null>(null);
+  const [analystQuestion, setAnalystQuestion] = useState('');
+  const [copiedNotice, setCopiedNotice] = useState(false);
+
+  const hasAutoLoadedOsintRef = useRef(false);
+
+  // Map internal SSC Falcón operational data into unified Monitor feed items
+  const internalFeedItems = useMemo<FalconMonitorFeedItem[]>(() => {
+    const items: FalconMonitorFeedItem[] = [];
+    const live24hIds = new Set(liveIncidents24h.map((i) => i.id));
+
+    const recentIncidentsList = [...incidents]
+      .filter((inc) => Number.isFinite(inc.lat) && Number.isFinite(inc.lng))
+      .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0))
+      .slice(0, 20);
+
+    for (const inc of recentIncidentsList) {
+      const isTraffic = isTrafficIncidentType(inc.tipo);
+      const isEnv = isEnvironmentalIncidentType(inc.tipo);
+      const isPubOrder = isPublicOrderIncidentType(inc.tipo);
+      const cat: FalconMonitorFeedItem['category'] = isTraffic
+        ? 'vialidad'
+        : isEnv
+          ? 'clima'
+          : isPubOrder
+            ? 'servicios'
+            : 'seguridad';
+      const tsMs = inc.createdAt?.toMillis?.() ?? Date.now();
+      const muni = inc.municipio || 'Miranda';
+      const isRecent24h = live24hIds.has(inc.id);
+      items.push({
+        id: `ssc_inc_${inc.id}`,
+        origin: 'ssc_incident',
+        headline: inc.titulo || INCIDENT_TYPE_LABELS[inc.tipo],
+        summary: `${INCIDENT_TYPE_LABELS[inc.tipo]} en ${inc.sector || muni}. ${inc.descripcion || ''}`.trim().slice(0, 220),
+        sourceName: isRecent24h ? 'SSC FALCÓN · 24H' : 'SSC FALCÓN · REGISTRO',
+        credibility: 99,
+        corroboration: 'VERIFICADO',
+        category: cat,
+        severity: inc.severidad,
+        isAlert:
+          isRecent24h &&
+          (inc.severidad === 'critica' || inc.severidad === 'alta' || isPubOrder),
+        municipio: muni,
+        eje: resolveAxisFromMunicipality(muni),
+        sector: inc.sector || muni,
+        lat: inc.lat,
+        lng: inc.lng,
+        publishedLabel: formatRelativeTimeEs(tsMs),
+        timestampMs: tsMs,
+      });
+    }
+
+    for (const z of gangZones) {
+      if (!z.activa || !Number.isFinite(z.lat) || !Number.isFinite(z.lng)) continue;
+      const muni = z.sector || 'Falcón';
+      const delitosText =
+        Array.isArray(z.delitos) && z.delitos.length > 0
+          ? z.delitos.join(', ')
+          : 'Foco de vigilancia criminal activa';
+      items.push({
+        id: `ssc_gedo_${z.id}`,
+        origin: 'ssc_gedo',
+        headline: `Alerta GEDO: ${z.alias || z.nombre} (${muni})`,
+        summary: `${delitosText}. ${z.recomendacionTactica || `Sector: ${z.sector}.`}`.trim().slice(0, 220),
+        sourceName: 'INTELIGENCIA SSC FALCÓN',
+        credibility: 96,
+        corroboration: 'VERIFICADO',
+        category: 'inteligencia',
+        severity:
+          z.nivelAmenaza === 'critico'
+            ? 'critica'
+            : z.nivelAmenaza === 'alto'
+              ? 'alta'
+              : 'media',
+        isAlert: z.nivelAmenaza === 'critico' || z.nivelAmenaza === 'alto',
+        municipio: muni,
+        eje: resolveAxisFromMunicipality(muni),
+        sector: z.sector || muni,
+        lat: z.lat,
+        lng: z.lng,
+        publishedLabel: 'Vigilancia activa',
+        timestampMs: Date.now() - 3600_000,
+      });
+    }
+
+    for (const comm of commissions) {
+      if (comm.estado === 'finalizada' || !Number.isFinite(comm.lat) || !Number.isFinite(comm.lng)) {
+        continue;
+      }
+      const isSos = comm.alertaApoyo || comm.estado === 'apoyo_requerido';
+      const muni = comm.sector || 'Falcón';
+      const commAxis = comm.destacamento
+        ? getDestacamentoMeta(comm.destacamento).shortLabel
+        : resolveAxisFromMunicipality(muni);
+      items.push({
+        id: `ssc_comm_${comm.id}`,
+        origin: 'ssc_commission',
+        headline: isSos
+          ? `SOLICITUD DE APOYO S.O.S · Comisión ${comm.codigo}`
+          : `Comisión Activa ${comm.codigo} · ${comm.nombre}`,
+        summary: isSos
+          ? `${comm.nombre} (${comm.jefeGrado} ${comm.jefeNombre}) en ${comm.sector || muni}. ${comm.motivoAlerta || 'Requiere refuerzo inmediato.'}`
+          : `Despliegue activo en ${comm.sector || muni} al mando de ${comm.jefeGrado} ${comm.jefeNombre}.`,
+        sourceName: isSos ? 'COMANDO POLIFALCÓN · S.O.S' : 'DESPLIEGUE POLIFALCÓN',
+        credibility: 100,
+        corroboration: 'VERIFICADO',
+        category: 'seguridad',
+        severity: isSos ? 'critica' : 'media',
+        isAlert: isSos,
+        municipio: muni,
+        eje: commAxis,
+        sector: comm.sector || muni,
+        lat: comm.lat,
+        lng: comm.lng,
+        publishedLabel: 'EN VIVO',
+        timestampMs: Date.now(),
+      });
+    }
+
+    for (const pt of patrolPoints) {
+      if (pt.modalidad !== 'aereo_dron' || !Number.isFinite(pt.lat) || !Number.isFinite(pt.lng)) {
+        continue;
+      }
+      const tsMs = pt.createdAt?.toMillis?.() ?? Date.now() - 7200_000;
+      const muni = pt.municipio || 'Miranda';
+      items.push({
+        id: `ssc_drone_${pt.id}`,
+        origin: 'ssc_drone',
+        headline: `Vuelo No Tripulado (VANT): ${pt.titulo}`,
+        summary: `Patrullaje aéreo en ${pt.sector || muni}. ${pt.caracteristicasVistas || 'Reconocimiento táctico aéreo registrado.'}`.slice(0, 210),
+        sourceName: 'UNIDAD DRON VANT · SSC',
+        credibility: 98,
+        corroboration: 'VERIFICADO',
+        category: 'inteligencia',
+        severity: pt.condicionSector === 'riesgo_alto' ? 'alta' : 'baja',
+        isAlert:
+          pt.condicionSector === 'riesgo_alto' || pt.condicionSector === 'presencia_irregular',
+        municipio: muni,
+        eje: resolveAxisFromMunicipality(muni),
+        sector: pt.sector || muni,
+        lat: pt.lat,
+        lng: pt.lng,
+        publishedLabel: formatRelativeTimeEs(tsMs),
+        timestampMs: tsMs,
+      });
+    }
+
+    return items;
+  }, [incidents, liveIncidents24h, gangZones, commissions, patrolPoints]);
+
+  const fetchOsintFeed = useCallback(
+    async (opts?: { axis?: FalconMonitorAxis; category?: FalconMonitorCategory; query?: string; forceRefresh?: boolean }) => {
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        setOsintError('Inicia sesión para consultar el monitor OSINT en tiempo real.');
+        return;
+      }
+      setOsintLoading(true);
+      setOsintError(null);
+      try {
+        const idToken = await currentUser.getIdToken();
+        const resp = await fetch('/api/falcon-monitor/feed', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            axis: opts?.axis ?? selectedAxis,
+            category: opts?.category ?? selectedCategory,
+            query: opts?.query ?? searchTerm.trim(),
+            forceRefresh: opts?.forceRefresh === true,
+          }),
+        });
+        const data = (await resp.json()) as {
+          items?: FalconMonitorFeedItem[];
+          sources?: GroundingSource[];
+          updatedAt?: string;
+          error?: string;
+        };
+        if (!resp.ok) {
+          throw new Error(data.error || `Error del servidor (${resp.status})`);
+        }
+        setOsintItems(Array.isArray(data.items) ? data.items : []);
+        setOsintSources(Array.isArray(data.sources) ? data.sources : []);
+        setOsintUpdatedAt(data.updatedAt || new Date().toISOString());
+      } catch (err) {
+        setOsintError(
+          err instanceof Error
+            ? err.message
+            : 'No se pudo cargar el monitoreo de noticias del Estado Falcón.'
+        );
+      } finally {
+        setOsintLoading(false);
+      }
+    },
+    [selectedAxis, selectedCategory, searchTerm]
+  );
+
+  // Auto-load OSINT news once when opening Monitor Falcón
+  useEffect(() => {
+    if (hasAutoLoadedOsintRef.current) return;
+    hasAutoLoadedOsintRef.current = true;
+    void fetchOsintFeed({ axis: 'Todos', category: 'todos', query: '' });
+  }, [fetchOsintFeed]);
+
+  const handleRunAnalyst = useCallback(
+    async (customPrompt?: string) => {
+      if (!canUseGeminiAi) {
+        setAnalystError(
+          'El Analista Situacional IA está habilitado exclusivamente para el rol Administrador.'
+        );
+        setAnalystOpen(true);
+        return;
+      }
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        setAnalystError('Sesión requerida para generar el análisis situacional.');
+        return;
+      }
+      setAnalystOpen(true);
+      setAnalystLoading(true);
+      setAnalystError(null);
+      try {
+        const idToken = await currentUser.getIdToken();
+        const activeCommsCount = commissions.filter((c) => c.estado !== 'finalizada').length;
+        const critIncCount = liveIncidents24h.filter(
+          (i) => i.severidad === 'critica' || i.severidad === 'alta'
+        ).length;
+        const pubOrderCount = liveIncidents24h.filter(
+          (i) => isPublicOrderIncidentType(i.tipo) && i.estado !== 'cerrada'
+        ).length;
+        const droneCount = patrolPoints.filter((p) => p.modalidad === 'aereo_dron').length;
+
+        const resp = await fetch('/api/falcon-monitor/analyst', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            axis: selectedAxis,
+            question: (customPrompt ?? analystQuestion).trim(),
+            operationalContext: {
+              activeCommissions: activeCommsCount,
+              liveIncidents24h: liveIncidents24h.length,
+              criticalIncidents: critIncCount,
+              publicOrderAlerts: pubOrderCount,
+              activeGangZones: gangZones.filter((g) => g.activa).length,
+              droneFlights: droneCount,
+              recentIncidents: (liveIncidents24h.length > 0 ? liveIncidents24h : incidents)
+                .slice(0, 10)
+                .map((inc) => ({
+                  titulo: inc.titulo,
+                  municipio: inc.municipio || 'Miranda',
+                  severidad: inc.severidad,
+                  tipo: INCIDENT_TYPE_LABELS[inc.tipo],
+                })),
+              recentNewsTitles: osintItems
+                .slice(0, 12)
+                .map((n) => `[${n.eje} · ${n.municipio}] ${n.headline}`),
+            },
+          }),
+        });
+        const data = (await resp.json()) as AnalystSynthesis & { error?: string };
+        if (!resp.ok) {
+          throw new Error(data.error || `Error del servidor (${resp.status})`);
+        }
+        setAnalystData(data);
+      } catch (err) {
+        setAnalystError(
+          err instanceof Error
+            ? err.message
+            : 'No se pudo generar la síntesis situacional IA de Falcón.'
+        );
+      } finally {
+        setAnalystLoading(false);
+      }
+    },
+    [
+      canUseGeminiAi,
+      commissions,
+      incidents,
+      liveIncidents24h,
+      patrolPoints,
+      gangZones,
+      selectedAxis,
+      analystQuestion,
+      osintItems,
+    ]
+  );
+
+  // Unified filtered feed (OSINT + Live SSC Falcón operational alerts)
+  const combinedFeed = useMemo(() => {
+    const all = [...osintItems, ...internalFeedItems];
+    const qNorm = normalizeSearchText(searchTerm.trim());
+
+    return all
+      .filter((item) => {
+        if (selectedAxis !== 'Todos' && item.eje !== selectedAxis) return false;
+        if (selectedCategory === 'alertas' && !item.isAlert) return false;
+        if (
+          selectedCategory !== 'todos' &&
+          selectedCategory !== 'alertas' &&
+          item.category !== selectedCategory
+        ) {
+          return false;
+        }
+        if (qNorm) {
+          const hay = normalizeSearchText(
+            `${item.headline} ${item.summary} ${item.municipio} ${item.sector} ${item.eje} ${item.sourceName}`
+          );
+          if (!hay.includes(qNorm)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const score = (x: FalconMonitorFeedItem) =>
+          (x.severity === 'critica' ? 40 : x.severity === 'alta' ? 30 : x.severity === 'media' ? 20 : 10) +
+          (x.isAlert ? 15 : 0) +
+          (x.origin === 'osint' ? 5 : 0);
+        return score(b) - score(a);
+      });
+  }, [osintItems, internalFeedItems, selectedAxis, selectedCategory, searchTerm]);
+
+  const mapMarkers = useMemo(() => {
+    return combinedFeed.filter((item) => {
+      if (item.origin === 'osint' && !monitorLayers.osintNews) return false;
+      if (item.origin === 'ssc_incident' && !monitorLayers.sscIncidents) return false;
+      if (item.origin === 'ssc_gedo' && !monitorLayers.gedoZones) return false;
+      if (item.origin === 'ssc_commission' && !monitorLayers.commissions) return false;
+      if (item.origin === 'ssc_drone' && !monitorLayers.drones) return false;
+      return Number.isFinite(item.lat) && Number.isFinite(item.lng);
+    });
+  }, [combinedFeed, monitorLayers]);
+
+  const matchingMunicipalities = useMemo(() => {
+    const q = normalizeSearchText(searchTerm.trim());
+    if (!q) return FALCON_MUNICIPALITY_BOUNDARIES.slice(0, 8);
+    return FALCON_MUNICIPALITY_BOUNDARIES.filter(
+      (m) =>
+        normalizeSearchText(m.nombre).includes(q) ||
+        normalizeSearchText(m.capital).includes(q) ||
+        normalizeSearchText(getDestacamentoMeta(m.destacamento).shortLabel).includes(q)
+    ).slice(0, 8);
+  }, [searchTerm]);
+
+  // Live situational overview per Falcón axis (always live from RSS OSINT + Firestore, zero AI quota)
+  const liveAxisOverview = useMemo(() => {
+    const axes: Array<Exclude<FalconMonitorAxis, 'Todos'>> = [
+      'Eje Central',
+      'Eje Península',
+      'Eje Oriental',
+      'Eje Occidental',
+      'Eje La Sierra',
+    ];
+    const allItems = [...osintItems, ...internalFeedItems];
+    return axes.map((eje) => {
+      const axisItems = allItems.filter((it) => it.eje === eje);
+      const newsCount = axisItems.filter((it) => it.origin === 'osint').length;
+      const sscCount = axisItems.filter((it) => it.origin !== 'osint').length;
+      const alertItems = axisItems.filter((it) => it.isAlert || it.severity === 'critica');
+      const status: 'ALERTA' | 'VIGILANCIA' | 'ESTABLE' =
+        alertItems.some((it) => it.severity === 'critica') || alertItems.length >= 2
+          ? 'ALERTA'
+          : axisItems.length > 0
+            ? 'VIGILANCIA'
+            : 'ESTABLE';
+      return {
+        eje,
+        newsCount,
+        sscCount,
+        alertCount: alertItems.length,
+        status,
+      };
+    });
+  }, [osintItems, internalFeedItems]);
+
+  const handleSelectAxis = (axis: FalconMonitorAxis) => {
+    setSelectedAxis(axis);
+    setSelectedMuniId(null);
+    const cfg = AXIS_FOCUS_CONFIG[axis];
+    setCameraTarget({
+      lat: cfg.center[0],
+      lng: cfg.center[1],
+      zoom: cfg.zoom,
+      seq: Date.now(),
+    });
+    void fetchOsintFeed({
+      axis,
+      category: selectedCategory,
+      query: searchTerm.trim(),
+    });
+  };
+
+  const handleSelectMunicipality = (muni: MunicipalityBoundary) => {
+    setSelectedMuniId(muni.id);
+    setSearchTerm(muni.nombre);
+    setSearchDropdownOpen(false);
+    setCameraTarget({
+      lat: muni.center.lat,
+      lng: muni.center.lng,
+      zoom: 11,
+      seq: Date.now(),
+    });
+  };
+
+  const buildBriefingText = useCallback(() => {
+    const lines: string[] = [
+      '═══════════════════════════════════════════',
+      'FALCÓN MONITOR — SECRETARÍA DE SEGURIDAD CIUDADANA',
+      `Alcance: Estado Falcón, Venezuela (${selectedAxis})`,
+      `Fecha/Hora: ${new Date().toLocaleString('es-VE')}`,
+      '═══════════════════════════════════════════',
+      '',
+    ];
+    if (analystData) {
+      lines.push(`NIVEL DE ALERTA SITUACIONAL: ${analystData.threatLevel}`);
+      lines.push(`TITULAR: ${analystData.headline}`);
+      lines.push('');
+      lines.push('SÍNTESIS EJECUTIVA:');
+      lines.push(analystData.executiveSummary);
+      lines.push('');
+      if (analystData.keyRisks.length > 0) {
+        lines.push('RIESGOS PRIORITARIOS EN FALCÓN:');
+        analystData.keyRisks.forEach((r, i) => lines.push(`  ${i + 1}. ${r}`));
+        lines.push('');
+      }
+      if (analystData.recommendations.length > 0) {
+        lines.push('RECOMENDACIONES TÁCTICAS:');
+        analystData.recommendations.forEach((r, i) => lines.push(`  ${i + 1}. ${r}`));
+        lines.push('');
+      }
+    }
+    lines.push(`NOTICIAS Y ALERTAS ACTIVAS (${combinedFeed.length}):`);
+    combinedFeed.slice(0, 12).forEach((item, idx) => {
+      lines.push(
+        `${idx + 1}. [${CATEGORY_LABELS[item.category]} · ${item.municipio}] ${item.headline} (${item.sourceName} · CRED ${item.credibility})`
+      );
+      if (item.summary) lines.push(`   ${item.summary}`);
+    });
+    return lines.join('\n');
+  }, [analystData, combinedFeed, selectedAxis]);
+
+  const handleDownloadBriefing = () => {
+    const content = buildBriefingText();
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `falcon-monitor-${new Date().toISOString().slice(0, 10)}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCopyBriefing = async () => {
+    try {
+      await navigator.clipboard.writeText(buildBriefingText());
+      setCopiedNotice(true);
+      window.setTimeout(() => setCopiedNotice(false), 2200);
+    } catch {
+      // ignore clipboard error
+    }
+  };
+
+  const tileUrl =
+    mapStyle === 'satellite'
+      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+      : mapStyle === 'terrain'
+        ? 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png'
+        : 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+
+  const alertCount = combinedFeed.filter((i) => i.isAlert).length;
+
+  return (
+    <div className="min-h-full bg-[#060B09] text-slate-100 pb-10">
+      {/* Top World-Monitor-Style Daily AI Summary Banner */}
+      {showTopAiBanner && (
+        <div className="bg-[#0B1612] border-b border-emerald-500/25 px-3 sm:px-5 py-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+            <p className="text-[11px] sm:text-xs font-medium text-emerald-100 truncate">
+              Resúmenes diarios de IA y monitoreo OSINT — Exclusivo Estado Falcón (25 municipios)
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleRunAnalyst()}
+              className="px-2.5 py-1 rounded-md bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-mono text-[11px] font-extrabold tracking-tight transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Resumen IA →
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowTopAiBanner(false)}
+              aria-label="Cerrar aviso"
+              className="p-1 text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="max-w-7xl mx-auto px-3 sm:px-5 pt-3 space-y-3">
+        {/* Header Row: Falcón Monitor Brand + Municipality Search + Refresh */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center shrink-0">
+              <Radar className="w-4.5 h-4.5 text-emerald-400" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="font-mono text-base sm:text-lg font-bold tracking-tight text-white">
+                  Falcón Monitor
+                </h1>
+                <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold">
+                  EN VIVO
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 font-mono">
+                Inteligencia Situacional · Estado Falcón · {incidents.length} novedades registradas
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end min-w-[240px]">
+            {/* Municipality / Keyword Search */}
+            <div className="relative flex-1 sm:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchTerm}
+                onFocus={() => setSearchDropdownOpen(true)}
+                onBlur={() => window.setTimeout(() => setSearchDropdownOpen(false), 180)}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  setSearchDropdownOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    setSearchDropdownOpen(false);
+                    void fetchOsintFeed({ query: searchTerm.trim(), forceRefresh: true });
+                  }
+                }}
+                placeholder="Buscar municipio o sector..."
+                className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-[#0D1512] border border-slate-700/90 focus:border-emerald-400 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none font-mono"
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchTerm('');
+                    setSelectedMuniId(null);
+                  }}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                  aria-label="Limpiar búsqueda"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {searchDropdownOpen && matchingMunicipalities.length > 0 && (
+                <div className="absolute left-0 right-0 mt-1 bg-[#0C1411] border border-emerald-500/35 rounded-lg shadow-2xl z-30 max-h-56 overflow-y-auto divide-y divide-slate-800/80">
+                  {matchingMunicipalities.map((muni) => (
+                    <button
+                      key={muni.id}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        handleSelectMunicipality(muni);
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-emerald-950/60 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                    >
+                      <span className="font-semibold text-slate-100">
+                        {muni.nombre}{' '}
+                        <span className="text-slate-400 font-normal">({muni.capital})</span>
+                      </span>
+                      <span className="text-[10px] font-mono text-emerald-400 shrink-0">
+                        {getDestacamentoMeta(muni.destacamento).shortLabel}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void fetchOsintFeed({ forceRefresh: true })}
+              disabled={osintLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-mono text-xs font-extrabold transition-colors cursor-pointer shrink-0"
+              title="Actualizar noticias OSINT en vivo del Estado Falcón"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${osintLoading ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Actualizar</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Axis Focus Tabs ("Principal" + 5 Falcón Ejes) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 border-b border-slate-800/80">
+          {(Object.keys(AXIS_FOCUS_CONFIG) as FalconMonitorAxis[]).map((axis) => {
+            const active = selectedAxis === axis;
+            return (
+              <button
+                key={axis}
+                type="button"
+                onClick={() => handleSelectAxis(axis)}
+                className={`px-3 py-1.5 rounded-t-md font-mono text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+                  active
+                    ? 'bg-emerald-950/60 text-emerald-300 border-emerald-400'
+                    : 'text-slate-400 border-transparent hover:text-slate-200 hover:bg-slate-900/50'
+                }`}
+              >
+                {AXIS_FOCUS_CONFIG[axis].label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Collapsible Tactical Dark-Grid Map of Estado Falcón */}
+        <section className="rounded-xl border border-emerald-900/60 bg-[#070E0B] overflow-hidden shadow-2xl">
+          {/* Map Top Controls Bar (Ocultar mapa | 2D / Satélite / Relieve | Expand) */}
+          <div className="px-3 py-2 bg-[#0A130F] border-b border-emerald-900/50 flex items-center justify-between gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setMapCollapsed((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#0E1A15] border border-slate-700/80 hover:border-emerald-500/60 text-xs font-mono text-slate-200 cursor-pointer"
+            >
+              {mapCollapsed ? (
+                <ChevronRight className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-emerald-400" />
+              )}
+              <span>{mapCollapsed ? 'Mostrar mapa' : 'Ocultar mapa'}</span>
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              <div className="inline-flex items-center bg-[#060C09] border border-slate-800 rounded-md p-0.5 font-mono text-[11px]">
+                {(
+                  [
+                    { id: '2d', label: '2D' },
+                    { id: 'satellite', label: 'Satélite' },
+                    { id: 'terrain', label: 'Relieve' },
+                  ] as const
+                ).map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => setMapStyle(mode.id)}
+                    className={`px-2.5 py-1 rounded font-bold transition-colors cursor-pointer ${
+                      mapStyle === mode.id
+                        ? 'bg-emerald-400 text-slate-950'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMapExpanded((v) => !v)}
+                className="p-1.5 rounded-md bg-[#0E1A15] border border-slate-700/80 hover:border-emerald-500/60 text-slate-300 hover:text-white cursor-pointer"
+                title={mapExpanded ? 'Reducir mapa' : 'Ampliar mapa'}
+                aria-label={mapExpanded ? 'Reducir mapa' : 'Ampliar mapa'}
+              >
+                {mapExpanded ? (
+                  <Minimize2 className="w-3.5 h-3.5" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {!mapCollapsed && (
+            <div
+              className={`relative w-full transition-all ${
+                mapExpanded ? 'h-[62vh] min-h-[420px]' : 'h-[290px] sm:h-[360px]'
+              } bg-[#040B08]`}
+            >
+              <LeafletMap
+                center={FALCON_CENTER}
+                zoom={8}
+                minZoom={7}
+                maxZoom={16}
+                maxBounds={FALCON_MAX_BOUNDS}
+                maxBoundsViscosity={0.9}
+                zoomControl={false}
+                style={{ height: '100%', width: '100%', background: '#040B08' }}
+              >
+                <TileLayer url={tileUrl} attribution="&copy; OpenStreetMap / CARTO" />
+                <MonitorMapController cameraTarget={cameraTarget} zoomAction={zoomAction} />
+
+                {/* Estado Falcón Outer Tactical Perimeter */}
+                <LeafletPolygon
+                  positions={FALCON_STATE_BOUNDARY.map((p) => [p.lat, p.lng] as [number, number])}
+                  pathOptions={{
+                    color: '#22c55e',
+                    weight: 2.2,
+                    opacity: 0.9,
+                    fillColor: '#064e3b',
+                    fillOpacity: mapStyle === '2d' ? 0.16 : 0.06,
+                  }}
+                />
+
+                {/* 25 Falcón Municipality Boundaries */}
+                {monitorLayers.municipalities &&
+                  FALCON_MUNICIPALITY_BOUNDARIES.map((muni) => {
+                    const axisLabel = getDestacamentoMeta(muni.destacamento).shortLabel;
+                    const inAxis = selectedAxis === 'Todos' || axisLabel === selectedAxis;
+                    const isFocused = selectedMuniId === muni.id;
+                    const rings =
+                      muni.polygons && muni.polygons.length > 0
+                        ? muni.polygons.map((ring) => ring.map((p) => [p.lat, p.lng] as [number, number]))
+                        : [muni.polygon.map((p) => [p.lat, p.lng] as [number, number])];
+                    return (
+                      <LeafletPolygon
+                        key={muni.id}
+                        positions={rings}
+                        pathOptions={{
+                          color: isFocused ? '#4ade80' : inAxis ? '#10b981' : '#1e293b',
+                          weight: isFocused ? 2.2 : inAxis ? 1 : 0.6,
+                          opacity: isFocused ? 0.95 : inAxis ? 0.55 : 0.25,
+                          fillColor: isFocused ? '#10b981' : '#065f46',
+                          fillOpacity: isFocused ? 0.28 : inAxis && mapStyle === '2d' ? 0.12 : 0.03,
+                        }}
+                        eventHandlers={{
+                          click: () => handleSelectMunicipality(muni),
+                        }}
+                      />
+                    );
+                  })}
+
+                {/* Glowing Radar Markers for Alerts, OSINT News & GEDO */}
+                {mapMarkers.map((item) => {
+                  const isSelected = selectedItem?.id === item.id;
+                  const isTriangle = item.origin === 'ssc_gedo' || item.severity === 'critica';
+                  const dotClasses =
+                    item.severity === 'critica'
+                      ? 'bg-red-500 border-red-200 shadow-[0_0_16px_rgba(239,68,68,0.95)]'
+                      : item.severity === 'alta'
+                        ? 'bg-amber-500 border-amber-200 shadow-[0_0_14px_rgba(245,158,11,0.9)]'
+                        : item.origin === 'ssc_drone'
+                          ? 'bg-violet-500 border-violet-200 shadow-[0_0_12px_rgba(139,92,246,0.9)]'
+                          : 'bg-emerald-400 border-emerald-100 shadow-[0_0_12px_rgba(52,211,153,0.85)]';
+
+                  return (
+                    <RadarMarker
+                      key={item.id}
+                      position={[item.lat, item.lng]}
+                      zIndex={isSelected ? 90 : item.severity === 'critica' ? 60 : 35}
+                      title={`${item.municipio}: ${item.headline}`}
+                      onClick={() => setSelectedItem(item)}
+                    >
+                      {isTriangle ? (
+                        <div
+                          className={`relative flex items-center justify-center transition-transform ${
+                            isSelected ? 'scale-125' : 'hover:scale-115'
+                          }`}
+                        >
+                          <span className="absolute w-7 h-7 rounded-full bg-red-500/30 animate-ping" />
+                          <div className="w-6 h-6 rounded-full bg-red-950/90 border border-red-400 flex items-center justify-center shadow-[0_0_14px_rgba(239,68,68,0.9)]">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
+                          </div>
+                        </div>
+                      ) : (
+                        <div
+                          className={`relative flex items-center justify-center transition-transform ${
+                            isSelected ? 'scale-130' : 'hover:scale-115'
+                          }`}
+                        >
+                          {item.isAlert && (
+                            <span className="absolute w-6 h-6 rounded-full bg-amber-400/25 animate-pulse" />
+                          )}
+                          <span
+                            className={`w-4 h-4 rounded-full border-2 block ${dotClasses}`}
+                          />
+                        </div>
+                      )}
+                    </RadarMarker>
+                  );
+                })}
+              </LeafletMap>
+
+              {/* Subtle World Monitor Tactical Emerald Grid Overlay in 2D mode */}
+              {mapStyle === '2d' && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 z-[405] opacity-20"
+                  style={{
+                    backgroundImage:
+                      'linear-gradient(to right, rgba(16,185,129,0.35) 1px, transparent 1px), linear-gradient(to bottom, rgba(16,185,129,0.35) 1px, transparent 1px)',
+                    backgroundSize: '36px 36px',
+                  }}
+                />
+              )}
+
+              {/* Right-Side Large Tactile Zoom Buttons (+ / -) matching World Monitor */}
+              <div className="absolute right-2.5 top-1/2 -translate-y-1/2 z-[430] flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setZoomAction({ delta: 1, seq: Date.now() })}
+                  aria-label="Acercar zoom"
+                  className="w-9 h-9 rounded-md bg-[#09120F]/90 hover:bg-[#11231C] border border-emerald-500/35 text-slate-100 flex items-center justify-center shadow-lg cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoomAction({ delta: -1, seq: Date.now() })}
+                  aria-label="Alejar zoom"
+                  className="w-9 h-9 rounded-md bg-[#09120F]/90 hover:bg-[#11231C] border border-emerald-500/35 text-slate-100 flex items-center justify-center shadow-lg cursor-pointer"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Bottom-Left "capas ▸" & Bottom-Center "LEYENDA ▸" Controls */}
+              <div className="absolute bottom-2.5 left-2.5 right-14 z-[430] flex items-center gap-2 pointer-events-none">
+                <div className="relative pointer-events-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLayersPopoverOpen((v) => !v);
+                      setLegendPopoverOpen(false);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#09120F]/92 border border-emerald-500/35 text-slate-200 hover:text-white font-mono text-[11px] font-semibold shadow-lg cursor-pointer"
+                  >
+                    <Layers className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>capas ▸</span>
+                  </button>
+                  {layersPopoverOpen && (
+                    <div className="absolute bottom-10 left-0 w-56 rounded-lg bg-[#0A130F]/98 border border-emerald-500/40 p-2.5 shadow-2xl space-y-1.5">
+                      <div className="flex items-center justify-between text-[10px] font-mono text-emerald-300 uppercase pb-1 border-b border-slate-800">
+                        <span>Capas Falcón Monitor</span>
+                        <button
+                          type="button"
+                          onClick={() => setLayersPopoverOpen(false)}
+                          className="text-slate-400 hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                      {(
+                        [
+                          { key: 'osintNews', label: 'Noticias OSINT Falcón' },
+                          { key: 'sscIncidents', label: 'Novedades SSC' },
+                          { key: 'gedoZones', label: 'Alertas GEDO' },
+                          { key: 'commissions', label: 'Comisiones Activas / S.O.S' },
+                          { key: 'drones', label: 'Vuelos Dron (VANT)' },
+                          { key: 'municipalities', label: '25 Municipios' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() =>
+                            setMonitorLayers((prev) => ({ ...prev, [opt.key]: !prev[opt.key] }))
+                          }
+                          className="w-full flex items-center justify-between px-2 py-1 rounded hover:bg-emerald-950/60 text-xs text-slate-200 cursor-pointer"
+                        >
+                          <span>{opt.label}</span>
+                          <span
+                            className={`w-4 h-4 rounded flex items-center justify-center border ${
+                              monitorLayers[opt.key]
+                                ? 'bg-emerald-500 border-emerald-300 text-slate-950'
+                                : 'border-slate-600'
+                            }`}
+                          >
+                            {monitorLayers[opt.key] && <Check className="w-3 h-3" />}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="relative pointer-events-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLegendPopoverOpen((v) => !v);
+                      setLayersPopoverOpen(false);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#09120F]/92 border border-emerald-500/35 text-slate-200 hover:text-white font-mono text-[11px] font-semibold shadow-lg cursor-pointer"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-amber-400" />
+                    <span>LEYENDA ▸</span>
+                  </button>
+                  {legendPopoverOpen && (
+                    <div className="absolute bottom-10 left-0 w-60 rounded-lg bg-[#0A130F]/98 border border-emerald-500/40 p-3 shadow-2xl space-y-2 text-[11px]">
+                      <div className="flex items-center justify-between font-mono text-[10px] text-emerald-300 uppercase pb-1 border-b border-slate-800">
+                        <span>Simbología Falcón</span>
+                        <button
+                          type="button"
+                          onClick={() => setLegendPopoverOpen(false)}
+                          className="text-slate-400 hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-2 text-slate-200">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        <span>Alerta Crítica / GEDO / S.O.S</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-slate-200">
+                        <span className="w-3 h-3 rounded-full bg-amber-500 border border-amber-200 shrink-0" />
+                        <span>Noticia OSINT / Novedad Alta</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-slate-200">
+                        <span className="w-3 h-3 rounded-full bg-emerald-400 border border-emerald-100 shrink-0" />
+                        <span>Reporte Situacional / Preventivo</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-slate-200">
+                        <span className="w-3 h-3 rounded-full bg-violet-500 border border-violet-200 shrink-0" />
+                        <span>Patrullaje Aéreo Dron (VANT)</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Selected Radar Hotspot Quick Detail Bar */}
+          {selectedItem && (
+            <div className="px-3.5 py-2.5 bg-[#0B1712] border-t border-emerald-500/35 flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span
+                    className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold ${
+                      CATEGORY_BADGE_CLASSES[selectedItem.category]
+                    }`}
+                  >
+                    {CATEGORY_LABELS[selectedItem.category]}
+                  </span>
+                  <span className="text-[11px] font-mono text-emerald-300 font-semibold">
+                    {selectedItem.municipio} · {selectedItem.eje}
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    {selectedItem.sourceName} · CRED {selectedItem.credibility}
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm font-bold text-white mt-1">
+                  {selectedItem.headline}
+                </p>
+                {selectedItem.summary && (
+                  <p className="text-xs text-slate-300 mt-0.5 line-clamp-2">
+                    {selectedItem.summary}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onLocateOnMainMap(selectedItem.lat, selectedItem.lng, 13)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <MapPin className="w-3.5 h-3.5" />
+                  Mapa Operativo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedItem(null)}
+                  className="p-1.5 rounded-md bg-slate-800/80 text-slate-300 hover:text-white cursor-pointer"
+                  aria-label="Cerrar detalle"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Golden "ANALISTA FALCÓN · IA" Command Bar (mirrors WM ANALYST · PRO) */}
+        <section className="rounded-xl border border-amber-500/45 bg-gradient-to-r from-[#1A1408] via-[#151109] to-[#111510] overflow-hidden shadow-lg">
+          <div className="px-3.5 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="font-mono text-[11px] font-extrabold tracking-wider text-amber-400 uppercase">
+                  ANALISTA FALCÓN · IA
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-200 font-mono text-[9px] font-bold">
+                  SSC FALCÓN
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-amber-50/95 font-mono mt-0.5">
+                Sintetiza la situación, riesgos y alertas de hoy en el Estado Falcón...
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (analystOpen && analystData) {
+                    setAnalystOpen(false);
+                  } else if (!analystData && canUseGeminiAi) {
+                    void handleRunAnalyst();
+                  } else {
+                    setAnalystOpen((v) => !v);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-mono text-xs font-extrabold transition-colors cursor-pointer"
+              >
+                <span>{analystOpen ? 'Ocultar' : 'Abrir →'}</span>
+                {analystOpen && <ChevronUp className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          {/* Expandable AI Situational Synthesis Panel */}
+          {analystOpen && (
+            <div className="px-3.5 pb-4 pt-2 border-t border-amber-500/25 bg-[#0C0F0D]/90 space-y-3">
+              {/* Custom Command Question Bar */}
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                <input
+                  type="text"
+                  value={analystQuestion}
+                  onChange={(e) => setAnalystQuestion(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !analystLoading) {
+                      void handleRunAnalyst();
+                    }
+                  }}
+                  placeholder="Consulta opcional al Analista IA (ej: riesgos viales en Eje Península hoy)..."
+                  disabled={!canUseGeminiAi || analystLoading}
+                  className="flex-1 min-w-[200px] px-3 py-2 rounded-lg bg-[#070C0A] border border-slate-700 focus:border-amber-400 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleRunAnalyst()}
+                  disabled={!canUseGeminiAi || analystLoading}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-mono text-xs font-extrabold cursor-pointer whitespace-nowrap"
+                >
+                  {analystLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" />
+                  )}
+                  <span>{analystLoading ? 'Analizando Falcón...' : 'Generar Análisis'}</span>
+                </button>
+              </div>
+
+              {!canUseGeminiAi && (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-xs text-amber-200">
+                  La generación de análisis con Inteligencia Artificial está reservada al perfil Administrador. Puedes explorar el mapa situacional y el feed de alertas libremente.
+                </div>
+              )}
+
+              {analystError && (
+                <div className="rounded-lg border border-amber-500/50 bg-amber-950/40 px-3 py-2.5 text-xs text-amber-100 flex items-start gap-2 leading-relaxed">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>{analystError}</span>
+                </div>
+              )}
+
+              {analystData && (
+                <div className="space-y-3 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        className={`px-2 py-0.5 rounded font-mono text-[11px] font-extrabold border ${
+                          analystData.threatLevel === 'CRITICO'
+                            ? 'bg-red-600 border-red-300 text-white'
+                            : analystData.threatLevel === 'ELEVADO'
+                              ? 'bg-orange-600 border-orange-300 text-white'
+                              : analystData.threatLevel === 'MODERADO'
+                                ? 'bg-amber-600 border-amber-300 text-white'
+                                : 'bg-emerald-700 border-emerald-400 text-white'
+                        }`}
+                      >
+                        NIVEL: {analystData.threatLevel}
+                      </span>
+                      <h3 className="text-sm font-bold text-white">{analystData.headline}</h3>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyBriefing()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] font-semibold text-slate-200 cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" />
+                        {copiedNotice ? 'Copiado' : 'Copiar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadBriefing}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] font-semibold text-slate-200 cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" />
+                        TXT
+                      </button>
+                    </div>
+                  </div>
+
+                  <p className="text-xs sm:text-sm text-slate-200 leading-relaxed bg-[#08100C] border border-slate-800 rounded-lg p-3">
+                    {analystData.executiveSummary}
+                  </p>
+
+                  {analystData.axisAssessments.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                      {analystData.axisAssessments.map((ax) => (
+                        <div
+                          key={ax.eje}
+                          className="rounded-lg bg-[#08100C] border border-slate-800 p-2.5 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-mono text-[11px] font-bold text-white truncate">
+                              {ax.eje}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-bold ${
+                                ax.status === 'ALERTA'
+                                  ? 'bg-red-900/90 text-red-200'
+                                  : ax.status === 'VIGILANCIA'
+                                    ? 'bg-amber-900/90 text-amber-200'
+                                    : 'bg-emerald-900/90 text-emerald-200'
+                              }`}
+                            >
+                              {ax.status}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-300 leading-snug">{ax.summary}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {analystData.keyRisks.length > 0 && (
+                      <div className="rounded-lg bg-red-950/20 border border-red-500/30 p-3 space-y-1.5">
+                        <h4 className="font-mono text-[11px] font-bold uppercase text-red-300 flex items-center gap-1.5">
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          Riesgos Prioritarios en Falcón
+                        </h4>
+                        <ul className="space-y-1 text-xs text-slate-200 list-disc list-inside">
+                          {analystData.keyRisks.map((risk, idx) => (
+                            <li key={idx}>{risk}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {analystData.recommendations.length > 0 && (
+                      <div className="rounded-lg bg-emerald-950/20 border border-emerald-500/30 p-3 space-y-1.5">
+                        <h4 className="font-mono text-[11px] font-bold uppercase text-emerald-300 flex items-center gap-1.5">
+                          <Zap className="w-3.5 h-3.5" />
+                          Recomendaciones Tácticas SSC / Polifalcón
+                        </h4>
+                        <ul className="space-y-1 text-xs text-slate-200 list-disc list-inside">
+                          {analystData.recommendations.map((rec, idx) => (
+                            <li key={idx}>{rec}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+
+                  {analystData.sources.length > 0 && (
+                    <div className="pt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="font-mono text-slate-400">Fuentes consultadas:</span>
+                      {analystData.sources.map((src, i) => {
+                        const safe = sanitizeExternalUrl(src.uri);
+                        if (!safe) return null;
+                        return (
+                          <a
+                            key={i}
+                            href={safe}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 border border-slate-700 hover:border-emerald-400 text-emerald-300 hover:text-emerald-200 transition-colors"
+                          >
+                            <span className="max-w-[160px] truncate">{src.title}</span>
+                            <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                          </a>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* Live Per-Axis Situational Strip (Real-time RSS + SSC Falcón counts, zero AI quota) */}
+        <section className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          {liveAxisOverview.map((ax) => {
+            const isSelected = selectedAxis === ax.eje;
+            const statusClasses =
+              ax.status === 'ALERTA'
+                ? 'bg-red-950/90 border-red-500/50 text-red-200'
+                : ax.status === 'VIGILANCIA'
+                  ? 'bg-amber-950/80 border-amber-500/45 text-amber-200'
+                  : 'bg-emerald-950/80 border-emerald-500/40 text-emerald-300';
+            return (
+              <button
+                key={ax.eje}
+                type="button"
+                onClick={() => handleSelectAxis(ax.eje)}
+                className={`text-left rounded-lg border px-2.5 py-2 transition-all cursor-pointer ${
+                  isSelected
+                    ? 'bg-emerald-950/55 border-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.2)]'
+                    : 'bg-[#09110E] border-slate-800/90 hover:border-emerald-600/50'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-mono text-[11px] font-bold text-slate-100 truncate">
+                    {ax.eje}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded border font-mono text-[9px] font-extrabold shrink-0 ${statusClasses}`}
+                  >
+                    {ax.status}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex items-center gap-2 font-mono text-[10px] text-slate-400">
+                  <span>{ax.newsCount} OSINT</span>
+                  <span>·</span>
+                  <span>{ax.sscCount} SSC</span>
+                  {ax.alertCount > 0 && (
+                    <span className="text-amber-300 font-bold ml-auto">
+                      ⚡ {ax.alertCount}
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </section>
+
+        {/* World Monitor Style Horizontal Category Filter Pills */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+          {(
+            [
+              { id: 'todos', label: 'Todos' },
+              { id: 'alertas', label: `⚡ Alertas (${alertCount})`, highlight: true },
+              { id: 'seguridad', label: 'Seguridad' },
+              { id: 'inteligencia', label: 'Inteligencia' },
+              { id: 'vialidad', label: 'Vialidad' },
+              { id: 'servicios', label: 'Servicios' },
+              { id: 'clima', label: 'Clima / Costas' },
+            ] as const
+          ).map((pill) => {
+            const active = selectedCategory === pill.id;
+            const isAlertPill = 'highlight' in pill && pill.highlight;
+            return (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => setSelectedCategory(pill.id)}
+                className={`px-3.5 py-1.5 rounded-full font-mono text-xs font-bold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-white text-slate-950 border-white shadow-sm'
+                    : isAlertPill
+                      ? 'bg-amber-950/40 text-amber-300 border-amber-500/60 hover:bg-amber-900/50'
+                      : 'bg-[#0C1310] text-slate-300 border-slate-700/80 hover:border-slate-500 hover:text-white'
+                }`}
+              >
+                {pill.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Live Intelligence & Regional News Feed ("NOTICIAS DE FALCÓN") */}
+        <section className="rounded-xl border border-slate-800/90 bg-[#0A100E] overflow-hidden shadow-xl">
+          <div className="px-4 py-3 border-b border-slate-800/90 flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <h2 className="font-mono text-xs sm:text-sm font-bold tracking-widest uppercase text-slate-100">
+                NOTICIAS Y ALERTAS DE FALCÓN
+              </h2>
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="font-mono text-[11px] text-slate-400">
+                ({combinedFeed.length})
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {osintUpdatedAt && (
+                <span className="hidden sm:inline font-mono text-[10px] text-slate-400 mr-1">
+                  OSINT: {new Date(osintUpdatedAt).toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' })}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={handleDownloadBriefing}
+                className="p-1.5 rounded-md bg-[#111C18] border border-slate-700/80 hover:border-emerald-400 text-slate-300 hover:text-white cursor-pointer"
+                title="Descargar boletín situacional (.txt)"
+                aria-label="Descargar boletín situacional"
+              >
+                <Download className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleRunAnalyst()}
+                className="p-1.5 rounded-md bg-amber-950/60 border border-amber-500/50 hover:bg-amber-900/70 text-amber-300 cursor-pointer"
+                title="Sintetizar con Analista IA"
+                aria-label="Sintetizar con Analista IA"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void fetchOsintFeed({ forceRefresh: true })}
+                disabled={osintLoading}
+                className="p-1.5 rounded-md bg-[#111C18] border border-slate-700/80 hover:border-emerald-400 text-slate-300 hover:text-white cursor-pointer disabled:opacity-50"
+                title="Refrescar noticias en vivo de Falcón"
+                aria-label="Refrescar noticias en vivo de Falcón"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${osintLoading ? 'animate-spin text-emerald-400' : ''}`} />
+              </button>
+            </div>
+          </div>
+
+          {osintError && (
+            <div className="mx-4 mt-3 rounded-lg border border-amber-500/45 bg-amber-950/35 px-3 py-2 text-xs text-amber-200 flex items-center justify-between gap-2">
+              <span>{osintError}</span>
+              <button
+                type="button"
+                onClick={() => void fetchOsintFeed({ forceRefresh: true })}
+                className="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 font-semibold cursor-pointer shrink-0"
+              >
+                Reintentar
+              </button>
+            </div>
+          )}
+
+          {osintLoading && combinedFeed.length === 0 ? (
+            <div className="py-12 px-4 flex flex-col items-center justify-center gap-2 text-slate-400">
+              <Loader2 className="w-6 h-6 text-emerald-400 animate-spin" />
+              <p className="font-mono text-xs">
+                Rastreando medios regionales y alertas en los 25 municipios del Estado Falcón...
+              </p>
+            </div>
+          ) : combinedFeed.length === 0 ? (
+            <div className="py-10 px-4 text-center space-y-2">
+              <p className="font-mono text-xs text-slate-400">
+                No hay alertas ni noticias que coincidan con el filtro actual en Falcón.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedAxis('Todos');
+                  setSelectedCategory('todos');
+                  setSearchTerm('');
+                  void fetchOsintFeed({ axis: 'Todos', category: 'todos', query: '', forceRefresh: true });
+                }}
+                className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-mono text-xs font-semibold cursor-pointer"
+              >
+                Ver todo el Estado Falcón
+              </button>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-800/80">
+              {combinedFeed.map((item) => {
+                const safeLink = sanitizeExternalUrl(item.sourceUrl);
+                const leftBarColor =
+                  item.severity === 'critica'
+                    ? 'border-l-red-500'
+                    : item.severity === 'alta'
+                      ? 'border-l-amber-500'
+                      : item.origin === 'ssc_drone'
+                        ? 'border-l-violet-500'
+                        : 'border-l-emerald-500';
+                return (
+                  <article
+                    key={item.id}
+                    className={`border-l-[3px] ${leftBarColor} px-4 py-3.5 hover:bg-[#0F1915] transition-colors space-y-1.5`}
+                  >
+                    {/* Metadata Row matching World Monitor card anatomy */}
+                    <div className="flex items-center flex-wrap gap-1.5 text-[10px] font-mono">
+                      <span className="w-2 h-2 rounded-full bg-slate-200 shrink-0" />
+                      <span className="font-bold text-slate-300 uppercase tracking-wide">
+                        {item.sourceName}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-950/90 border border-emerald-500/40 text-emerald-300 font-bold">
+                        CRED {item.credibility}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                        {item.corroboration}
+                      </span>
+                      {item.isAlert && (
+                        <span className="px-1.5 py-0.5 rounded bg-red-950/90 border border-red-500/60 text-red-300 font-bold">
+                          ALERTA
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Category + Municipality Pills */}
+                    <div className="flex items-center flex-wrap gap-1.5">
+                      <span
+                        className={`px-1.5 py-0.5 rounded border font-mono text-[10px] font-bold ${
+                          CATEGORY_BADGE_CLASSES[item.category]
+                        }`}
+                      >
+                        {CATEGORY_LABELS[item.category]}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-[#0E1B16] border border-emerald-800/70 font-mono text-[10px] text-emerald-300">
+                        {item.municipio} · {item.eje}
+                      </span>
+                    </div>
+
+                    {/* Headline & Summary */}
+                    <h3 className="text-sm sm:text-[15px] font-bold text-white leading-snug">
+                      {item.headline}
+                    </h3>
+                    {item.summary && (
+                      <p className="text-xs text-slate-300 leading-relaxed">{item.summary}</p>
+                    )}
+
+                    {/* Card Footer: Actions & Timestamp */}
+                    <div className="pt-1 flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedItem(item);
+                            setMapCollapsed(false);
+                            setCameraTarget({
+                              lat: item.lat,
+                              lng: item.lng,
+                              zoom: 12,
+                              seq: Date.now(),
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#12201A] hover:bg-emerald-900/60 border border-emerald-700/60 text-[11px] font-mono text-emerald-200 cursor-pointer"
+                        >
+                          <Radar className="w-3 h-3" />
+                          Ubicar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onLocateOnMainMap(item.lat, item.lng, 13)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-mono text-slate-200 cursor-pointer"
+                        >
+                          <MapPin className="w-3 h-3 text-sky-400" />
+                          Mapa Operativo
+                        </button>
+                        {safeLink && (
+                          <a
+                            href={safeLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-mono text-sky-300 hover:text-sky-200"
+                          >
+                            <span>Fuente</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                      <span className="font-mono text-[11px] text-slate-400">
+                        {item.publishedLabel}
+                      </span>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Grounded Web Sources Footer */}
+          {osintSources.length > 0 && (
+            <div className="px-4 py-2.5 bg-[#070C0A] border-t border-slate-800/90 flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-400">
+              <span className="text-emerald-400 font-bold">Fuentes OSINT verificadas:</span>
+              {osintSources.slice(0, 8).map((src, idx) => {
+                const safe = sanitizeExternalUrl(src.uri);
+                if (!safe) return null;
+                return (
+                  <a
+                    key={idx}
+                    href={safe}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 hover:border-emerald-500/60 text-slate-300 hover:text-emerald-200"
+                  >
+                    <span className="max-w-[140px] truncate">{src.title}</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+};

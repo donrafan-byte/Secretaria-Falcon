@@ -117,7 +117,7 @@ interface FalconMonitorViewProps {
   commissions: Commission[];
   gangZones: GangZone[];
   patrolPoints: PatrolPoint[];
-  canUseGeminiAi: boolean;
+  canUseGeminiAi?: boolean;
   onLocateOnMainMap: (lat: number, lng: number, zoom?: number) => void;
 }
 
@@ -326,7 +326,6 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
   commissions,
   gangZones,
   patrolPoints,
-  canUseGeminiAi,
   onLocateOnMainMap,
 }) => {
   const [showTopAiBanner, setShowTopAiBanner] = useState(true);
@@ -610,93 +609,236 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
     void fetchOsintFeed({ axis: 'Todos', category: 'todos', query: '' });
   }, [fetchOsintFeed]);
 
-  const handleRunAnalyst = useCallback(
-    async (customPrompt?: string) => {
-      if (!canUseGeminiAi) {
-        setAnalystError(
-          'El Analista Situacional IA está habilitado exclusivamente para el rol Administrador.'
-        );
-        setAnalystOpen(true);
-        return;
-      }
-      const currentUser = auth.currentUser;
-      if (!currentUser) {
-        setAnalystError('Sesión requerida para generar el análisis situacional.');
-        return;
-      }
-      setAnalystOpen(true);
-      setAnalystLoading(true);
-      setAnalystError(null);
-      try {
-        const idToken = await currentUser.getIdToken();
-        const activeCommsCount = commissions.filter((c) => c.estado !== 'finalizada').length;
-        const critIncCount = liveIncidents24h.filter(
-          (i) => i.severidad === 'critica' || i.severidad === 'alta'
-        ).length;
-        const pubOrderCount = liveIncidents24h.filter(
-          (i) => isPublicOrderIncidentType(i.tipo) && i.estado !== 'cerrada'
-        ).length;
-        const droneCount = patrolPoints.filter((p) => p.modalidad === 'aereo_dron').length;
+  // Real-time automatic situational briefing computed directly from live SSC Falcón data + OSINT news (zero AI quota / zero cost)
+  const buildAutomaticBriefing = useCallback(
+    (focusQueryRaw?: string): AnalystSynthesis => {
+      const focusQuery = (focusQueryRaw ?? analystQuestion).trim();
+      const focusNorm = normalizeSearchText(focusQuery);
+      const allUnified = [...osintItems, ...internalFeedItems];
 
-        const resp = await fetch('/api/falcon-monitor/analyst', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            axis: selectedAxis,
-            question: (customPrompt ?? analystQuestion).trim(),
-            operationalContext: {
-              activeCommissions: activeCommsCount,
-              liveIncidents24h: liveIncidents24h.length,
-              criticalIncidents: critIncCount,
-              publicOrderAlerts: pubOrderCount,
-              activeGangZones: gangZones.filter((g) => g.activa).length,
-              droneFlights: droneCount,
-              recentIncidents: (liveIncidents24h.length > 0 ? liveIncidents24h : incidents)
-                .slice(0, 10)
-                .map((inc) => ({
-                  titulo: inc.titulo,
-                  municipio: inc.municipio || 'Miranda',
-                  severidad: inc.severidad,
-                  tipo: INCIDENT_TYPE_LABELS[inc.tipo],
-                })),
-              recentNewsTitles: osintItems
-                .slice(0, 12)
-                .map((n) => `[${n.eje} · ${n.municipio}] ${n.headline}`),
-            },
-          }),
-        });
-        const { ok, status, data } = await safeParseJsonResponse<
-          AnalystSynthesis & { error?: string }
-        >(resp, 'Analista Falcón IA');
-        if (!ok || !data) {
-          throw new Error(data?.error || `Error del servidor (${status})`);
+      const scopedItems = allUnified.filter((item) => {
+        if (selectedAxis !== 'Todos' && item.eje !== selectedAxis) return false;
+        if (focusNorm) {
+          const hay = normalizeSearchText(
+            `${item.headline} ${item.summary} ${item.municipio} ${item.eje} ${item.sector} ${item.category} ${item.sourceName}`
+          );
+          if (!hay.includes(focusNorm)) return false;
         }
-        setAnalystData(data);
-      } catch (err) {
-        setAnalystError(
-          err instanceof Error
-            ? err.message
-            : 'No se pudo generar la síntesis situacional IA de Falcón.'
-        );
-      } finally {
-        setAnalystLoading(false);
+        return true;
+      });
+
+      const activeComms = commissions.filter((c) => c.estado !== 'finalizada');
+      const sosComms = activeComms.filter(
+        (c) => c.alertaApoyo || c.estado === 'apoyo_requerido'
+      );
+      const activeGed = gangZones.filter((g) => g.activa);
+      const highGed = activeGed.filter(
+        (g) => g.nivelAmenaza === 'critico' || g.nivelAmenaza === 'alto'
+      );
+      const droneCount = patrolPoints.filter((p) => p.modalidad === 'aereo_dron').length;
+
+      const scopedOsint = scopedItems.filter((i) => i.origin === 'osint');
+      const scopedAlerts = scopedItems.filter((i) => i.isAlert || i.severity === 'critica');
+      const criticalItems = scopedItems.filter((i) => i.severity === 'critica');
+      const highItems = scopedItems.filter((i) => i.severity === 'alta');
+      const pubOrderAlerts = liveIncidents24h.filter(
+        (i) => isPublicOrderIncidentType(i.tipo) && i.estado !== 'cerrada'
+      );
+
+      const threatLevel: AnalystSynthesis['threatLevel'] =
+        sosComms.length > 0 || criticalItems.length >= 2 || pubOrderAlerts.length >= 2
+          ? 'CRITICO'
+          : criticalItems.length >= 1 || highItems.length >= 3 || highGed.length >= 2
+            ? 'ELEVADO'
+            : scopedAlerts.length >= 1 || scopedOsint.length >= 3 || activeComms.length > 0
+              ? 'MODERADO'
+              : 'BAJO';
+
+      // Per-axis factual breakdown across all 5 Falcón ejes
+      const axesOrder: Array<Exclude<FalconMonitorAxis, 'Todos'>> = [
+        'Eje Central',
+        'Eje Península',
+        'Eje Oriental',
+        'Eje Occidental',
+        'Eje La Sierra',
+      ];
+
+      const axisAssessments = axesOrder.map((eje) => {
+        const axItems = allUnified.filter((it) => {
+          if (it.eje !== eje) return false;
+          if (!focusNorm) return true;
+          const hay = normalizeSearchText(
+            `${it.headline} ${it.summary} ${it.municipio} ${it.sector} ${it.category}`
+          );
+          return hay.includes(focusNorm);
+        });
+        const axNews = axItems.filter((it) => it.origin === 'osint');
+        const axSsc = axItems.filter((it) => it.origin !== 'osint');
+        const axAlerts = axItems.filter((it) => it.isAlert || it.severity === 'critica');
+        const status: 'ESTABLE' | 'VIGILANCIA' | 'ALERTA' =
+          axAlerts.some((it) => it.severity === 'critica') || axAlerts.length >= 2
+            ? 'ALERTA'
+            : axItems.length > 0
+              ? 'VIGILANCIA'
+              : 'ESTABLE';
+
+        const topItem = [...axItems].sort((a, b) => {
+          const rank = (s: FalconMonitorFeedItem['severity']) =>
+            s === 'critica' ? 4 : s === 'alta' ? 3 : s === 'media' ? 2 : 1;
+          return rank(b.severity) - rank(a.severity);
+        })[0];
+
+        const summary = topItem
+          ? `${axNews.length} OSINT · ${axSsc.length} SSC. Foco en ${topItem.municipio}: ${topItem.headline.slice(0, 95)}.`
+          : 'Sin alertas activas ni reportes críticos registrados en este eje.';
+
+        return { eje, status, summary };
+      });
+
+      // Top municipalities by event density
+      const muniCounts = new Map<string, number>();
+      for (const item of scopedItems) {
+        muniCounts.set(item.municipio, (muniCounts.get(item.municipio) || 0) + 1);
       }
+      const topMunis = Array.from(muniCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([name, cnt]) => `${name} (${cnt})`);
+
+      const alertAxes = axisAssessments.filter((a) => a.status === 'ALERTA').map((a) => a.eje);
+      const scopeTitle = focusQuery
+        ? `Enfoque "${focusQuery}" en ${selectedAxis === 'Todos' ? 'Estado Falcón' : selectedAxis}`
+        : selectedAxis === 'Todos'
+          ? 'Estado Falcón (5 Ejes · 25 Municipios)'
+          : `${selectedAxis} · Estado Falcón`;
+
+      const headline =
+        sosComms.length > 0
+          ? `ATENCIÓN INMEDIATA: ${sosComms.length} comisión(es) en solicitud S.O.S · ${scopeTitle}`
+          : scopedAlerts.length > 0
+            ? `${scopedAlerts.length} alerta(s) activa(s) y ${scopedOsint.length} reportes OSINT — ${scopeTitle}`
+            : `Monitoreo estable en ${scopeTitle} (${scopedItems.length} eventos en seguimiento)`;
+
+      const executiveSummaryParts: string[] = [
+        `Consolidado situacional en vivo para ${scopeTitle}: ${scopedOsint.length} noticias regionales OSINT, ${liveIncidents24h.length} novedades SSC en las últimas 24h (${incidents.length} totales en historial), ${activeComms.length} comisiones operativas desplegadas, ${activeGed.length} zonas GEDO bajo vigilancia y ${droneCount} vuelos VANT registrados.`,
+      ];
+      if (topMunis.length > 0) {
+        executiveSummaryParts.push(
+          `Mayor concentración de reportes en: ${topMunis.join(', ')}.`
+        );
+      }
+      if (alertAxes.length > 0) {
+        executiveSummaryParts.push(
+          `Ejes en estado de ALERTA prioritaria: ${alertAxes.join(', ')}.`
+        );
+      } else {
+        executiveSummaryParts.push(
+          'Sin escalamiento crítico simultáneo en los ejes territoriales; mantener patrullaje preventivo habitual.'
+        );
+      }
+
+      // Priority Risks from real highest-severity events
+      const prioritizedItems = [...scopedItems]
+        .sort((a, b) => {
+          const rank = (x: FalconMonitorFeedItem) =>
+            (x.origin === 'ssc_commission' && x.isAlert ? 100 : 0) +
+            (x.severity === 'critica' ? 40 : x.severity === 'alta' ? 30 : x.severity === 'media' ? 20 : 10) +
+            (x.isAlert ? 12 : 0);
+          return rank(b) - rank(a);
+        })
+        .slice(0, 5);
+
+      const keyRisks =
+        prioritizedItems.length > 0
+          ? prioritizedItems.map(
+              (it) =>
+                `[${CATEGORY_LABELS[it.category]} · ${it.municipio}] ${it.headline} (${it.sourceName})`
+            )
+          : [
+              focusQuery
+                ? `No se detectaron alertas activas que coincidan con "${focusQuery}" en el corte actual.`
+                : 'Sin focos críticos registrados en el corte actual para el ámbito seleccionado.',
+            ];
+
+      // Actionable tactical recommendations derived from real signals
+      const recommendations: string[] = [];
+      if (sosComms.length > 0) {
+        recommendations.push(
+          `Despachar refuerzo inmediato a las ${sosComms.length} comisión(es) con alerta S.O.S activa (${sosComms.map((c) => c.codigo).join(', ')}).`
+        );
+      }
+      if (alertAxes.length > 0) {
+        recommendations.push(
+          `Reforzar presencia preventiva de Polifalcón y Cuadrantes de Paz en ${alertAxes.join(' y ')}.`
+        );
+      }
+      if (scopedItems.some((i) => i.category === 'vialidad')) {
+        recommendations.push(
+          'Activar control vial y puntos de prevención en troncales (Morón-Coro, Coro-Punto Fijo y Falcón-Zulia) ante incidencias viales reportadas.'
+        );
+      }
+      if (scopedItems.some((i) => i.category === 'servicios') || pubOrderAlerts.length > 0) {
+        recommendations.push(
+          'Mantener monitoreo de orden público y coordinación con organismos de servicios básicos (agua/electricidad) en sectores con reportes.'
+        );
+      }
+      if (scopedItems.some((i) => i.category === 'clima')) {
+        recommendations.push(
+          'Coordinar con Protección Civil Falcón seguimiento de zonas costeras, cauces y vías susceptibles a lluvias.'
+        );
+      }
+      if (highGed.length > 0) {
+        recommendations.push(
+          `Sostener vigilancia táctica y reconocimiento aéreo VANT en las ${highGed.length} zonas GEDO de amenaza alta/crítica.`
+        );
+      }
+      if (recommendations.length === 0) {
+        recommendations.push(
+          'Mantener el despliegue ordinario de patrullaje, puntos de atención al ciudadano (PAC) y actualización periódica del feed OSINT.'
+        );
+      }
+
+      return {
+        threatLevel,
+        headline,
+        executiveSummary: executiveSummaryParts.join(' '),
+        axisAssessments,
+        keyRisks,
+        recommendations: recommendations.slice(0, 5),
+        sources: osintSources.slice(0, 8),
+        axis: selectedAxis,
+        generatedAt: new Date().toISOString(),
+      };
     },
     [
-      canUseGeminiAi,
-      commissions,
-      incidents,
-      liveIncidents24h,
-      patrolPoints,
-      gangZones,
-      selectedAxis,
       analystQuestion,
       osintItems,
+      internalFeedItems,
+      selectedAxis,
+      commissions,
+      gangZones,
+      patrolPoints,
+      liveIncidents24h,
+      incidents,
+      osintSources,
     ]
   );
+
+  const handleRunAnalyst = useCallback(
+    (customPrompt?: string) => {
+      setAnalystOpen(true);
+      setAnalystError(null);
+      setAnalystLoading(false);
+      setAnalystData(buildAutomaticBriefing(customPrompt));
+    },
+    [buildAutomaticBriefing]
+  );
+
+  // Keep the situational briefing live-synced while the panel is open
+  useEffect(() => {
+    if (!analystOpen) return;
+    setAnalystData(buildAutomaticBriefing());
+  }, [analystOpen, buildAutomaticBriefing]);
 
   // Unified filtered feed (OSINT + Live SSC Falcón operational alerts)
   const combinedFeed = useMemo(() => {
@@ -890,16 +1032,16 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
           <div className="flex items-center gap-2 min-w-0">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
             <p className="text-[11px] sm:text-xs font-medium text-emerald-100 truncate">
-              Resúmenes diarios de IA y monitoreo OSINT — Exclusivo Estado Falcón (25 municipios)
+              Monitoreo OSINT en vivo y Parte Situacional — Exclusivo Estado Falcón (25 municipios)
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => void handleRunAnalyst()}
+              onClick={() => handleRunAnalyst()}
               className="px-2.5 py-1 rounded-md bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-mono text-[11px] font-extrabold tracking-tight transition-colors cursor-pointer whitespace-nowrap"
             >
-              Resumen IA →
+              Parte Situacional →
             </button>
             <button
               type="button"
@@ -1386,33 +1528,31 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
           )}
         </section>
 
-        {/* Golden "ANALISTA FALCÓN · IA" Command Bar (mirrors WM ANALYST · PRO) */}
+        {/* Golden "PARTE SITUACIONAL · FALCÓN" Command Bar (100% live automatic synthesis, zero API quota) */}
         <section className="rounded-xl border border-amber-500/45 bg-gradient-to-r from-[#1A1408] via-[#151109] to-[#111510] overflow-hidden shadow-lg">
           <div className="px-3.5 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 <span className="font-mono text-[11px] font-extrabold tracking-wider text-amber-400 uppercase">
-                  ANALISTA FALCÓN · IA
+                  PARTE SITUACIONAL · FALCÓN
                 </span>
-                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-200 font-mono text-[9px] font-bold">
-                  SSC FALCÓN
+                <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 font-mono text-[9px] font-bold">
+                  AUTOMÁTICO · EN VIVO
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-amber-50/95 font-mono mt-0.5">
-                Sintetiza la situación, riesgos y alertas de hoy en el Estado Falcón...
+                Consolida alertas, novedades SSC y prensa regional de hoy en los 5 ejes de Falcón...
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => {
-                  if (analystOpen && analystData) {
+                  if (analystOpen) {
                     setAnalystOpen(false);
-                  } else if (!analystData && canUseGeminiAi) {
-                    void handleRunAnalyst();
                   } else {
-                    setAnalystOpen((v) => !v);
+                    handleRunAnalyst();
                   }
                 }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-mono text-xs font-extrabold transition-colors cursor-pointer"
@@ -1423,28 +1563,27 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
             </div>
           </div>
 
-          {/* Expandable AI Situational Synthesis Panel */}
+          {/* Expandable Live Situational Synthesis Panel */}
           {analystOpen && (
             <div className="px-3.5 pb-4 pt-2 border-t border-amber-500/25 bg-[#0C0F0D]/90 space-y-3">
-              {/* Custom Command Question Bar */}
+              {/* Optional Topic / Municipality Focus Filter */}
               <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                 <input
                   type="text"
                   value={analystQuestion}
                   onChange={(e) => setAnalystQuestion(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !analystLoading) {
-                      void handleRunAnalyst();
+                    if (e.key === 'Enter') {
+                      handleRunAnalyst();
                     }
                   }}
-                  placeholder="Consulta opcional al Analista IA (ej: riesgos viales en Eje Península hoy)..."
-                  disabled={!canUseGeminiAi || analystLoading}
+                  placeholder="Filtrar parte por municipio o tema (ej: Punto Fijo, vialidad, agua, Morrocoy)..."
                   className="flex-1 min-w-[200px] px-3 py-2 rounded-lg bg-[#070C0A] border border-slate-700 focus:border-amber-400 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
                 />
                 <button
                   type="button"
-                  onClick={() => void handleRunAnalyst()}
-                  disabled={!canUseGeminiAi || analystLoading}
+                  onClick={() => handleRunAnalyst()}
+                  disabled={analystLoading}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-mono text-xs font-extrabold cursor-pointer whitespace-nowrap"
                 >
                   {analystLoading ? (
@@ -1452,15 +1591,9 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                   ) : (
                     <Send className="w-3.5 h-3.5" />
                   )}
-                  <span>{analystLoading ? 'Analizando Falcón...' : 'Generar Análisis'}</span>
+                  <span>Actualizar Parte</span>
                 </button>
               </div>
-
-              {!canUseGeminiAi && (
-                <div className="rounded-lg border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-xs text-amber-200">
-                  La generación de análisis con Inteligencia Artificial está reservada al perfil Administrador. Puedes explorar el mapa situacional y el feed de alertas libremente.
-                </div>
-              )}
 
               {analystError && (
                 <div className="rounded-lg border border-amber-500/50 bg-amber-950/40 px-3 py-2.5 text-xs text-amber-100 flex items-start gap-2 leading-relaxed">
@@ -1708,10 +1841,10 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => void handleRunAnalyst()}
+                onClick={() => handleRunAnalyst()}
                 className="p-1.5 rounded-md bg-amber-950/60 border border-amber-500/50 hover:bg-amber-900/70 text-amber-300 cursor-pointer"
-                title="Sintetizar con Analista IA"
-                aria-label="Sintetizar con Analista IA"
+                title="Abrir Parte Situacional Automático"
+                aria-label="Abrir Parte Situacional Automático"
               >
                 <Sparkles className="w-3.5 h-3.5" />
               </button>

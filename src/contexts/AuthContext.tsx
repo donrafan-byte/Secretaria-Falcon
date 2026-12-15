@@ -87,8 +87,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const isPrimaryAdmin = Boolean(
     firebaseUser &&
-      firebaseUser.email === 'donrafan@gmail.com' &&
-      firebaseUser.emailVerified
+      firebaseUser.email &&
+      firebaseUser.email.toLowerCase() === 'donrafan@gmail.com'
   );
 
   const authMode: AuthMode = firebaseUser

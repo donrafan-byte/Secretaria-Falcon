@@ -793,7 +793,7 @@ export default function App() {
   }, []);
 
   const isPrimaryAdmin = Boolean(
-    user && user.email === 'donrafan@gmail.com' && user.emailVerified
+    user && user.email && user.email.toLowerCase() === 'donrafan@gmail.com'
   );
 
   const myOfficerProfile = useMemo(() => {
@@ -1461,7 +1461,7 @@ export default function App() {
 
     let cancelled = false;
     const officerRef = doc(db, 'officers', user.uid);
-    const adminUser = user.email === 'donrafan@gmail.com' && user.emailVerified;
+    const adminUser = Boolean(user.email && user.email.toLowerCase() === 'donrafan@gmail.com');
 
     const ensureOfficerDocument = async () => {
       try {
@@ -6463,9 +6463,7 @@ export default function App() {
 
       {/* Minimalist Tactical Command Top Bar (Max 56px height) */}
       <header
-        className={`${
-          isExpandedFallback ? 'hidden' : 'flex'
-        } w-full items-center justify-between bg-[#0C131C]/95 backdrop-blur-md border-b border-slate-800/85 px-3 sm:px-5 h-[56px] shrink-0 z-30 relative`}
+        className="flex w-full items-center justify-between bg-[#0C131C]/95 backdrop-blur-md border-b border-slate-800/85 px-3 sm:px-5 h-[56px] shrink-0 z-30 relative"
       >
         {/* Left: Escudo & Title + Connection Indicator */}
         <div className="flex items-center gap-3 shrink-0">
@@ -6863,26 +6861,6 @@ export default function App() {
                         <span>Verificación</span>
                       </button>
                     </div>
-
-                    {/* Direct Emergency 911 & SIIPOL Call Buttons */}
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <a
-                        href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.ven911.phone)}`}
-                        className="inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md bg-red-700 hover:bg-red-600 border border-red-400/70 text-[11px] font-bold text-white transition-colors cursor-pointer"
-                        title={`${EMERGENCY_CALL_CONTACTS.ven911.fullLabel} (${EMERGENCY_CALL_CONTACTS.ven911.phone})`}
-                      >
-                        <Phone className="w-3.5 h-3.5 shrink-0" />
-                        <span>Llamar 911</span>
-                      </a>
-                      <a
-                        href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.siipol.phone)}`}
-                        className="inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md bg-sky-700 hover:bg-sky-600 border border-sky-400/70 text-[11px] font-bold text-white transition-colors cursor-pointer"
-                        title={`${EMERGENCY_CALL_CONTACTS.siipol.fullLabel} (${EMERGENCY_CALL_CONTACTS.siipol.phone})`}
-                      >
-                        <Phone className="w-3.5 h-3.5 shrink-0" />
-                        <span>Llamar SIIPOL</span>
-                      </a>
-                    </div>
                   </div>
 
                   {/* Operator's Own Recent Patrol & Drone Reports */}
@@ -7115,25 +7093,18 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Direct Emergency 911 & SIIPOL Call Buttons */}
-                <div className="grid grid-cols-2 gap-1.5">
-                  <a
-                    href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.ven911.phone)}`}
-                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-md bg-red-700 hover:bg-red-600 border border-red-400/70 text-[11px] font-bold text-white transition-colors cursor-pointer"
-                    title={`${EMERGENCY_CALL_CONTACTS.ven911.fullLabel} (${EMERGENCY_CALL_CONTACTS.ven911.phone})`}
+                {/* Direct Incident Logging in Sala Situacional (No GPS required) */}
+                {canViewOperationalOverview && (
+                  <button
+                    type="button"
+                    onClick={() => setDirectIncidentModalOpen(true)}
+                    className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-md bg-rose-950/80 hover:bg-rose-900 border border-rose-500/60 text-[11px] font-bold text-rose-100 shadow cursor-pointer transition-colors"
+                    title="Registrar incidencia recibida por teléfono, radio o reporte externo en Sala Situacional"
                   >
-                    <Phone className="w-3.5 h-3.5 shrink-0" />
-                    <span>Llamar 911</span>
-                  </a>
-                  <a
-                    href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.siipol.phone)}`}
-                    className="inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-md bg-sky-700 hover:bg-sky-600 border border-sky-400/70 text-[11px] font-bold text-white transition-colors cursor-pointer"
-                    title={`${EMERGENCY_CALL_CONTACTS.siipol.fullLabel} (${EMERGENCY_CALL_CONTACTS.siipol.phone})`}
-                  >
-                    <Phone className="w-3.5 h-3.5 shrink-0" />
-                    <span>Llamar SIIPOL</span>
-                  </a>
-                </div>
+                    <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    <span>Ingreso Directo de Novedad en Sala</span>
+                  </button>
+                )}
 
                 {canViewOperationalOverview && (
                   <button

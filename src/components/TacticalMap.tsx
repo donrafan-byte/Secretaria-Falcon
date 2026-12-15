@@ -164,6 +164,7 @@ import {
   Layers,
   Leaf,
   LifeBuoy,
+  Lock,
   MapPin,
   Maximize2,
   Megaphone,
@@ -181,12 +182,15 @@ import {
   Search,
   Send,
   Shield,
+  ShieldAlert,
   Skull,
   Star,
   Sun,
   Tag,
+  TrafficCone,
   Trash2,
   Truck,
+  Unlock,
   Video,
   X,
 } from 'lucide-react';
@@ -214,8 +218,13 @@ import {
   OPERATION_MODE_LABELS,
   OVS_CRIME_LABELS,
   OVS_CRIME_ORDER,
+  PAC_TYPE_LABELS,
   PATROL_CONDITION_LABELS,
+  PLAN_CANDADO_EVENT_LABELS,
   ROAD_ACCESS_STATUS_LABELS,
+  ROAD_CORRIDOR_LABELS,
+  ROAD_TRAFFIC_STATUS_LABELS,
+  ROAD_TRAFFIC_STATUS_SHORT_LABELS,
   TRAFFIC_FLOW_LABELS,
   TRUJILLO_SECTORS,
   ZONE_UNIT_LEVEL_LABELS,
@@ -238,9 +247,17 @@ import {
   type OvsMetricFilterKey,
   type OvsMunicipalityRow,
   type OvsWeeklyReport,
+  type PacCheckpoint,
   type PatrolPoint,
+  type PlanCandadoAlert,
+  type RoadTrafficStatus,
   type ZoneUnit,
 } from '../types/operations';
+import {
+  FALCON_ROAD_CORRIDORS,
+  ROAD_STATUS_BADGE_STYLES,
+  evaluatePlanCandadoScope,
+} from '../data/roadControlData';
 import {
   IncidentHeatmapOverlay,
   HEATMAP_ANALYTICAL_CATEGORY_LABELS,
@@ -325,6 +342,7 @@ export interface MapLayerVisibility {
   gangZones: boolean;
   friendlyForces: boolean;
   fanbForces: boolean;
+  roadControl: boolean;
 }
 
 interface TacticalMapProps {
@@ -411,6 +429,11 @@ interface TacticalMapProps {
   liveIncidentsWindowHours?: number;
   archivedIncidentsCount?: number;
   onOpenIncidentHistory?: () => void;
+  pacCheckpoints?: PacCheckpoint[];
+  planCandadoAlerts?: PlanCandadoAlert[];
+  onQuickPacRoadStatus?: (pac: PacCheckpoint, nextStatus: RoadTrafficStatus) => Promise<void>;
+  onEditPacCheckpoint?: (pac: PacCheckpoint) => void;
+  onLiftPlanCandado?: (alert: PlanCandadoAlert) => void;
 }
 
 const DEFAULT_CENTER = { lat: 11.24, lng: -69.72 };
@@ -436,6 +459,8 @@ type ActivePopup =
   | { kind: 'live_user'; item: LiveLocation }
   | { kind: 'gang'; item: GangZone }
   | { kind: 'friendly'; item: FriendlyForce }
+  | { kind: 'pac'; item: PacCheckpoint }
+  | { kind: 'plan_candado'; item: PlanCandadoAlert }
   | { kind: 'search_place'; item: MapPlacePoint }
   | null;
 
@@ -898,6 +923,91 @@ function TacticalCirclesOverlay({
   return null;
 }
 
+function RoadControlOverlay({
+  showCorridors,
+  activeAlerts,
+}: {
+  showCorridors: boolean;
+  activeAlerts: PlanCandadoAlert[];
+}) {
+  const map = useLeafletMap();
+  const layersRef = useRef<Array<L.Polyline | L.Circle>>([]);
+
+  useEffect(() => {
+    layersRef.current.forEach((layer) => layer.remove());
+    layersRef.current = [];
+    if (!map) return;
+
+    const layers: Array<L.Polyline | L.Circle> = [];
+    const activeCorridorIds = new Set(activeAlerts.map((a) => a.corredor));
+
+    if (showCorridors || activeAlerts.length > 0) {
+      FALCON_ROAD_CORRIDORS.forEach((corridor) => {
+        const isAlertedCorridor = activeCorridorIds.has(corridor.id);
+        if (!showCorridors && !isAlertedCorridor) return;
+        const latLngs: [number, number][] = corridor.coordinates.map((pt) => [pt.lat, pt.lng]);
+        if (latLngs.length < 2) return;
+
+        const casing = L.polyline(latLngs, {
+          interactive: false,
+          color: isAlertedCorridor ? '#4C0519' : '#020617',
+          opacity: 0.78,
+          weight: isAlertedCorridor ? 7 : 5.5,
+          lineCap: 'round',
+          lineJoin: 'round',
+        }).addTo(map);
+        layers.push(casing);
+
+        const core = L.polyline(latLngs, {
+          interactive: false,
+          color: isAlertedCorridor ? '#F43F5E' : corridor.strokeHex,
+          opacity: isAlertedCorridor ? 0.96 : 0.85,
+          weight: isAlertedCorridor ? 3.8 : 2.8,
+          dashArray: isAlertedCorridor ? '10 7' : undefined,
+          lineCap: 'round',
+          lineJoin: 'round',
+        }).addTo(map);
+        layers.push(core);
+      });
+    }
+
+    activeAlerts.forEach((alert) => {
+      const radiusMeters = Math.max(5000, Math.min(100000, (alert.radioKm || 30) * 1000));
+      const outer = L.circle([alert.lat, alert.lng], {
+        radius: radiusMeters,
+        interactive: false,
+        color: '#F43F5E',
+        opacity: 0.92,
+        weight: 2.6,
+        dashArray: '10 6',
+        fillColor: '#E11D48',
+        fillOpacity: 0.08,
+      }).addTo(map);
+      layers.push(outer);
+
+      const inner = L.circle([alert.lat, alert.lng], {
+        radius: Math.min(radiusMeters * 0.35, 9000),
+        interactive: false,
+        color: '#FB7185',
+        opacity: 0.7,
+        weight: 1.4,
+        dashArray: '4 6',
+        fillColor: '#BE123C',
+        fillOpacity: 0.1,
+      }).addTo(map);
+      layers.push(inner);
+    });
+
+    layersRef.current = layers;
+    return () => {
+      layers.forEach((layer) => layer.remove());
+      layersRef.current = [];
+    };
+  }, [map, showCorridors, activeAlerts]);
+
+  return null;
+}
+
 function CommissionTrailOverlay({
   commission,
   visible,
@@ -1049,6 +1159,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   liveIncidentsWindowHours,
   archivedIncidentsCount = 0,
   onOpenIncidentHistory,
+  pacCheckpoints = [],
+  planCandadoAlerts = [],
+  onQuickPacRoadStatus,
+  onEditPacCheckpoint,
+  onLiftPlanCandado,
 }) => {
   const [mapTypeId, setMapTypeId] = useState<TacticalBaseMapStyle>('roadmap');
   const [activePopup, setActivePopup] = useState<ActivePopup>(null);
@@ -1214,6 +1329,34 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
       (f) => getFriendlyAgencyGroup(f.organismo) === agencyGroupFilter
     );
   }, [activeLayerForces, agencyGroupFilter]);
+
+  const activePlanCandadoAlerts = useMemo(
+    () => planCandadoAlerts.filter((a) => a.estado === 'activo'),
+    [planCandadoAlerts]
+  );
+
+  const planCandadoHighlightSets = useMemo(() => {
+    const pacIds = new Set<string>();
+    const unitIds = new Set<string>();
+    const commissionIds = new Set<string>();
+    for (const alert of activePlanCandadoAlerts) {
+      const sc = evaluatePlanCandadoScope(alert, pacCheckpoints, zoneUnits, commissions);
+      sc.impactedPacIds.forEach((id) => pacIds.add(id));
+      sc.impactedUnitIds.forEach((id) => unitIds.add(id));
+      sc.impactedCommissionIds.forEach((id) => commissionIds.add(id));
+    }
+    return { pacIds, unitIds, commissionIds };
+  }, [activePlanCandadoAlerts, pacCheckpoints, zoneUnits, commissions]);
+
+  const visiblePacCheckpoints = useMemo(() => {
+    if (layers.roadControl) return pacCheckpoints.filter((p) => p.activo);
+    if (activePlanCandadoAlerts.length > 0) {
+      return pacCheckpoints.filter(
+        (p) => p.activo && planCandadoHighlightSets.pacIds.has(p.id)
+      );
+    }
+    return [];
+  }, [layers.roadControl, pacCheckpoints, activePlanCandadoAlerts.length, planCandadoHighlightSets.pacIds]);
 
   const agencyGroupCounts = useMemo(() => {
     const counts: Record<FriendlyAgencyGroup, number> = {
@@ -1879,6 +2022,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 { key: 'ovsChoropleth', label: 'OVS Municipal' },
                 { key: 'commissions', label: 'Comisiones' },
                 { key: 'zoneUnits', label: 'Unidades OSC' },
+                { key: 'roadControl', label: 'Vías / PAC' },
                 { key: 'cuadrantesPaz', label: 'Cuadrantes' },
                 { key: 'sectorGeofence', label: 'Geocerca' },
                 { key: 'liveUsers', label: isRestrictedOperator ? 'Mi GPS' : 'GPS Vivo' },
@@ -1907,19 +2051,21 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   layers[item.key]
                     ? item.key === 'sectorGeofence' && deviatedCommissions.length > 0
                       ? 'bg-orange-900/80 text-orange-100'
-                      : item.key === 'heatmap'
-                        ? 'bg-orange-600/90 text-white'
-                        : item.key === 'ovsChoropleth'
-                          ? 'bg-rose-700/90 text-white'
-                          : item.key === 'dronePatrols'
-                            ? 'bg-violet-700/90 text-violet-50'
-                            : item.key === 'boundaries'
-                              ? 'bg-indigo-700/80 text-indigo-50'
-                              : item.key === 'friendlyForces'
-                                ? 'bg-sky-700/85 text-sky-50'
-                                : item.key === 'fanbForces'
-                                  ? 'bg-amber-700/85 text-amber-50'
-                                  : 'bg-[#1F2D40] text-slate-100'
+                      : item.key === 'roadControl'
+                        ? 'bg-sky-700/90 text-white'
+                        : item.key === 'heatmap'
+                          ? 'bg-orange-600/90 text-white'
+                          : item.key === 'ovsChoropleth'
+                            ? 'bg-rose-700/90 text-white'
+                            : item.key === 'dronePatrols'
+                              ? 'bg-violet-700/90 text-violet-50'
+                              : item.key === 'boundaries'
+                                ? 'bg-indigo-700/80 text-indigo-50'
+                                : item.key === 'friendlyForces'
+                                  ? 'bg-sky-700/85 text-sky-50'
+                                  : item.key === 'fanbForces'
+                                    ? 'bg-amber-700/85 text-amber-50'
+                                    : 'bg-[#1F2D40] text-slate-100'
                     : 'text-slate-500 hover:text-slate-300'
                 }`}
               >
@@ -2497,6 +2643,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             showDroneCoverage={layers.dronePatrols || layers.patrolPoints}
           />
 
+          <RoadControlOverlay
+            showCorridors={layers.roadControl}
+            activeAlerts={activePlanCandadoAlerts}
+          />
+
           <CommissionTrailOverlay
             commission={isRestrictedOperator ? null : selectedCommission}
             visible={!isRestrictedOperator && layers.commissions}
@@ -2584,6 +2735,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 activePopup?.kind === 'zone_unit' && activePopup.item.id === unit.id;
               const renderIconPinOnly =
                 !isHq && !isRelocatingThis && !isSelectedPopup && useCompactUnitPins;
+              const isCandadoImpacted = planCandadoHighlightSets.unitIds.has(unit.id);
 
               return (
                 <LeafletMarker
@@ -2592,13 +2744,15 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   zIndex={
                     isRelocatingThis
                       ? 88
-                      : unit.nivel === 'comando_zona'
-                        ? 65
-                        : unit.nivel === 'destacamento'
-                          ? 58
-                          : isCompania
-                            ? 28
-                            : 24
+                      : isCandadoImpacted
+                        ? 74
+                        : unit.nivel === 'comando_zona'
+                          ? 65
+                          : unit.nivel === 'destacamento'
+                            ? 58
+                            : isCompania
+                              ? 28
+                              : 24
                   }
                   clickable={!isSpecificRelocate || isRelocatingThis}
                   draggable={canRelocateUnit && (mapMode === 'relocate_any' || isRelocatingThis)}
@@ -2612,21 +2766,25 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     }
                     setActivePopup({ kind: 'zone_unit', item: unit });
                   }}
-                  title={`${oscTag} · ${meta.shortLabel} · ${unit.codigo} — ${unit.nombre}`}
+                  title={`${oscTag} · ${meta.shortLabel} · ${unit.codigo} — ${unit.nombre}${isCandadoImpacted ? ' [EN CIERRE PLAN CANDADO]' : ''}`}
                 >
                   {renderIconPinOnly ? (
                     <div
-                      className={`w-6 h-6 rounded-full border-2 flex items-center justify-center shadow-lg transition-transform hover:scale-110 ${
+                      className={`relative w-6 h-6 rounded-full border-2 flex items-center justify-center shadow-lg transition-transform hover:scale-110 ${
                         osc.markerClass
                       } ${unit.estadoOperativo === 'inactivo' ? 'opacity-50 grayscale' : ''} ${
-                        unit.estadoOperativo === 'alerta' ? 'ring-2 ring-amber-400 animate-pulse' : ''
+                        isCandadoImpacted
+                          ? 'ring-4 ring-rose-500 animate-pulse'
+                          : unit.estadoOperativo === 'alerta'
+                            ? 'ring-2 ring-amber-400 animate-pulse'
+                            : ''
                       }`}
                     >
                       <Shield className="w-3 h-3 shrink-0" />
                     </div>
                   ) : (
                     <div
-                      className={`flex items-center gap-1 rounded border shadow-lg hover:scale-105 transition-transform ${
+                      className={`relative flex items-center gap-1 rounded border shadow-lg hover:scale-105 transition-transform ${
                         osc.markerClass
                       } ${
                         isHq
@@ -2637,11 +2795,13 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       } ${unit.estadoOperativo === 'inactivo' ? 'opacity-50 grayscale' : ''} ${
                         isRelocatingThis
                           ? 'ring-4 ring-indigo-400 scale-110 animate-pulse'
-                          : mapMode === 'relocate_any' && canRelocateUnit
-                            ? 'ring-1 ring-fuchsia-400/80 cursor-move'
-                            : unit.estadoOperativo === 'alerta'
-                              ? 'ring-2 ring-amber-400 animate-pulse'
-                              : ''
+                          : isCandadoImpacted
+                            ? 'ring-3 ring-rose-500 shadow-rose-950/80 animate-pulse'
+                            : mapMode === 'relocate_any' && canRelocateUnit
+                              ? 'ring-1 ring-fuchsia-400/80 cursor-move'
+                              : unit.estadoOperativo === 'alerta'
+                                ? 'ring-2 ring-amber-400 animate-pulse'
+                                : ''
                       }`}
                     >
                       {unit.nivel === 'comando_zona' ? (
@@ -2669,11 +2829,82 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                               : `${oscTag} · ${meta.shortLabel.replace(/^Eje\s+/i, '')}`
                             : `${oscTag} · ${shortName}`}
                       </span>
+                      {isCandadoImpacted && (
+                        <span className="ml-0.5 px-1 rounded bg-rose-600 text-white text-[8px] font-extrabold">
+                          CIERRE
+                        </span>
+                      )}
                     </div>
                   )}
                 </LeafletMarker>
               );
             })}
+
+          {/* Road Control PAC Checkpoints & Plan Candado Active Beacons */}
+          {visiblePacCheckpoints.map((pac) => {
+            const stStyle = ROAD_STATUS_BADGE_STYLES[pac.estatusVia];
+            const isCandadoImpacted = planCandadoHighlightSets.pacIds.has(pac.id);
+            const pacStatusBg =
+              pac.estatusVia === 'cerrado'
+                ? 'bg-rose-950/95 border-rose-400 text-rose-100'
+                : pac.estatusVia === 'restringido'
+                  ? 'bg-amber-950/95 border-amber-400 text-amber-100'
+                  : 'bg-emerald-950/95 border-emerald-400 text-emerald-100';
+
+            return (
+              <LeafletMarker
+                key={`pac-${pac.id}`}
+                position={{ lat: pac.lat, lng: pac.lng }}
+                zIndex={isCandadoImpacted ? 86 : 42}
+                onClick={() => setActivePopup({ kind: 'pac', item: pac })}
+                title={`${pac.codigo} · ${pac.nombre} (${ROAD_TRAFFIC_STATUS_SHORT_LABELS[pac.estatusVia]})`}
+              >
+                <div className="relative flex flex-col items-center">
+                  {isCandadoImpacted && (
+                    <span className="mb-0.5 px-1.5 py-0.5 rounded bg-rose-600 border border-rose-200 text-white text-[8px] font-extrabold tracking-wider uppercase animate-pulse shadow-lg whitespace-nowrap">
+                      CIERRE CANDADO
+                    </span>
+                  )}
+                  <div
+                    className={`flex items-center gap-1 px-2 py-1 rounded-md border-2 shadow-lg transition-transform hover:scale-105 ${pacStatusBg} ${
+                      isCandadoImpacted ? 'ring-4 ring-rose-500/90 animate-pulse' : ''
+                    }`}
+                  >
+                    <TrafficCone className="w-3 h-3 shrink-0" />
+                    <span className="font-mono-tabular text-[10px] font-bold whitespace-nowrap">
+                      {pac.codigo}
+                    </span>
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${stStyle.dot}`} />
+                  </div>
+                </div>
+              </LeafletMarker>
+            );
+          })}
+
+          {activePlanCandadoAlerts.map((alert) => (
+            <LeafletMarker
+              key={`candado-${alert.id}`}
+              position={{ lat: alert.lat, lng: alert.lng }}
+              zIndex={99}
+              onClick={() => setActivePopup({ kind: 'plan_candado', item: alert })}
+              title={`PLAN CANDADO ACTIVO: ${alert.vehiculoDescripcion}`}
+            >
+              <div className="relative flex flex-col items-center">
+                <span className="absolute -inset-2 rounded-full bg-rose-500/40 animate-ping pointer-events-none" />
+                <div className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-600 border-2 border-white text-white shadow-2xl">
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <div className="flex flex-col leading-none">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wide whitespace-nowrap">
+                      CANDADO · {alert.placaSospechosa || alert.codigoEvento}
+                    </span>
+                    <span className="text-[9px] text-rose-100 whitespace-nowrap">
+                      Radio {alert.radioKm} km · Cierre Vial
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </LeafletMarker>
+          ))}
 
           {/* OSC & FANB Institutional Markers */}
           {(layers.friendlyForces || layers.fanbForces) &&
@@ -3198,9 +3429,18 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         DESVÍO · {deviation.distanceKm.toFixed(1)} km
                       </div>
                     )}
+                    {planCandadoHighlightSets.commissionIds.has(comm.id) && (
+                      <div className="mb-1 px-1.5 py-0.5 rounded bg-rose-600 border border-rose-200 text-white font-mono-tabular text-[9px] font-extrabold tracking-tight shadow-lg whitespace-nowrap animate-pulse">
+                        CIERRE PLAN CANDADO
+                      </div>
+                    )}
                     {renderCompactComm ? (
                       <div
-                        className={`flex items-center gap-1 px-1.5 py-1 rounded-md border shadow-lg transition-transform hover:scale-105 ${bgClass}`}
+                        className={`flex items-center gap-1 px-1.5 py-1 rounded-md border shadow-lg transition-transform hover:scale-105 ${bgClass} ${
+                          planCandadoHighlightSets.commissionIds.has(comm.id)
+                            ? 'ring-4 ring-rose-500 animate-pulse'
+                            : ''
+                        }`}
                       >
                         {isDroneComm ? (
                           <DroneIcon className="w-3 h-3 shrink-0" />
@@ -3218,11 +3458,13 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border-2 shadow-xl transition-transform ${bgClass} ${
                           isRelocatingThis
                             ? 'scale-110 ring-4 ring-sky-300 animate-pulse'
-                            : isSelected
-                              ? 'scale-110 ring-2 ring-white/80'
-                              : mapMode === 'relocate_any' && canRelocateComm
-                                ? 'ring-2 ring-fuchsia-400/80 cursor-move'
-                                : 'hover:scale-105'
+                            : planCandadoHighlightSets.commissionIds.has(comm.id)
+                              ? 'ring-4 ring-rose-500 animate-pulse'
+                              : isSelected
+                                ? 'scale-110 ring-2 ring-white/80'
+                                : mapMode === 'relocate_any' && canRelocateComm
+                                  ? 'ring-2 ring-fuchsia-400/80 cursor-move'
+                                  : 'hover:scale-105'
                         }`}
                       >
                         {isSos || isDeviated ? (
@@ -4468,6 +4710,161 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   );
                 })()}
 
+                {activePopup.kind === 'pac' && (() => {
+                  const pac = activePopup.item;
+                  const impacted = planCandadoHighlightSets.pacIds.has(pac.id);
+                  return (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-900 text-sky-300 font-mono text-[10px] font-bold">
+                          {pac.codigo}
+                        </span>
+                        <span className="text-[10px] font-bold text-slate-700">
+                          {PAC_TYPE_LABELS[pac.tipo]}
+                        </span>
+                      </div>
+                      <div className="font-bold text-sm text-slate-950 leading-snug">
+                        {pac.nombre}
+                      </div>
+                      {impacted && (
+                        <div className="px-2 py-1 rounded bg-rose-600 text-white text-[10px] font-extrabold uppercase">
+                          EN ALERTA DE CIERRE — PLAN CANDADO
+                        </div>
+                      )}
+                      <div className="text-[11px] text-slate-700 space-y-0.5">
+                        <div>
+                          <strong>Eje Vial:</strong> {ROAD_CORRIDOR_LABELS[pac.corredor]}
+                        </div>
+                        <div>
+                          <strong>Tramo:</strong> {pac.sectorKm} (Mcpo. {pac.municipio})
+                        </div>
+                        <div>
+                          <strong>Organismos:</strong> {pac.organismos.join(' / ')}
+                        </div>
+                        <div>
+                          <strong>Fuerza:</strong> {pac.pieDeFuerza} ef. · {pac.unidadesAsignadas}{' '}
+                          unid.
+                        </div>
+                        {pac.comandantePunto && (
+                          <div>
+                            <strong>Cmdte:</strong> {pac.comandantePunto}
+                          </div>
+                        )}
+                        {pac.observacionVia && (
+                          <div className="text-slate-600 italic">{pac.observacionVia}</div>
+                        )}
+                      </div>
+                      <div className="text-[11px] font-semibold">
+                        Estatus Vial:{' '}
+                        <span
+                          className={
+                            pac.estatusVia === 'cerrado'
+                              ? 'text-rose-700'
+                              : pac.estatusVia === 'restringido'
+                                ? 'text-amber-700'
+                                : 'text-emerald-700'
+                          }
+                        >
+                          {ROAD_TRAFFIC_STATUS_LABELS[pac.estatusVia]}
+                        </span>
+                      </div>
+                      {canOperate && onQuickPacRoadStatus && (
+                        <div className="grid grid-cols-3 gap-1 pt-1">
+                          {(['fluido', 'restringido', 'cerrado'] as RoadTrafficStatus[]).map(
+                            (st) => (
+                              <button
+                                key={st}
+                                type="button"
+                                onClick={() => {
+                                  void onQuickPacRoadStatus(pac, st);
+                                  setActivePopup({ kind: 'pac', item: { ...pac, estatusVia: st } });
+                                }}
+                                className={`px-1.5 py-1 rounded text-[10px] font-bold border cursor-pointer ${
+                                  pac.estatusVia === st
+                                    ? st === 'cerrado'
+                                      ? 'bg-rose-600 text-white border-rose-700'
+                                      : st === 'restringido'
+                                        ? 'bg-amber-500 text-slate-950 border-amber-600'
+                                        : 'bg-emerald-600 text-white border-emerald-700'
+                                    : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+                                }`}
+                              >
+                                {ROAD_TRAFFIC_STATUS_SHORT_LABELS[st]}
+                              </button>
+                            )
+                          )}
+                        </div>
+                      )}
+                      {canOperate && onEditPacCheckpoint && (
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActivePopup(null);
+                              onEditPacCheckpoint(pac);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-800 text-white text-[11px] font-semibold rounded hover:bg-slate-700 cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            Editar PAC
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+
+                {activePopup.kind === 'plan_candado' && (() => {
+                  const alert = activePopup.item;
+                  return (
+                    <>
+                      <div className="px-2 py-1 rounded bg-rose-600 text-white text-[10px] font-extrabold uppercase tracking-wide">
+                        PLAN CANDADO ACTIVO · {alert.codigoEvento}
+                      </div>
+                      <div className="font-bold text-sm text-slate-950">
+                        {PLAN_CANDADO_EVENT_LABELS[alert.tipoEvento]}
+                      </div>
+                      <div className="text-[11px] text-slate-700 space-y-0.5">
+                        <div>
+                          <strong>Vehículo:</strong> {alert.vehiculoDescripcion}
+                        </div>
+                        {alert.placaSospechosa && (
+                          <div>
+                            <strong>Placa:</strong>{' '}
+                            <span className="font-mono font-bold">{alert.placaSospechosa}</span>
+                          </div>
+                        )}
+                        <div>
+                          <strong>Última Ubicación:</strong> {alert.ultimaUbicacion} (
+                          {alert.municipio})
+                        </div>
+                        <div>
+                          <strong>Sentido:</strong> {alert.sentidoDesplazamiento}
+                        </div>
+                        <div>
+                          <strong>Cierre Perimetral:</strong> Radio {alert.radioKm} km +{' '}
+                          {ROAD_CORRIDOR_LABELS[alert.corredor]}
+                        </div>
+                      </div>
+                      {onLiftPlanCandado && (
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActivePopup(null);
+                              onLiftPlanCandado(alert);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 text-white text-[11px] font-bold rounded hover:bg-emerald-700 cursor-pointer"
+                          >
+                            <Unlock className="w-3 h-3" />
+                            Desactivar / Levantar Plan Candado
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+
                 {activePopup.kind === 'search_place' && (
                   <>
                     <div className="font-bold text-sm text-slate-950">
@@ -5412,6 +5809,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     items: [
                       { key: 'commissions', label: 'Comisiones', accent: 'bg-emerald-400' },
                       { key: 'zoneUnits', label: 'Unidades OSC', accent: 'bg-emerald-300' },
+                      { key: 'roadControl', label: 'Control Vial / PAC', accent: 'bg-sky-400' },
                       { key: 'cuadrantesPaz', label: 'Cuadrantes de Paz', accent: 'bg-teal-400' },
                       { key: 'patrolPoints', label: 'Puntos Patrullados', accent: 'bg-cyan-400' },
                       { key: 'dronePatrols', label: 'Drones (VANT)', accent: 'bg-violet-400' },

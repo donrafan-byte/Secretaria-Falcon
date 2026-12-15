@@ -727,7 +727,7 @@ service cloud.firestore {
         && data.entidad in [
           'sesion', 'perfil', 'commission', 'incident', 'patrolPoint',
           'gangZone', 'friendlyForce', 'zoneUnit', 'fleetVehicle', 'wantedRecord', 'verificationLog',
-          'shiftHandover', 'ovsWeeklyReport', 'cuadrantePaz', 'acceso', 'codigo_secreto'
+          'shiftHandover', 'ovsWeeklyReport', 'cuadrantePaz', 'pacCheckpoint', 'planCandado', 'acceso', 'codigo_secreto'
         ]
         && data.entidadId is string && data.entidadId.size() <= 128
         && data.resumen is string && data.resumen.size() >= 2 && data.resumen.size() <= 300
@@ -846,6 +846,76 @@ service cloud.firestore {
         && isValidTrujilloCoords(data.lat, data.lng)
         && data.radioKm is number && data.radioKm >= 0.5 && data.radioKm <= 50
         && data.activa is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPacCheckpoint(data) {
+      return data.keys().hasAll([
+          'ownerId', 'codigo', 'nombre', 'tipo', 'corredor', 'municipio',
+          'sectorKm', 'organismos', 'pieDeFuerza', 'unidadesAsignadas',
+          'estatusVia', 'observacionVia', 'comandantePunto', 'telefonoContacto',
+          'frecuenciaRadio', 'lat', 'lng', 'activo', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'codigo', 'nombre', 'tipo', 'corredor', 'municipio',
+          'sectorKm', 'organismos', 'pieDeFuerza', 'unidadesAsignadas',
+          'estatusVia', 'observacionVia', 'comandantePunto', 'telefonoContacto',
+          'frecuenciaRadio', 'lat', 'lng', 'activo', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.codigo is string && data.codigo.size() >= 2 && data.codigo.size() <= 32
+        && data.nombre is string && data.nombre.size() >= 2 && data.nombre.size() <= 140
+        && data.tipo in ['fijo', 'movil']
+        && data.corredor in ['troncal_003', 'troncal_004_sierra', 'corredor_paraguana', 'eje_costa_oriental']
+        && data.municipio is string && data.municipio.size() >= 2 && data.municipio.size() <= 80
+        && data.sectorKm is string && data.sectorKm.size() >= 2 && data.sectorKm.size() <= 160
+        && data.organismos is list && data.organismos.size() >= 1 && data.organismos.size() <= 8
+        && data.organismos[0] is string && data.organismos[0].size() >= 2 && data.organismos[0].size() <= 60
+        && data.organismos[data.organismos.size() - 1] is string && data.organismos[data.organismos.size() - 1].size() >= 2 && data.organismos[data.organismos.size() - 1].size() <= 60
+        && data.pieDeFuerza is int && data.pieDeFuerza >= 0 && data.pieDeFuerza <= 500
+        && data.unidadesAsignadas is int && data.unidadesAsignadas >= 0 && data.unidadesAsignadas <= 100
+        && data.estatusVia in ['fluido', 'restringido', 'cerrado']
+        && data.observacionVia is string && data.observacionVia.size() <= 400
+        && data.comandantePunto is string && data.comandantePunto.size() <= 100
+        && data.telefonoContacto is string && (data.telefonoContacto == '' || isValidPhone(data.telefonoContacto))
+        && data.frecuenciaRadio is string && data.frecuenciaRadio.size() <= 40
+        && isValidTrujilloCoords(data.lat, data.lng)
+        && data.activo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlanCandadoAlert(data) {
+      return data.keys().hasAll([
+          'ownerId', 'codigoEvento', 'tipoEvento', 'vehiculoDescripcion', 'placaSospechosa',
+          'ultimaUbicacion', 'municipio', 'corredor', 'sentidoDesplazamiento',
+          'radioKm', 'lat', 'lng', 'detallesTacticos', 'estado', 'activadoPor',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'codigoEvento', 'tipoEvento', 'vehiculoDescripcion', 'placaSospechosa',
+          'ultimaUbicacion', 'municipio', 'corredor', 'sentidoDesplazamiento',
+          'radioKm', 'lat', 'lng', 'detallesTacticos', 'estado', 'activadoPor',
+          'levantadoPor', 'motivoLevantamiento', 'levantadoAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.codigoEvento is string && data.codigoEvento.size() >= 3 && data.codigoEvento.size() <= 40
+        && data.tipoEvento in ['robo_vehiculo', 'secuestro', 'fuga_detenidos', 'homicidio_fuga', 'enfrentamiento_huida', 'otro']
+        && data.vehiculoDescripcion is string && data.vehiculoDescripcion.size() >= 3 && data.vehiculoDescripcion.size() <= 200
+        && data.placaSospechosa is string && data.placaSospechosa.size() <= 40
+        && data.ultimaUbicacion is string && data.ultimaUbicacion.size() >= 3 && data.ultimaUbicacion.size() <= 200
+        && data.municipio is string && data.municipio.size() >= 2 && data.municipio.size() <= 80
+        && data.corredor in ['troncal_003', 'troncal_004_sierra', 'corredor_paraguana', 'eje_costa_oriental']
+        && data.sentidoDesplazamiento is string && data.sentidoDesplazamiento.size() >= 2 && data.sentidoDesplazamiento.size() <= 140
+        && data.radioKm is number && data.radioKm >= 5 && data.radioKm <= 100
+        && isValidTrujilloCoords(data.lat, data.lng)
+        && data.detallesTacticos is string && data.detallesTacticos.size() <= 500
+        && data.estado in ['activo', 'levantado']
+        && data.activadoPor is string && data.activadoPor.size() >= 2 && data.activadoPor.size() <= 120
+        && (!('levantadoPor' in data) || (data.levantadoPor is string && data.levantadoPor.size() <= 120))
+        && (!('motivoLevantamiento' in data) || (data.motivoLevantamiento is string && data.motivoLevantamiento.size() <= 300))
+        && (!('levantadoAt' in data) || data.levantadoAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1669,6 +1739,84 @@ service cloud.firestore {
         && isValidId(vehicleId)
         && canEditCatalogs()
         && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Road Control Checkpoints (PAC Fijos y Móviles) (Read: Authorized Officers | Road Status & Create: Field Operators+ | Full Edit/Delete: Supervisor/Admin/Owner)
+    match /pacCheckpoints/{pacId} {
+      allow get: if isVerified() && isValidId(pacId) && isAuthorizedOfficer();
+      allow list: if isVerified() && isAuthorizedOfficer();
+      allow create: if isVerified()
+        && isValidId(pacId)
+        && isValidPacCheckpoint(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && canOperateField();
+      allow update: if isVerified()
+        && isValidId(pacId)
+        && isValidPacCheckpoint(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && canOperateField()
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'estatusVia', 'observacionVia', 'pieDeFuerza', 'unidadesAsignadas', 'updatedAt'
+          ])
+          || (
+            (isOwner(existing().ownerId) || canEditCatalogs())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'codigo', 'nombre', 'tipo', 'corredor', 'municipio', 'sectorKm',
+              'organismos', 'pieDeFuerza', 'unidadesAsignadas', 'estatusVia',
+              'observacionVia', 'comandantePunto', 'telefonoContacto',
+              'frecuenciaRadio', 'lat', 'lng', 'activo', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerified()
+        && isValidId(pacId)
+        && canEditCatalogs()
+        && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Plan Candado Digital Perimeter Roadblock Alerts (Read: Authorized Officers | Trigger: Field Operators+ | Lift: Supervisor/Admin/Creator)
+    match /planCandadoAlerts/{alertId} {
+      allow get: if isVerified() && isValidId(alertId) && isAuthorizedOfficer();
+      allow list: if isVerified() && isAuthorizedOfficer();
+      allow create: if isVerified()
+        && isValidId(alertId)
+        && isValidPlanCandadoAlert(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().estado == 'activo'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && canOperateField();
+      allow update: if isVerified()
+        && isValidId(alertId)
+        && isValidPlanCandadoAlert(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            canEditCatalogs()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'estado', 'levantadoPor', 'motivoLevantamiento', 'levantadoAt', 'updatedAt'
+            ])
+          )
+          || (
+            isOwner(existing().ownerId)
+            && canOperateField()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'estado', 'levantadoPor', 'motivoLevantamiento', 'levantadoAt',
+              'vehiculoDescripcion', 'placaSospechosa', 'ultimaUbicacion',
+              'sentidoDesplazamiento', 'detallesTacticos', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerified() && isValidId(alertId) && isAdmin();
     }
   }
 }

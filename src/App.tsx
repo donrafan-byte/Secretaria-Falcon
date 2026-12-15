@@ -35,6 +35,7 @@ import {
   Flame,
   HelpCircle,
   LayoutGrid,
+  Lock,
   LogOut,
   MapPin,
   Maximize2,
@@ -48,6 +49,7 @@ import {
   Search,
   Settings,
   Shield,
+  TrafficCone,
   Truck,
   UserCheck,
   Users,
@@ -66,6 +68,10 @@ import {
   UESV_DESTACAMENTO_UNIT,
 } from './data/czgnb23Structure';
 import { INITIAL_FLEET_VEHICLES } from './data/fleetSeed';
+import {
+  INITIAL_PAC_CHECKPOINTS,
+  ROAD_CORRIDOR_MAP,
+} from './data/roadControlData';
 import { INITIAL_TRUJILLO_INSTITUTIONS } from './data/trujilloInstitutions';
 import { sanitizeOvsReportPayload } from './lib/ovsPdfParser';
 import {
@@ -79,7 +85,9 @@ import {
   OFFICER_PRIVILEGE_LABELS,
   OPERATIONAL_DESTACAMENTOS,
   OPERATION_MODE_LABELS,
+  PLAN_CANDADO_EVENT_LABELS,
   ROAD_ACCESS_STATUS_LABELS,
+  ROAD_TRAFFIC_STATUS_LABELS,
   TRUJILLO_BOUNDS,
   ZONE_UNIT_LEVEL_LABELS,
   ZONE_UNIT_STATUS_LABELS,
@@ -112,7 +120,11 @@ import {
   type OvsMetricFilterKey,
   type OvsWeeklyReport,
   type OvsWeeklyReportPayload,
+  type PacCheckpoint,
   type PatrolPoint,
+  type PlanCandadoAlert,
+  type RoadCorridorId,
+  type RoadTrafficStatus,
   type ShiftHandover,
   type VerificationLog,
   type VerificationResult,
@@ -265,12 +277,23 @@ import {
 } from './lib/dataAudit';
 import { DataAuditModal } from './components/DataAuditModal';
 import { FalconMonitorView } from './components/FalconMonitorView';
+import { PlanCandadoBanner } from './components/PlanCandadoBanner';
+import { RoadControlView } from './components/RoadControlView';
+import {
+  PacCheckpointFormModal,
+  type PacCheckpointFormPayload,
+} from './components/PacCheckpointFormModal';
+import {
+  PlanCandadoModal,
+  type ActivatePlanCandadoPayload,
+} from './components/PlanCandadoModal';
 
 type AppTab =
   | 'mapa'
   | 'monitor'
   | 'comando'
   | 'unidades'
+  | 'vial'
   | 'comisiones'
   | 'verificacion'
   | 'criminalidad'
@@ -357,6 +380,8 @@ export default function App() {
   const [friendlyForces, setFriendlyForces] = useState<FriendlyForce[]>([]);
   const [zoneUnits, setZoneUnits] = useState<ZoneUnit[]>([]);
   const [fleetVehicles, setFleetVehicles] = useState<FleetVehicle[]>([]);
+  const [pacCheckpoints, setPacCheckpoints] = useState<PacCheckpoint[]>([]);
+  const [planCandadoAlerts, setPlanCandadoAlerts] = useState<PlanCandadoAlert[]>([]);
   const [cuadrantesDocs, setCuadrantesDocs] = useState<CuadrantePaz[]>([]);
   const [wantedRecords, setWantedRecords] = useState<WantedRecord[]>([]);
   const [verificationLogs, setVerificationLogs] = useState<VerificationLog[]>([]);
@@ -522,6 +547,7 @@ export default function App() {
       gangZones: false,
       friendlyForces: false,
       fanbForces: false,
+      roadControl: false,
     }),
     []
   );
@@ -603,6 +629,15 @@ export default function App() {
     defaultAdiDetalle?: string;
     defaultCoords?: { lat: number; lng: number } | null;
   }>({ open: false, editing: null, defaultDestacamento: 'REG-CENTRAL' });
+  const [pacModal, setPacModal] = useState<{
+    open: boolean;
+    editing: PacCheckpoint | null;
+    defaultCorredor: RoadCorridorId;
+  }>({ open: false, editing: null, defaultCorredor: 'troncal_003' });
+  const [planCandadoModal, setPlanCandadoModal] = useState<{
+    open: boolean;
+    liftingAlert: PlanCandadoAlert | null;
+  }>({ open: false, liftingAlert: null });
   const [relocatingUnit, setRelocatingUnit] = useState<ZoneUnit | null>(null);
   const [relocatingIncident, setRelocatingIncident] = useState<Incident | null>(null);
   const [relocatingCuadrante, setRelocatingCuadrante] = useState<CuadrantePaz | null>(null);
@@ -934,6 +969,25 @@ export default function App() {
     return Array.from(byId.values());
   }, [fleetVehicles]);
 
+  const effectivePacCheckpoints = useMemo<PacCheckpoint[]>(() => {
+    const byId = new Map<string, PacCheckpoint>();
+    INITIAL_PAC_CHECKPOINTS.forEach((p) => {
+      byId.set(p.id, {
+        ...p,
+        ownerId: 'system_ref',
+      });
+    });
+    pacCheckpoints.forEach((p) => {
+      byId.set(p.id, p);
+    });
+    return Array.from(byId.values());
+  }, [pacCheckpoints]);
+
+  const activePlanCandadoAlerts = useMemo(
+    () => planCandadoAlerts.filter((a) => a.estado === 'activo'),
+    [planCandadoAlerts]
+  );
+
   const filteredMapZoneUnits = useMemo<ZoneUnit[]>(() => {
     if (selectedDestacamento === 'ALL') return effectiveZoneUnits;
     return effectiveZoneUnits.filter(
@@ -1232,6 +1286,8 @@ export default function App() {
       setFriendlyForces([]);
       setZoneUnits([]);
       setFleetVehicles([]);
+      setPacCheckpoints([]);
+      setPlanCandadoAlerts([]);
       setCuadrantesDocs([]);
       setWantedRecords([]);
       setVerificationLogs([]);
@@ -1377,6 +1433,8 @@ export default function App() {
         setFriendlyForces([]);
         setZoneUnits([]);
         setFleetVehicles([]);
+        setPacCheckpoints([]);
+        setPlanCandadoAlerts([]);
         setCuadrantesDocs([]);
         setWantedRecords([]);
         setVerificationLogs([]);
@@ -1564,6 +1622,28 @@ export default function App() {
             }
           } catch (err) {
             logStepDiagnostic(OperationType.WRITE, 'fleetVehicles', err);
+          }
+
+          // 2b3. Estado Falcón Control Vial PAC Baseline (10 Puntos Estratégicos)
+          try {
+            const pacSeedSnap = await getServerDocSafe(
+              doc(db, 'pacCheckpoints', 'seed_pac_mauroa')
+            );
+            if (pacSeedSnap && !pacSeedSnap.exists() && adminUser && !cancelled) {
+              const pacBatch = writeBatch(db);
+              INITIAL_PAC_CHECKPOINTS.forEach((pac) => {
+                const { id, ...fields } = pac;
+                pacBatch.set(doc(db, 'pacCheckpoints', id), {
+                  ...fields,
+                  ownerId: user.uid,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              });
+              await pacBatch.commit();
+            }
+          } catch (err) {
+            logStepDiagnostic(OperationType.WRITE, 'pacCheckpoints', err);
           }
 
           // 2c. Clean up any legacy auto-seeded synthetic OVS report (2026_SEM_47 / TRUJILLO) so deleted weeks never reappear on refresh
@@ -1865,6 +1945,38 @@ export default function App() {
       }
     );
 
+    const unsubPacCheckpoints = onSnapshot(
+      collection(db, 'pacCheckpoints'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<PacCheckpoint, 'id'>),
+          }))
+          .sort((a, b) => (a.codigo || '').localeCompare(b.codigo || ''));
+        setPacCheckpoints(list);
+      },
+      (err) => {
+        console.error('Snapshot pacCheckpoints error:', err);
+      }
+    );
+
+    const unsubPlanCandadoAlerts = onSnapshot(
+      query(collection(db, 'planCandadoAlerts'), orderBy('createdAt', 'desc'), limit(40)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<PlanCandadoAlert, 'id'>),
+          }))
+          .sort((a, b) => toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt));
+        setPlanCandadoAlerts(list);
+      },
+      (err) => {
+        console.error('Snapshot planCandadoAlerts error:', err);
+      }
+    );
+
     const unsubCuadrantes = onSnapshot(
       collection(db, 'cuadrantesPaz'),
       (snap) => {
@@ -2061,6 +2173,8 @@ export default function App() {
       unsubForces();
       unsubZoneUnits();
       unsubFleetVehicles();
+      unsubPacCheckpoints();
+      unsubPlanCandadoAlerts();
       unsubCuadrantes();
       unsubPatrols();
       unsubLiveUsers();
@@ -5092,6 +5206,242 @@ export default function App() {
     }
   };
 
+  const handleSavePacCheckpoint = async (
+    payload: PacCheckpointFormPayload,
+    editing?: PacCheckpoint | null
+  ) => {
+    if (!user || !canOperateField) {
+      throw new Error('No tienes permisos para gestionar PAC.');
+    }
+    const cleanFields = {
+      codigo: payload.codigo.trim().toUpperCase().slice(0, 32),
+      nombre: payload.nombre.trim().slice(0, 140),
+      tipo: payload.tipo,
+      corredor: payload.corredor,
+      municipio: payload.municipio.trim().slice(0, 80),
+      sectorKm: payload.sectorKm.trim().slice(0, 160),
+      organismos: payload.organismos.slice(0, 8),
+      pieDeFuerza: payload.pieDeFuerza,
+      unidadesAsignadas: payload.unidadesAsignadas,
+      estatusVia: payload.estatusVia,
+      observacionVia: payload.observacionVia.trim().slice(0, 400),
+      comandantePunto: payload.comandantePunto.trim().slice(0, 100),
+      telefonoContacto: payload.telefonoContacto.trim().slice(0, 24),
+      frecuenciaRadio: payload.frecuenciaRadio.trim().slice(0, 40),
+      lat: payload.lat,
+      lng: payload.lng,
+      activo: payload.activo,
+    };
+
+    const editingId = editing?.id;
+    const existsInFirestore = Boolean(
+      editingId && pacCheckpoints.some((p) => p.id === editingId)
+    );
+
+    if (existsInFirestore && editingId) {
+      const existingDoc = pacCheckpoints.find((p) => p.id === editingId);
+      if (existingDoc && !canEditCatalogs && existingDoc.ownerId !== user.uid) {
+        throw new Error('Solo el creador o un Supervisor/Administrador puede editar este PAC.');
+      }
+      try {
+        await updateDoc(doc(db, 'pacCheckpoints', editingId), {
+          ...cleanFields,
+          updatedAt: serverTimestamp(),
+        });
+        void writeAuditLog({
+          accion: 'editar',
+          entidad: 'pacCheckpoint',
+          entidadId: editingId,
+          resumen: `Actualizó PAC ${cleanFields.codigo} (${cleanFields.nombre}) · Estatus vial: ${ROAD_TRAFFIC_STATUS_LABELS[cleanFields.estatusVia]}.`,
+          severidad: cleanFields.estatusVia === 'cerrado' ? 'sensible' : 'normal',
+        });
+        showNotice(`PAC ${cleanFields.codigo} actualizado.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `pacCheckpoints/${editingId}`);
+        throw err;
+      }
+      return;
+    }
+
+    const targetId = editingId || makeSafeId('pac');
+    try {
+      await setDoc(doc(db, 'pacCheckpoints', targetId), {
+        ...cleanFields,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'crear',
+        entidad: 'pacCheckpoint',
+        entidadId: targetId,
+        resumen: `Registró PAC ${cleanFields.codigo} (${cleanFields.nombre}) en ${cleanFields.municipio}.`,
+        severidad: 'normal',
+      });
+      showNotice(`PAC ${cleanFields.codigo} registrado en Control Vial.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `pacCheckpoints/${targetId}`);
+      throw err;
+    }
+  };
+
+  const handleQuickPacRoadStatus = async (
+    pac: PacCheckpoint,
+    nextStatus: RoadTrafficStatus
+  ) => {
+    if (!user || !canOperateField) return;
+    const existsInFirestore = pacCheckpoints.some((p) => p.id === pac.id);
+    try {
+      if (existsInFirestore) {
+        await updateDoc(doc(db, 'pacCheckpoints', pac.id), {
+          estatusVia: nextStatus,
+          observacionVia: pac.observacionVia || '',
+          pieDeFuerza: pac.pieDeFuerza,
+          unidadesAsignadas: pac.unidadesAsignadas,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'pacCheckpoints', pac.id), {
+          ownerId: user.uid,
+          codigo: pac.codigo,
+          nombre: pac.nombre,
+          tipo: pac.tipo,
+          corredor: pac.corredor,
+          municipio: pac.municipio,
+          sectorKm: pac.sectorKm,
+          organismos: pac.organismos,
+          pieDeFuerza: pac.pieDeFuerza,
+          unidadesAsignadas: pac.unidadesAsignadas,
+          estatusVia: nextStatus,
+          observacionVia: pac.observacionVia || '',
+          comandantePunto: pac.comandantePunto,
+          telefonoContacto: pac.telefonoContacto,
+          frecuenciaRadio: pac.frecuenciaRadio,
+          lat: pac.lat,
+          lng: pac.lng,
+          activo: pac.activo,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      void writeAuditLog({
+        accion: 'cambio_estado',
+        entidad: 'pacCheckpoint',
+        entidadId: pac.id,
+        resumen: `Cambió estatus vial en ${pac.codigo} (${pac.municipio}) a "${ROAD_TRAFFIC_STATUS_LABELS[nextStatus]}".`,
+        severidad: nextStatus === 'cerrado' ? 'sensible' : 'normal',
+      });
+      showNotice(`${pac.codigo}: ${ROAD_TRAFFIC_STATUS_LABELS[nextStatus]}.`);
+    } catch (err) {
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `pacCheckpoints/${pac.id}`));
+    }
+  };
+
+  const handleDeletePacCheckpoint = async (pac: PacCheckpoint) => {
+    if (!user || !canDeleteRecords) return;
+    if (pac.id.startsWith('seed_pac_')) {
+      showNotice('Los PAC estratégicos base del estado no se eliminan; actualiza su estatus o datos.');
+      return;
+    }
+    if (!isCommandAdmin && pac.ownerId !== user.uid) {
+      showNotice('Solo el Administrador o el Supervisor creador puede eliminar este PAC.');
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, 'pacCheckpoints', pac.id));
+      void writeAuditLog({
+        accion: 'eliminar',
+        entidad: 'pacCheckpoint',
+        entidadId: pac.id,
+        resumen: `Eliminó el PAC ${pac.codigo} (${pac.nombre}).`,
+        severidad: 'alerta_mal_uso',
+      });
+      showNotice(`PAC ${pac.codigo} eliminado.`);
+    } catch (err) {
+      showNotice(logFirestoreError(err, OperationType.DELETE, `pacCheckpoints/${pac.id}`));
+    }
+  };
+
+  const handleActivatePlanCandado = async (payload: ActivatePlanCandadoPayload) => {
+    if (!user || !canOperateField) {
+      throw new Error('No tienes permisos para activar el Plan Candado.');
+    }
+    const id = makeSafeId('candado');
+    const codeNumber = String(Date.now()).slice(-4);
+    const codigoEvento = `CANDADO-${codeNumber}`;
+    const rawActor = (myOfficerDisplayLabel || user.email || 'SSC Falcón').trim();
+    const activadoPor = (rawActor.length >= 2 ? rawActor : 'SSC Falcón').slice(0, 120);
+
+    try {
+      await setDoc(doc(db, 'planCandadoAlerts', id), {
+        ownerId: user.uid,
+        codigoEvento,
+        tipoEvento: payload.tipoEvento,
+        vehiculoDescripcion: payload.vehiculoDescripcion.slice(0, 200),
+        placaSospechosa: payload.placaSospechosa.slice(0, 40),
+        ultimaUbicacion: payload.ultimaUbicacion.slice(0, 200),
+        municipio: payload.municipio.slice(0, 80),
+        corredor: payload.corredor,
+        sentidoDesplazamiento: payload.sentidoDesplazamiento.slice(0, 140),
+        radioKm: payload.radioKm,
+        lat: payload.lat,
+        lng: payload.lng,
+        detallesTacticos: payload.detallesTacticos.slice(0, 500),
+        estado: 'activo',
+        activadoPor,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (!alertMuted) {
+        playTacticalAlertTone();
+      }
+      setLayers((prev) => ({ ...prev, roadControl: true, zoneUnits: true }));
+      focusOnCoords(payload.lat, payload.lng, 11);
+
+      void writeAuditLog({
+        accion: 'alerta_sos',
+        entidad: 'planCandado',
+        entidadId: id,
+        resumen: `ACTIVÓ PLAN CANDADO (${codigoEvento}): ${PLAN_CANDADO_EVENT_LABELS[payload.tipoEvento]} · ${payload.vehiculoDescripcion} (${payload.placaSospechosa || 'Sin placa'}) en ${payload.ultimaUbicacion}.`,
+        severidad: 'sensible',
+      });
+      showNotice(`PLAN CANDADO ${codigoEvento} ACTIVADO. PAC y unidades en radio de ${payload.radioKm} km alertados.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `planCandadoAlerts/${id}`);
+      throw err;
+    }
+  };
+
+  const handleLiftPlanCandado = async (alert: PlanCandadoAlert, motivo: string) => {
+    if (!user || (!canEditCatalogs && alert.ownerId !== user.uid)) {
+      throw new Error('Solo el creador, un Supervisor o el Administrador pueden levantar el Plan Candado.');
+    }
+    const rawActor = (myOfficerDisplayLabel || user.email || 'SSC Falcón').trim();
+    const levantadoPor = (rawActor.length >= 2 ? rawActor : 'SSC Falcón').slice(0, 120);
+
+    try {
+      await updateDoc(doc(db, 'planCandadoAlerts', alert.id), {
+        estado: 'levantado',
+        levantadoPor,
+        motivoLevantamiento: motivo.trim().slice(0, 300),
+        levantadoAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'cambio_estado',
+        entidad: 'planCandado',
+        entidadId: alert.id,
+        resumen: `Levantó Plan Candado ${alert.codigoEvento} · Motivo: ${motivo.trim().slice(0, 140)}`,
+        severidad: 'sensible',
+      });
+      showNotice(`Plan Candado ${alert.codigoEvento} desactivado / levantado.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `planCandadoAlerts/${alert.id}`);
+      throw err;
+    }
+  };
+
   const handleCreateShiftHandover = async (payload: ShiftHandoverCreatePayload) => {
     if (!user || !canEditCatalogs) return;
     const id = makeSafeId('relevo');
@@ -5679,13 +6029,14 @@ export default function App() {
           </div>
         </button>
 
-        <nav className="hidden md:flex items-center gap-4 lg:gap-5 text-sm font-medium text-slate-400">
+        <nav className="hidden md:flex items-center gap-3 lg:gap-4 text-xs lg:text-sm font-medium text-slate-400">
           {(
             [
               { id: 'mapa', label: 'Mapa', restrictedForOperator: false },
               { id: 'monitor', label: 'Monitor', restrictedForOperator: true },
               { id: 'comando', label: 'Comando', restrictedForOperator: true },
               { id: 'unidades', label: 'Monitoreo OSC', restrictedForOperator: false },
+              { id: 'vial', label: 'Control Vial', restrictedForOperator: false },
               { id: 'comisiones', label: 'Comisiones', restrictedForOperator: true },
               { id: 'verificacion', label: 'Verificación', restrictedForOperator: false },
               { id: 'criminalidad', label: 'Criminalidad', restrictedForOperator: true },
@@ -5698,13 +6049,16 @@ export default function App() {
                 key={navItem.id}
                 type="button"
                 onClick={() => setActiveTab(navItem.id)}
-                className={`h-14 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`h-14 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1 ${
                   activeTab === navItem.id
                     ? 'border-emerald-500 text-white'
                     : 'border-transparent hover:text-slate-200'
                 }`}
               >
-                {navItem.label}
+                <span>{navItem.label}</span>
+                {navItem.id === 'vial' && activePlanCandadoAlerts.length > 0 && (
+                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                )}
               </button>
             ))}
         </nav>
@@ -5805,6 +6159,19 @@ export default function App() {
             <Phone className="w-3.5 h-3.5 text-sky-100" />
             <span>SIIPOL</span>
           </a>
+          {canOperateField && (
+            <button
+              type="button"
+              onClick={() => setPlanCandadoModal({ open: true, liftingAlert: null })}
+              className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-extrabold text-white bg-rose-600 hover:bg-rose-500 border border-rose-400/70 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+              title="Activar Plan Candado Digital (Cierre perimetral en ejes viales y PAC en 30 km)"
+              aria-label="Activar Plan Candado"
+            >
+              <Lock className="w-3.5 h-3.5 text-rose-100" />
+              <span className="hidden 2xl:inline">Activar Plan Candado</span>
+              <span className="2xl:hidden">Plan Candado</span>
+            </button>
+          )}
           {canViewOperationalOverview && (
             <button
               type="button"
@@ -6002,6 +6369,26 @@ export default function App() {
           </button>
         </div>
       )}
+
+      {/* Global Plan Candado Digital Active Alert Bar */}
+      <PlanCandadoBanner
+        activeAlerts={activePlanCandadoAlerts}
+        pacCheckpoints={effectivePacCheckpoints}
+        zoneUnits={effectiveZoneUnits}
+        commissions={commissions}
+        canLiftAlert={(alert) => canEditCatalogs || alert.ownerId === user.uid}
+        onFocusOnMap={(alert) => {
+          setLayers((prev) => ({
+            ...prev,
+            roadControl: true,
+            zoneUnits: true,
+            ...(isStrictOperator ? {} : { commissions: true }),
+          }));
+          focusOnCoords(alert.lat, alert.lng, 11);
+        }}
+        onOpenRoadControl={() => setActiveTab('vial')}
+        onRequestLift={(alert) => setPlanCandadoModal({ open: true, liftingAlert: alert })}
+      />
 
       {/* Active Emergency Support Banner (SOS) — Hidden for strict Operador */}
       {canViewOperationalOverview && (
@@ -7174,6 +7561,24 @@ export default function App() {
                 activeOvsReport={canViewOperationalOverview ? activeOvsReport : null}
                 ovsMetric={ovsChoroplethMetric}
                 onChangeOvsMetric={setOvsChoroplethMetric}
+                pacCheckpoints={effectivePacCheckpoints}
+                planCandadoAlerts={planCandadoAlerts}
+                onQuickPacRoadStatus={canOperateField ? handleQuickPacRoadStatus : undefined}
+                onEditPacCheckpoint={
+                  canOperateField
+                    ? (pac) =>
+                        setPacModal({
+                          open: true,
+                          editing: pac,
+                          defaultCorredor: pac.corredor,
+                        })
+                    : undefined
+                }
+                onLiftPlanCandado={(alert) => {
+                  if (canEditCatalogs || alert.ownerId === user.uid) {
+                    setPlanCandadoModal({ open: true, liftingAlert: alert });
+                  }
+                }}
               />
             </section>
 
@@ -7356,6 +7761,60 @@ export default function App() {
                 onSaveFleetVehicle={handleSaveFleetVehicle}
                 onQuickFleetStatus={handleQuickFleetStatus}
                 onDeleteFleetVehicle={handleDeleteFleetVehicle}
+              />
+            )}
+
+            {activeTab === 'vial' && (
+              <RoadControlView
+                pacCheckpoints={effectivePacCheckpoints}
+                planCandadoAlerts={planCandadoAlerts}
+                zoneUnits={effectiveZoneUnits}
+                commissions={canViewOperationalOverview ? commissions : []}
+                canOperate={canOperateField}
+                canEditPac={(pac) =>
+                  canOperateField &&
+                  (canEditCatalogs || pac.ownerId === user.uid || pac.ownerId === 'system_ref')
+                }
+                canDeletePac={(pac) =>
+                  canDeleteRecords &&
+                  !pac.id.startsWith('seed_pac_') &&
+                  (isCommandAdmin || pac.ownerId === user.uid)
+                }
+                canLiftAlert={(alert) => canEditCatalogs || alert.ownerId === user.uid}
+                onOpenCreatePac={(defaultCorredor = 'troncal_003') =>
+                  setPacModal({ open: true, editing: null, defaultCorredor })
+                }
+                onEditPac={(pac) =>
+                  setPacModal({ open: true, editing: pac, defaultCorredor: pac.corredor })
+                }
+                onDeletePac={(pac) => void handleDeletePacCheckpoint(pac)}
+                onQuickPacStatus={handleQuickPacRoadStatus}
+                onFocusPacOnMap={(pac) => {
+                  setLayers((prev) => ({ ...prev, roadControl: true }));
+                  focusOnCoords(pac.lat, pac.lng, 14);
+                }}
+                onFocusCorridorOnMap={(corredorId) => {
+                  const spec = ROAD_CORRIDOR_MAP[corredorId];
+                  const mid =
+                    spec?.coordinates[Math.floor((spec.coordinates.length || 1) / 2)];
+                  setLayers((prev) => ({ ...prev, roadControl: true }));
+                  focusOnCoords(mid?.lat ?? 11.24, mid?.lng ?? -69.72, 10);
+                }}
+                onOpenActivatePlanCandado={() =>
+                  setPlanCandadoModal({ open: true, liftingAlert: null })
+                }
+                onRequestLiftPlanCandado={(alert) =>
+                  setPlanCandadoModal({ open: true, liftingAlert: alert })
+                }
+                onFocusAlertOnMap={(alert) => {
+                  setLayers((prev) => ({
+                    ...prev,
+                    roadControl: true,
+                    zoneUnits: true,
+                    ...(isStrictOperator ? {} : { commissions: true }),
+                  }));
+                  focusOnCoords(alert.lat, alert.lng, 11);
+                }}
               />
             )}
 
@@ -7688,6 +8147,7 @@ export default function App() {
               const isSecondaryActive =
                 activeTab === 'comisiones' ||
                 activeTab === 'unidades' ||
+                activeTab === 'vial' ||
                 activeTab === 'verificacion' ||
                 activeTab === 'inteligencia';
               const active = mobileMoreSheetOpen || isSecondaryActive;
@@ -7696,11 +8156,13 @@ export default function App() {
                   ? 'Comisiones'
                   : activeTab === 'unidades'
                     ? 'Monit. OSC'
-                    : activeTab === 'verificacion'
-                      ? 'SIIPOL'
-                      : activeTab === 'inteligencia'
-                        ? 'OSC'
-                        : 'Más';
+                    : activeTab === 'vial'
+                      ? 'Ctrl. Vial'
+                      : activeTab === 'verificacion'
+                        ? 'SIIPOL'
+                        : activeTab === 'inteligencia'
+                          ? 'OSC'
+                          : 'Más';
               return (
                 <button
                   type="button"
@@ -7780,6 +8242,13 @@ export default function App() {
                         accent: 'text-emerald-400 bg-emerald-500/12 border-emerald-500/30',
                       },
                       {
+                        id: 'vial',
+                        title: 'Control Vial, PAC y Plan Candado',
+                        subtitle: 'Troncales 003/004, Corredor Paraguaná, Costa Oriental y cierres',
+                        Icon: TrafficCone,
+                        accent: 'text-sky-400 bg-sky-500/12 border-sky-500/30',
+                      },
+                      {
                         id: 'verificacion',
                         title: 'Verificación SIIPOL',
                         subtitle: 'Chequeo de ciudadanos, vehículos y solicitados',
@@ -7844,6 +8313,20 @@ export default function App() {
                     >
                       <Plus className="w-4 h-4 text-emerald-400 shrink-0" />
                       <span className="truncate">Nueva Comisión</span>
+                    </button>
+                  )}
+
+                  {canOperateField && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMoreSheetOpen(false);
+                        setPlanCandadoModal({ open: true, liftingAlert: null });
+                      }}
+                      className="min-h-[46px] px-3 py-2 rounded-xl bg-rose-600/25 border border-rose-500/60 text-rose-100 text-xs font-bold inline-flex items-center gap-2 active:scale-[0.97] transition-transform cursor-pointer"
+                    >
+                      <Lock className="w-4 h-4 text-rose-400 shrink-0" />
+                      <span className="truncate">Activar Plan Candado</span>
                     </button>
                   )}
 
@@ -8320,6 +8803,32 @@ export default function App() {
           customOscAgencies={customOscAgencies}
           officerLabel={myOfficerDisplayLabel}
           onClose={() => setSitrepModalOpen(false)}
+        />
+      )}
+
+      {isAccessAuthorized && (
+        <PacCheckpointFormModal
+          open={pacModal.open}
+          existingPac={pacModal.editing}
+          defaultCorredor={pacModal.defaultCorredor}
+          suggestedCode={`PAC-VIAL-${String(effectivePacCheckpoints.length + 1).padStart(2, '0')}`}
+          onClose={() =>
+            setPacModal({ open: false, editing: null, defaultCorredor: 'troncal_003' })
+          }
+          onSubmit={handleSavePacCheckpoint}
+        />
+      )}
+
+      {isAccessAuthorized && (
+        <PlanCandadoModal
+          open={planCandadoModal.open}
+          liftingAlert={planCandadoModal.liftingAlert}
+          pacCheckpoints={effectivePacCheckpoints}
+          zoneUnits={effectiveZoneUnits}
+          commissions={canViewOperationalOverview ? commissions : []}
+          onClose={() => setPlanCandadoModal({ open: false, liftingAlert: null })}
+          onActivate={handleActivatePlanCandado}
+          onLift={handleLiftPlanCandado}
         />
       )}
 

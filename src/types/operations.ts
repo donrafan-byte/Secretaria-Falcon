@@ -1791,6 +1791,8 @@ export type AuditEntity =
   | 'shiftHandover'
   | 'ovsWeeklyReport'
   | 'cuadrantePaz'
+  | 'pacCheckpoint'
+  | 'planCandado'
   | 'acceso'
   | 'codigo_secreto';
 
@@ -1892,6 +1894,8 @@ export const AUDIT_ENTITY_LABELS: Record<AuditEntity, string> = {
   shiftHandover: 'Entrega de Guardia',
   ovsWeeklyReport: 'Boletín Semanal OVS',
   cuadrantePaz: 'Cuadrante de Paz',
+  pacCheckpoint: 'PAC / Control Vial',
+  planCandado: 'Plan Candado Digital',
   acceso: 'Control de Acceso',
   codigo_secreto: 'Código Secreto',
 };
@@ -2066,5 +2070,111 @@ export interface OvsWeeklyReport {
 export type OvsWeeklyReportPayload = Omit<OvsWeeklyReport, 'id' | 'ownerId' | 'uploadedBy' | 'createdAt' | 'updatedAt'> & {
   id: string;
 };
+
+// =============================================================================
+// Control Vial, Puntos de Atención al Ciudadano (PAC) y Plan Candado Digital
+// =============================================================================
+
+export type RoadCorridorId =
+  | 'troncal_003'
+  | 'troncal_004_sierra'
+  | 'corredor_paraguana'
+  | 'eje_costa_oriental';
+
+export type PacType = 'fijo' | 'movil';
+
+export type RoadTrafficStatus = 'fluido' | 'restringido' | 'cerrado';
+
+export const ROAD_TRAFFIC_STATUS_LABELS: Record<RoadTrafficStatus, string> = {
+  fluido: 'Tránsito Fluido',
+  restringido: 'Tránsito Restringido / Precaución',
+  cerrado: 'Vía Cerrada / Emergencia',
+};
+
+export const ROAD_TRAFFIC_STATUS_SHORT_LABELS: Record<RoadTrafficStatus, string> = {
+  fluido: 'Fluido',
+  restringido: 'Restringido',
+  cerrado: 'Cerrada',
+};
+
+export const PAC_TYPE_LABELS: Record<PacType, string> = {
+  fijo: 'PAC Fijo',
+  movil: 'PAC Móvil / Itinerante',
+};
+
+export const ROAD_CORRIDOR_LABELS: Record<RoadCorridorId, string> = {
+  troncal_003: 'Troncal 003 Falcón–Zulia',
+  troncal_004_sierra: 'Troncal 004 Coro–Churuguara–Lara',
+  corredor_paraguana: 'Corredor Coro–Punto Fijo',
+  eje_costa_oriental: 'Eje Costa Oriental Morón–Tucacas–Chichiriviche',
+};
+
+export interface PacCheckpoint {
+  id: string;
+  ownerId: string;
+  codigo: string;
+  nombre: string;
+  tipo: PacType;
+  corredor: RoadCorridorId;
+  municipio: string;
+  sectorKm: string;
+  organismos: string[];
+  pieDeFuerza: number;
+  unidadesAsignadas: number;
+  estatusVia: RoadTrafficStatus;
+  observacionVia: string;
+  comandantePunto: string;
+  telefonoContacto: string;
+  frecuenciaRadio: string;
+  lat: number;
+  lng: number;
+  activo: boolean;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type PlanCandadoEventType =
+  | 'robo_vehiculo'
+  | 'secuestro'
+  | 'fuga_detenidos'
+  | 'homicidio_fuga'
+  | 'enfrentamiento_huida'
+  | 'otro';
+
+export const PLAN_CANDADO_EVENT_LABELS: Record<PlanCandadoEventType, string> = {
+  robo_vehiculo: 'Robo / Hurto de Vehículo en Fuga',
+  secuestro: 'Secuestro / Plagio en Desplazamiento',
+  fuga_detenidos: 'Fuga de Detenidos / Evadidos',
+  homicidio_fuga: 'Homicidio / Sicariato con Sospechoso en Huida',
+  enfrentamiento_huida: 'Enfrentamiento Armado / Sujetos en Fuga',
+  otro: 'Otro Evento Crítico de Cierre Perimetral',
+};
+
+export type PlanCandadoStatus = 'activo' | 'levantado';
+
+export interface PlanCandadoAlert {
+  id: string;
+  ownerId: string;
+  codigoEvento: string;
+  tipoEvento: PlanCandadoEventType;
+  vehiculoDescripcion: string;
+  placaSospechosa: string;
+  ultimaUbicacion: string;
+  municipio: string;
+  corredor: RoadCorridorId;
+  sentidoDesplazamiento: string;
+  radioKm: number;
+  lat: number;
+  lng: number;
+  detallesTacticos: string;
+  estado: PlanCandadoStatus;
+  activadoPor: string;
+  levantadoPor?: string;
+  motivoLevantamiento?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+  levantadoAt?: Timestamp;
+}
+
 
 

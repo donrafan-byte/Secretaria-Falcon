@@ -333,6 +333,7 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
       gangZones: false,
       friendlyForces: false,
       fanbForces: false,
+      roadControl: false,
     }),
     []
   );
@@ -612,6 +613,7 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
     gangZones: true,
     friendlyForces: false,
     fanbForces: false,
+    roadControl: false,
   });
 
   // Cuadrantes de Paz filters

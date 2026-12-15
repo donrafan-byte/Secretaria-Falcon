@@ -656,6 +656,8 @@
             "shiftHandover",
             "ovsWeeklyReport",
             "cuadrantePaz",
+            "pacCheckpoint",
+            "planCandado",
             "acceso",
             "codigo_secreto"
           ]
@@ -862,6 +864,101 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "index", "data", "createdAt"]
+    },
+    "PacCheckpoint": {
+      "title": "PacCheckpoint",
+      "description": "Fixed or mobile Punto de Atención al Ciudadano (PAC) positioned along Falcón highway corridors with multi-agency deployment and live road status.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "codigo": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "nombre": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "tipo": { "type": "string", "enum": ["fijo", "movil"] },
+        "corredor": { "type": "string", "enum": ["troncal_003", "troncal_004_sierra", "corredor_paraguana", "eje_costa_oriental"] },
+        "municipio": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "sectorKm": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "organismos": { "type": "array", "items": { "type": "string", "minLength": 2, "maxLength": 60 } },
+        "pieDeFuerza": { "type": "integer", "minimum": 0, "maximum": 500 },
+        "unidadesAsignadas": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "estatusVia": { "type": "string", "enum": ["fluido", "restringido", "cerrado"] },
+        "observacionVia": { "type": "string", "maxLength": 400 },
+        "comandantePunto": { "type": "string", "maxLength": 100 },
+        "telefonoContacto": { "type": "string", "maxLength": 24 },
+        "frecuenciaRadio": { "type": "string", "maxLength": 40 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "activo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "codigo",
+        "nombre",
+        "tipo",
+        "corredor",
+        "municipio",
+        "sectorKm",
+        "organismos",
+        "pieDeFuerza",
+        "unidadesAsignadas",
+        "estatusVia",
+        "observacionVia",
+        "comandantePunto",
+        "telefonoContacto",
+        "frecuenciaRadio",
+        "lat",
+        "lng",
+        "activo",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlanCandadoAlert": {
+      "title": "PlanCandadoAlert",
+      "description": "Critical perimeter lockdown alert (Plan Candado Digital) triggered on fleeing vehicle/suspect events across Falcón corridors and 30 km radius.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "codigoEvento": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "tipoEvento": { "type": "string", "enum": ["robo_vehiculo", "secuestro", "fuga_detenidos", "homicidio_fuga", "enfrentamiento_huida", "otro"] },
+        "vehiculoDescripcion": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "placaSospechosa": { "type": "string", "maxLength": 40 },
+        "ultimaUbicacion": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "municipio": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "corredor": { "type": "string", "enum": ["troncal_003", "troncal_004_sierra", "corredor_paraguana", "eje_costa_oriental"] },
+        "sentidoDesplazamiento": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "radioKm": { "type": "number", "minimum": 5, "maximum": 100 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "detallesTacticos": { "type": "string", "maxLength": 500 },
+        "estado": { "type": "string", "enum": ["activo", "levantado"] },
+        "activadoPor": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "levantadoPor": { "type": "string", "maxLength": 120 },
+        "motivoLevantamiento": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "levantadoAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "codigoEvento",
+        "tipoEvento",
+        "vehiculoDescripcion",
+        "placaSospechosa",
+        "ultimaUbicacion",
+        "municipio",
+        "corredor",
+        "sentidoDesplazamiento",
+        "radioKm",
+        "lat",
+        "lng",
+        "detallesTacticos",
+        "estado",
+        "activadoPor",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -936,6 +1033,14 @@
     "/fleetVehicles/{vehicleId}": {
       "schema": { "$ref": "#/entities/FleetVehicle" },
       "description": "Daily vehicle fleet operational readiness records across Falcón OSC and articulated military-police units."
+    },
+    "/pacCheckpoints/{pacId}": {
+      "schema": { "$ref": "#/entities/PacCheckpoint" },
+      "description": "Fixed and mobile Puntos de Atención al Ciudadano (PAC) across Falcón road corridors with live traffic status and multi-agency deployment."
+    },
+    "/planCandadoAlerts/{alertId}": {
+      "schema": { "$ref": "#/entities/PlanCandadoAlert" },
+      "description": "Active and historical Plan Candado Digital perimeter roadblock alerts triggered during critical fleeing events."
     }
   }
 }

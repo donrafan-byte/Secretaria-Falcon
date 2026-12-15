@@ -63,17 +63,25 @@ export type FalconMonitorAxis =
 export type FalconMonitorCategory =
   | 'todos'
   | 'alertas'
+  | 'redes'
   | 'instagram'
+  | 'x'
+  | 'facebook'
+  | 'youtube'
+  | 'tiktok'
+  | 'telegram'
   | 'seguridad'
   | 'inteligencia'
   | 'vialidad'
   | 'servicios'
   | 'clima';
 
+export type SocialChannelId = 'instagram' | 'x' | 'facebook' | 'youtube' | 'tiktok' | 'telegram';
+
 export interface FalconMonitorFeedItem {
   id: string;
   origin: 'osint' | 'ssc_incident' | 'ssc_gedo' | 'ssc_commission' | 'ssc_drone';
-  sourceChannel?: 'prensa' | 'instagram';
+  sourceChannel?: 'prensa' | SocialChannelId;
   headline: string;
   summary: string;
   sourceName: string;
@@ -181,6 +189,58 @@ const CATEGORY_BADGE_CLASSES: Record<FalconMonitorFeedItem['category'], string> 
   servicios: 'bg-amber-950/90 border-amber-400/60 text-amber-200',
   clima: 'bg-teal-950/90 border-teal-400/60 text-teal-200',
 };
+
+const SOCIAL_CHANNEL_META: Record<
+  SocialChannelId,
+  { label: string; shortLabel: string; badgeClass: string; dotClass: string; barClass: string }
+> = {
+  instagram: {
+    label: 'INSTAGRAM',
+    shortLabel: 'Instagram',
+    badgeClass: 'bg-pink-950/90 border-pink-500/55 text-pink-200',
+    dotClass: 'bg-pink-400',
+    barClass: 'border-l-pink-500',
+  },
+  x: {
+    label: 'X / TWITTER',
+    shortLabel: 'X / Twitter',
+    badgeClass: 'bg-slate-900 border-sky-400/55 text-sky-200',
+    dotClass: 'bg-sky-400',
+    barClass: 'border-l-sky-400',
+  },
+  facebook: {
+    label: 'FACEBOOK',
+    shortLabel: 'Facebook',
+    badgeClass: 'bg-blue-950/90 border-blue-400/55 text-blue-200',
+    dotClass: 'bg-blue-400',
+    barClass: 'border-l-blue-500',
+  },
+  youtube: {
+    label: 'YOUTUBE',
+    shortLabel: 'YouTube',
+    badgeClass: 'bg-rose-950/90 border-rose-500/55 text-rose-200',
+    dotClass: 'bg-rose-400',
+    barClass: 'border-l-rose-500',
+  },
+  tiktok: {
+    label: 'TIKTOK',
+    shortLabel: 'TikTok',
+    badgeClass: 'bg-cyan-950/90 border-cyan-400/55 text-cyan-200',
+    dotClass: 'bg-cyan-300',
+    barClass: 'border-l-cyan-400',
+  },
+  telegram: {
+    label: 'TELEGRAM',
+    shortLabel: 'Telegram',
+    badgeClass: 'bg-sky-950/90 border-sky-400/55 text-sky-200',
+    dotClass: 'bg-sky-300',
+    barClass: 'border-l-sky-500',
+  },
+};
+
+function isSocialChannel(channel?: FalconMonitorFeedItem['sourceChannel']): channel is SocialChannelId {
+  return Boolean(channel && channel !== 'prensa');
+}
 
 function sanitizeExternalUrl(raw?: string): string | null {
   if (!raw) return null;
@@ -344,7 +404,7 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
   const [legendPopoverOpen, setLegendPopoverOpen] = useState(false);
   const [monitorLayers, setMonitorLayers] = useState({
     osintNews: true,
-    instagramNews: true,
+    socialNews: true,
     sscIncidents: true,
     gedoZones: true,
     commissions: true,
@@ -361,12 +421,13 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
   const [selectedItem, setSelectedItem] = useState<FalconMonitorFeedItem | null>(null);
   const [selectedMuniId, setSelectedMuniId] = useState<string | null>(null);
 
-  // Live OSINT Feed state
+  // Live OSINT Feed state + 5-minute visibility-aware auto-refresh (zero AI quota)
   const [osintItems, setOsintItems] = useState<FalconMonitorFeedItem[]>([]);
   const [osintSources, setOsintSources] = useState<GroundingSource[]>([]);
   const [osintUpdatedAt, setOsintUpdatedAt] = useState<string | null>(null);
   const [osintLoading, setOsintLoading] = useState(false);
   const [osintError, setOsintError] = useState<string | null>(null);
+  const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
 
   // AI Analyst Synthesis state
   const [analystOpen, setAnalystOpen] = useState(false);
@@ -612,6 +673,17 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
     void fetchOsintFeed({ axis: 'Todos', category: 'todos', query: '' });
   }, [fetchOsintFeed]);
 
+  // Automatic 5-minute background refresh while tab is visible (zero AI quota, zero Firestore reads)
+  useEffect(() => {
+    if (!autoRefreshEnabled) return;
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchOsintFeed({ forceRefresh: true });
+      }
+    }, 5 * 60_000);
+    return () => window.clearInterval(intervalId);
+  }, [autoRefreshEnabled, fetchOsintFeed]);
+
   // Real-time automatic situational briefing computed directly from live SSC Falcón data + OSINT news (zero AI quota / zero cost)
   const buildAutomaticBriefing = useCallback(
     (focusQueryRaw?: string): AnalystSynthesis => {
@@ -852,11 +924,28 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
       .filter((item) => {
         if (selectedAxis !== 'Todos' && item.eje !== selectedAxis) return false;
         if (selectedCategory === 'alertas' && !item.isAlert) return false;
-        if (selectedCategory === 'instagram' && item.sourceChannel !== 'instagram') return false;
+        if (selectedCategory === 'redes' && !isSocialChannel(item.sourceChannel)) return false;
+        if (
+          (selectedCategory === 'instagram' ||
+            selectedCategory === 'x' ||
+            selectedCategory === 'facebook' ||
+            selectedCategory === 'youtube' ||
+            selectedCategory === 'tiktok' ||
+            selectedCategory === 'telegram') &&
+          item.sourceChannel !== selectedCategory
+        ) {
+          return false;
+        }
         if (
           selectedCategory !== 'todos' &&
           selectedCategory !== 'alertas' &&
+          selectedCategory !== 'redes' &&
           selectedCategory !== 'instagram' &&
+          selectedCategory !== 'x' &&
+          selectedCategory !== 'facebook' &&
+          selectedCategory !== 'youtube' &&
+          selectedCategory !== 'tiktok' &&
+          selectedCategory !== 'telegram' &&
           item.category !== selectedCategory
         ) {
           return false;
@@ -880,10 +969,10 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
 
   const mapMarkers = useMemo(() => {
     return combinedFeed.filter((item) => {
-      if (item.origin === 'osint' && item.sourceChannel === 'instagram' && !monitorLayers.instagramNews) {
+      if (item.origin === 'osint' && isSocialChannel(item.sourceChannel) && !monitorLayers.socialNews) {
         return false;
       }
-      if (item.origin === 'osint' && item.sourceChannel !== 'instagram' && !monitorLayers.osintNews) {
+      if (item.origin === 'osint' && !isSocialChannel(item.sourceChannel) && !monitorLayers.osintNews) {
         return false;
       }
       if (item.origin === 'ssc_incident' && !monitorLayers.sscIncidents) return false;
@@ -1032,12 +1121,19 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
         ? 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png'
         : 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
 
-  const alertCount = [...osintItems, ...internalFeedItems].filter(
-    (i) => (selectedAxis === 'Todos' || i.eje === selectedAxis) && i.isAlert
-  ).length;
-  const instagramCount = osintItems.filter(
-    (i) => (selectedAxis === 'Todos' || i.eje === selectedAxis) && i.sourceChannel === 'instagram'
-  ).length;
+  const axisScopedAll = [...osintItems, ...internalFeedItems].filter(
+    (i) => selectedAxis === 'Todos' || i.eje === selectedAxis
+  );
+  const alertCount = axisScopedAll.filter((i) => i.isAlert).length;
+  const socialCounts = {
+    total: axisScopedAll.filter((i) => isSocialChannel(i.sourceChannel)).length,
+    instagram: axisScopedAll.filter((i) => i.sourceChannel === 'instagram').length,
+    x: axisScopedAll.filter((i) => i.sourceChannel === 'x').length,
+    facebook: axisScopedAll.filter((i) => i.sourceChannel === 'facebook').length,
+    youtube: axisScopedAll.filter((i) => i.sourceChannel === 'youtube').length,
+    tiktok: axisScopedAll.filter((i) => i.sourceChannel === 'tiktok').length,
+    telegram: axisScopedAll.filter((i) => i.sourceChannel === 'telegram').length,
+  };
 
   return (
     <div className="min-h-full bg-[#060B09] text-slate-100 pb-10">
@@ -1154,10 +1250,32 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
 
             <button
               type="button"
+              onClick={() => setAutoRefreshEnabled((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border font-mono text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
+                autoRefreshEnabled
+                  ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300 hover:bg-emerald-900/60'
+                  : 'bg-[#0D1512] border-slate-700 text-slate-400 hover:text-slate-200'
+              }`}
+              title={
+                autoRefreshEnabled
+                  ? 'Auto-actualización cada 5 min activa (clic para pausar)'
+                  : 'Auto-actualización pausada (clic para activar cada 5 min)'
+              }
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  autoRefreshEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+                }`}
+              />
+              <span>Auto 5m</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => void fetchOsintFeed({ forceRefresh: true })}
               disabled={osintLoading}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-mono text-xs font-extrabold transition-colors cursor-pointer shrink-0"
-              title="Actualizar noticias OSINT en vivo del Estado Falcón"
+              title="Actualizar noticias y redes sociales en vivo del Estado Falcón"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${osintLoading ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">Actualizar</span>
@@ -1309,7 +1427,7 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                   const dotClasses =
                     item.severity === 'critica'
                       ? 'bg-red-500 border-red-200 shadow-[0_0_16px_rgba(239,68,68,0.95)]'
-                      : item.sourceChannel === 'instagram'
+                      : isSocialChannel(item.sourceChannel)
                         ? 'bg-pink-500 border-pink-200 shadow-[0_0_14px_rgba(236,72,153,0.9)]'
                         : item.severity === 'alta'
                           ? 'bg-amber-500 border-amber-200 shadow-[0_0_14px_rgba(245,158,11,0.9)]'
@@ -1417,7 +1535,7 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                       {(
                         [
                           { key: 'osintNews', label: 'Prensa Regional Falcón' },
-                          { key: 'instagramNews', label: 'Instagram Público Falcón' },
+                          { key: 'socialNews', label: 'Redes Sociales Falcón' },
                           { key: 'sscIncidents', label: 'Novedades SSC' },
                           { key: 'gedoZones', label: 'Alertas GEDO' },
                           { key: 'commissions', label: 'Comisiones Activas / S.O.S' },
@@ -1462,7 +1580,7 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                     <span>LEYENDA ▸</span>
                   </button>
                   {legendPopoverOpen && (
-                    <div className="absolute bottom-10 left-0 w-60 rounded-lg bg-[#0A130F]/98 border border-emerald-500/40 p-3 shadow-2xl space-y-2 text-[11px]">
+                    <div className="absolute bottom-10 left-0 w-64 rounded-lg bg-[#0A130F]/98 border border-emerald-500/40 p-3 shadow-2xl space-y-2 text-[11px]">
                       <div className="flex items-center justify-between font-mono text-[10px] text-emerald-300 uppercase pb-1 border-b border-slate-800">
                         <span>Simbología Falcón</span>
                         <button
@@ -1479,11 +1597,11 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                       </div>
                       <div className="flex items-center gap-2 text-slate-200">
                         <span className="w-3 h-3 rounded-full bg-pink-500 border border-pink-200 shrink-0" />
-                        <span>Instagram Público (Falcón)</span>
+                        <span>Redes Sociales (IG / X / FB / YT / TT / TG)</span>
                       </div>
                       <div className="flex items-center gap-2 text-slate-200">
                         <span className="w-3 h-3 rounded-full bg-amber-500 border border-amber-200 shrink-0" />
-                        <span>Noticia OSINT / Novedad Alta</span>
+                        <span>Prensa Regional / Novedad Alta</span>
                       </div>
                       <div className="flex items-center gap-2 text-slate-200">
                         <span className="w-3 h-3 rounded-full bg-emerald-400 border border-emerald-100 shrink-0" />
@@ -1799,13 +1917,19 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
           })}
         </section>
 
-        {/* World Monitor Style Horizontal Category Filter Pills */}
+        {/* World Monitor Style Horizontal Category & Social Network Filter Pills */}
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
           {(
             [
               { id: 'todos', label: 'Todos' },
               { id: 'alertas', label: `⚡ Alertas (${alertCount})`, tone: 'amber' },
-              { id: 'instagram', label: `Instagram (${instagramCount})`, tone: 'pink' },
+              { id: 'redes', label: `Redes Sociales (${socialCounts.total})`, tone: 'pink' },
+              { id: 'instagram', label: `Instagram (${socialCounts.instagram})`, tone: 'pink' },
+              { id: 'x', label: `X (${socialCounts.x})`, tone: 'sky' },
+              { id: 'facebook', label: `Facebook (${socialCounts.facebook})`, tone: 'blue' },
+              { id: 'youtube', label: `YouTube (${socialCounts.youtube})`, tone: 'rose' },
+              { id: 'tiktok', label: `TikTok (${socialCounts.tiktok})`, tone: 'cyan' },
+              { id: 'telegram', label: `Telegram (${socialCounts.telegram})`, tone: 'sky' },
               { id: 'seguridad', label: 'Seguridad' },
               { id: 'inteligencia', label: 'Inteligencia' },
               { id: 'vialidad', label: 'Vialidad' },
@@ -1815,16 +1939,32 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
           ).map((pill) => {
             const active = selectedCategory === pill.id;
             const tone = 'tone' in pill ? pill.tone : undefined;
+            const socialPillCount =
+              pill.id === 'redes'
+                ? socialCounts.total
+                : pill.id === 'instagram'
+                  ? socialCounts.instagram
+                  : pill.id === 'x'
+                    ? socialCounts.x
+                    : pill.id === 'facebook'
+                      ? socialCounts.facebook
+                      : pill.id === 'youtube'
+                        ? socialCounts.youtube
+                        : pill.id === 'tiktok'
+                          ? socialCounts.tiktok
+                          : pill.id === 'telegram'
+                            ? socialCounts.telegram
+                            : null;
             return (
               <button
                 key={pill.id}
                 type="button"
                 onClick={() => {
                   setSelectedCategory(pill.id);
-                  if (pill.id === 'instagram' && instagramCount === 0) {
+                  if (socialPillCount === 0) {
                     void fetchOsintFeed({
                       axis: selectedAxis,
-                      category: 'instagram',
+                      category: pill.id,
                       query: searchTerm.trim(),
                     });
                   }
@@ -1836,7 +1976,15 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                       ? 'bg-amber-950/40 text-amber-300 border-amber-500/60 hover:bg-amber-900/50'
                       : tone === 'pink'
                         ? 'bg-pink-950/40 text-pink-200 border-pink-500/55 hover:bg-pink-900/50'
-                        : 'bg-[#0C1310] text-slate-300 border-slate-700/80 hover:border-slate-500 hover:text-white'
+                        : tone === 'sky'
+                          ? 'bg-sky-950/40 text-sky-200 border-sky-500/50 hover:bg-sky-900/50'
+                          : tone === 'blue'
+                            ? 'bg-blue-950/40 text-blue-200 border-blue-500/50 hover:bg-blue-900/50'
+                            : tone === 'rose'
+                              ? 'bg-rose-950/40 text-rose-200 border-rose-500/50 hover:bg-rose-900/50'
+                              : tone === 'cyan'
+                                ? 'bg-cyan-950/40 text-cyan-200 border-cyan-500/50 hover:bg-cyan-900/50'
+                                : 'bg-[#0C1310] text-slate-300 border-slate-700/80 hover:border-slate-500 hover:text-white'
                 }`}
               >
                 {pill.label}
@@ -1937,11 +2085,14 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
             <div className="divide-y divide-slate-800/80">
               {combinedFeed.map((item) => {
                 const safeLink = sanitizeExternalUrl(item.sourceUrl);
+                const socialMeta = isSocialChannel(item.sourceChannel)
+                  ? SOCIAL_CHANNEL_META[item.sourceChannel]
+                  : null;
                 const leftBarColor =
                   item.severity === 'critica'
                     ? 'border-l-red-500'
-                    : item.sourceChannel === 'instagram'
-                      ? 'border-l-pink-500'
+                    : socialMeta
+                      ? socialMeta.barClass
                       : item.severity === 'alta'
                         ? 'border-l-amber-500'
                         : item.origin === 'ssc_drone'
@@ -1956,15 +2107,17 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                     <div className="flex items-center flex-wrap gap-1.5 text-[10px] font-mono">
                       <span
                         className={`w-2 h-2 rounded-full shrink-0 ${
-                          item.sourceChannel === 'instagram' ? 'bg-pink-400' : 'bg-slate-200'
+                          socialMeta ? socialMeta.dotClass : 'bg-slate-200'
                         }`}
                       />
                       <span className="font-bold text-slate-300 uppercase tracking-wide">
                         {item.sourceName}
                       </span>
-                      {item.sourceChannel === 'instagram' && (
-                        <span className="px-1.5 py-0.5 rounded bg-pink-950/90 border border-pink-500/55 text-pink-200 font-bold">
-                          INSTAGRAM
+                      {socialMeta && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded border font-bold ${socialMeta.badgeClass}`}
+                        >
+                          {socialMeta.label}
                         </span>
                       )}
                       <span className="px-1.5 py-0.5 rounded bg-emerald-950/90 border border-emerald-500/40 text-emerald-300 font-bold">

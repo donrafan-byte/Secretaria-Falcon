@@ -78,10 +78,38 @@ const ALLOWED_AXES = new Set([
   'Eje La Sierra',
 ]);
 
+export type OsintSourceChannel =
+  | 'prensa'
+  | 'instagram'
+  | 'facebook'
+  | 'x'
+  | 'tiktok'
+  | 'youtube'
+  | 'telegram';
+
+const SOCIAL_CHANNELS: ReadonlyArray<{
+  channel: Exclude<OsintSourceChannel, 'prensa'>;
+  site: string;
+  label: string;
+}> = [
+  { channel: 'instagram', site: 'instagram.com', label: 'INSTAGRAM · FALCÓN' },
+  { channel: 'x', site: 'x.com', label: 'X (TWITTER) · FALCÓN' },
+  { channel: 'facebook', site: 'facebook.com', label: 'FACEBOOK · FALCÓN' },
+  { channel: 'youtube', site: 'youtube.com', label: 'YOUTUBE · FALCÓN' },
+  { channel: 'tiktok', site: 'tiktok.com', label: 'TIKTOK · FALCÓN' },
+  { channel: 'telegram', site: 't.me', label: 'TELEGRAM · FALCÓN' },
+];
+
 const ALLOWED_CATEGORIES = new Set([
   'todos',
   'alertas',
+  'redes',
   'instagram',
+  'facebook',
+  'x',
+  'tiktok',
+  'youtube',
+  'telegram',
   'seguridad',
   'inteligencia',
   'vialidad',
@@ -94,7 +122,7 @@ const SOURCE_CREDIBILITY: Array<{ pattern: RegExp; score: number }> = [
   { pattern: /uni[oó]n radio|el pitazo|efecto cocuyo|el nacional|el universal|tal cual|cr[oó]nica uno/i, score: 86 },
   { pattern: /[uú]ltimas noticias|globovisi[oó]n|vpitv|ntn24|caraota|runrunes|2001|vtv|avn/i, score: 82 },
   { pattern: /polifalc[oó]n|cicpc|protecci[oó]n civil|inamet|gobernaci[oó]n|ven\s?911|ssc|bomberos|zodi/i, score: 94 },
-  { pattern: /instagram/i, score: 75 },
+  { pattern: /instagram|facebook|x \(twitter\)|tiktok|youtube|telegram/i, score: 74 },
 ];
 
 function normalizeText(raw: string): string {
@@ -155,11 +183,12 @@ function formatRelativeTimeEs(ms: number): string {
   return new Date(ms).toLocaleDateString('es-VE', { day: '2-digit', month: 'short' });
 }
 
-function isInstagramProfileStub(headline: string): boolean {
+function isSocialProfileStub(headline: string): boolean {
   const trimmed = headline.trim();
-  if (trimmed.length < 38) return true;
-  // Filter out profile bio stubs like "Tiendas DAMASCO+ (@damascovzla) · Caracas" or "Policía de Falcón (@policiadefalcon)"
+  if (trimmed.length < 36) return true;
   if (/\(@[a-z0-9_.]+\)\s*(?:[·|•-].*)?$/i.test(trimmed) && trimmed.length < 95) return true;
+  if (/^(telegram:\s*contact|view\s+@|join\s+channel)/i.test(trimmed)) return true;
+  if (/telegram messenger$/i.test(trimmed) && trimmed.length < 70) return true;
   return false;
 }
 
@@ -169,17 +198,30 @@ function isTrulyFalconRelated(text: string): boolean {
     /\bcoro\s+(infantil|juvenil|polifonico|sinfonico|gospel|municipal|regional|de ninos|de voces|universitario)\b/.test(
       norm
     );
-  const foreignSurnameNoise =
-    /\b(maximiliano falcon|colo colo|joseph gonzalez falcon|puerto rico|republica dominicana|ford falcon|millennium falcon|falcon heavy|spacex)\b/.test(
+  const foreignOrIdiomNoise =
+    /\b(maximiliano falcon|colo colo|joseph gonzalez falcon|puerto rico|republica dominicana|ford falcon|millennium falcon|falcon heavy|spacex|vista en un punto fijo|mirar un punto fijo|en un punto fijo|hacia un punto fijo|fijar la vista)\b/.test(
       norm
     );
   const strongFalconAnchor =
     /\b(estado falcon|#falcon|falconiano|falconiana|polifalcon|notifalcon|zodi falcon|hidrofalcon|bomberos del estado falcon|punto fijo|paraguana|tucacas|chichiriviche|morrocoy|cumarebo|la vela|santa ana de coro|carirubana|los taques|amuay|cardon|dabajuro|churuguara|capatarida|mauroa|urumaco|yaracal|mirimire|adicora|puerto cumarebo|medanos de coro|moron-coro|falcon-zulia|las velitas|peninsula de paraguana)\b/.test(
       norm
     );
+  if (foreignOrIdiomNoise) {
+    // Only allow if another explicit Falcón anchor (not just "punto fijo") is present
+    const nonPuntoFijoAnchor =
+      /\b(estado falcon|#falcon|polifalcon|notifalcon|zodi falcon|hidrofalcon|paraguana|tucacas|chichiriviche|morrocoy|cumarebo|santa ana de coro|carirubana|dabajuro|churuguara)\b/.test(
+        norm
+      );
+    if (!nonPuntoFijoAnchor) return false;
+  }
   if (strongFalconAnchor) return true;
-  if (foreignSurnameNoise || choirNoise) return false;
-  if (/\b(falcon)\b/.test(norm) && /\b(venezuela|coro|venezolano|gobernacion|municipio|alcaldia|cicpc|gnb|proteccion civil|bomberos)\b/.test(norm)) {
+  if (choirNoise) return false;
+  if (
+    /\b(falcon)\b/.test(norm) &&
+    /\b(venezuela|coro|venezolano|gobernacion|municipio|alcaldia|cicpc|gnb|proteccion civil|bomberos)\b/.test(
+      norm
+    )
+  ) {
     return true;
   }
   if (
@@ -221,7 +263,7 @@ function classifyNewsItem(text: string): {
   const norm = normalizeText(text);
 
   const isCritical =
-    /\b(asesin|homicid|sicariat|enfrentamiento|tiroteo|explosion|incendio|colapso|fallecid|muerto|muerte|secuestr|alerta roja|emergencia|deslizamiento|inundacion|derrumbe|tranca total|cerraron el paso|motin|fuga)\b/.test(
+    /\b(asesin|homicid|sicariat|enfrentamiento|tiroteo|explosion|incendio|colapso|fallecid|muerto|muerte|secuestr|alerta roja|emergencia|deslizamiento|inundacion|derrumbe|tranca total|cerraron el paso|motin|fuga|terremoto|sismo fuerte)\b/.test(
       norm
     );
   const isHigh =
@@ -231,7 +273,7 @@ function classifyNewsItem(text: string): {
 
   let category: 'seguridad' | 'inteligencia' | 'vialidad' | 'servicios' | 'clima' = 'seguridad';
   if (
-    /\b(lluvia|tormenta|oleaje|inundacion|vaguada|clima|inamet|playa|costa|morrocoy|adicora|deslizamiento|proteccion civil|rio|desbordamiento|incendio de vegetacion)\b/.test(
+    /\b(lluvia|tormenta|oleaje|inundacion|vaguada|clima|inamet|playa|costa|morrocoy|adicora|deslizamiento|proteccion civil|rio|desbordamiento|incendio de vegetacion|temblor|terremoto|sismo)\b/.test(
       norm
     )
   ) {
@@ -269,9 +311,17 @@ function classifyNewsItem(text: string): {
   };
 }
 
-function scoreSourceCredibility(sourceName: string, fullContext = ''): number {
-  if (/instagram/i.test(sourceName)) {
-    if (/\b(polifalc[oó]n|bomberos|protecci[oó]n civil|cicpc|zodi|gnb|ven\s?911|notifalc[oó]n|nuevo d[ií]a)\b/i.test(fullContext)) {
+function scoreSourceCredibility(
+  sourceChannel: OsintSourceChannel,
+  sourceName: string,
+  fullContext = ''
+): number {
+  if (sourceChannel !== 'prensa') {
+    if (
+      /\b(polifalc[oó]n|bomberos|protecci[oó]n civil|cicpc|zodi|gnb|ven\s?911|notifalc[oó]n|nuevo d[ií]a|vtv|uni[oó]n radio|el pitazo)\b/i.test(
+        fullContext
+      )
+    ) {
       return 84;
     }
     return 74;
@@ -287,13 +337,17 @@ interface ParsedRssItem {
   summary: string;
   sourceName: string;
   sourceUrl?: string;
-  sourceChannel: 'prensa' | 'instagram';
+  sourceChannel: OsintSourceChannel;
   timestampMs: number;
 }
 
 function parseRssXml(
   xml: string,
-  defaults: { fallbackSource: string; sourceChannel: 'prensa' | 'instagram'; stripGoogleDash?: boolean }
+  defaults: {
+    fallbackSource: string;
+    sourceChannel: OsintSourceChannel;
+    stripGoogleDash?: boolean;
+  }
 ): ParsedRssItem[] {
   const results: ParsedRssItem[] = [];
   const itemMatches = xml.matchAll(/<item>([\s\S]*?)<\/item>/gi);
@@ -320,9 +374,9 @@ function parseRssXml(
       }
     }
 
-    if (defaults.sourceChannel === 'instagram') {
-      sourceName = 'INSTAGRAM · FALCÓN';
-      if (isInstagramProfileStub(headline)) continue;
+    if (defaults.sourceChannel !== 'prensa') {
+      sourceName = defaults.fallbackSource;
+      if (isSocialProfileStub(headline)) continue;
     }
 
     const cleanDesc = decodeHtmlEntities(rawDesc);
@@ -388,13 +442,18 @@ function buildFalconRssQuery(axis: string, category: string, customQuery: string
   return `${axisClause}${catClause}${userClause} -"Coro Infantil" -"coro polifónico" -"coro sinfónico"`;
 }
 
-function buildFalconInstagramRssQuery(axis: string, category: string, customQuery: string): string {
+function buildFalconSocialRssQuery(
+  site: string,
+  axis: string,
+  category: string,
+  customQuery: string
+): string {
   const axisClause = buildAxisClause(axis);
   const catClause =
     buildCategoryClause(category) ||
     ' (noticia OR suceso OR alerta OR detenido OR accidente OR incendio OR operativo OR Polifalcón OR bomberos OR CICPC OR denuncia OR emergencia OR lluvias OR agua OR electricidad OR ZODI OR "Protección Civil")';
   const userClause = customQuery ? ` ${customQuery}` : '';
-  return `site:instagram.com ${axisClause}${catClause}${userClause} -"Coro Infantil" -"Colo Colo"`;
+  return `site:${site} ${axisClause}${catClause}${userClause} -"Coro Infantil" -"Colo Colo"`;
 }
 
 async function fetchXmlWithTimeout(url: string, timeoutMs = 6500): Promise<string> {
@@ -523,6 +582,15 @@ interface CachedFeed {
 }
 const feedCache = new Map<string, CachedFeed>();
 
+const SOCIAL_CHANNEL_DISPLAY: Record<Exclude<OsintSourceChannel, 'prensa'>, string> = {
+  instagram: 'Instagram',
+  x: 'X (Twitter)',
+  facebook: 'Facebook',
+  youtube: 'YouTube',
+  tiktok: 'TikTok',
+  telegram: 'Telegram',
+};
+
 export async function getFalconFeedPayload(
   body: Record<string, unknown>
 ): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -541,26 +609,31 @@ export async function getFalconFeedPayload(
 
   try {
     const tasks: Array<Promise<ParsedRssItem[]>> = [];
+    const singleSocialFilter = SOCIAL_CHANNELS.find((s) => s.channel === category);
+    const isSocialOnlyMode = category === 'redes' || Boolean(singleSocialFilter);
 
-    // 1. Public Instagram posts from Estado Falcón (indexed via Google News RSS site:instagram.com)
-    const igQuery = buildFalconInstagramRssQuery(axis, category, searchQuery);
-    const igUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(igQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
-    tasks.push(
-      fetchXmlWithTimeout(igUrl, 7000).then((xml) =>
-        parseRssXml(xml, {
-          fallbackSource: 'INSTAGRAM · FALCÓN',
-          sourceChannel: 'instagram',
-          stripGoogleDash: true,
-        })
-      )
-    );
+    // 1. Public social media networks filtered strictly to Estado Falcón
+    const targetSocials = singleSocialFilter ? [singleSocialFilter] : SOCIAL_CHANNELS;
+    for (const sc of targetSocials) {
+      const socialQuery = buildFalconSocialRssQuery(sc.site, axis, category, searchQuery);
+      const socialUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(socialQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
+      tasks.push(
+        fetchXmlWithTimeout(socialUrl, 6500).then((xml) =>
+          parseRssXml(xml, {
+            fallbackSource: sc.label,
+            sourceChannel: sc.channel,
+            stripGoogleDash: true,
+          })
+        )
+      );
+    }
 
-    if (category !== 'instagram') {
+    if (!isSocialOnlyMode) {
       // 2. Google News Venezuela RSS filtered to Estado Falcón
       const rssQuery = buildFalconRssQuery(axis, category, searchQuery);
       const primaryUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(rssQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
       tasks.push(
-        fetchXmlWithTimeout(primaryUrl, 7000).then((xml) =>
+        fetchXmlWithTimeout(primaryUrl, 6500).then((xml) =>
           parseRssXml(xml, {
             fallbackSource: 'Prensa Regional Falcón',
             sourceChannel: 'prensa',
@@ -616,17 +689,38 @@ export async function getFalconFeedPayload(
       })
       .sort((a, b) => b.timestampMs - a.timestampMs);
 
-    // Balance Instagram + Press items so Instagram public posts always surface cleanly alongside regional press
-    const igSelected = filteredAll
-      .filter((it) => it.sourceChannel === 'instagram')
-      .slice(0, category === 'instagram' ? 22 : 10);
-    const pressSelected = filteredAll
-      .filter((it) => it.sourceChannel === 'prensa')
-      .slice(0, category === 'instagram' ? 0 : 18);
-
-    const falconItems = [...igSelected, ...pressSelected].sort(
-      (a, b) => b.timestampMs - a.timestampMs
-    );
+    // Balance items across every social network + regional press so every active Falcón channel surfaces cleanly
+    let falconItems: ParsedRssItem[] = [];
+    if (singleSocialFilter) {
+      falconItems = filteredAll
+        .filter((it) => it.sourceChannel === singleSocialFilter.channel)
+        .slice(0, 24);
+    } else if (category === 'redes') {
+      const perNetworkLimit = 6;
+      const selected: ParsedRssItem[] = [];
+      for (const sc of SOCIAL_CHANNELS) {
+        selected.push(
+          ...filteredAll
+            .filter((it) => it.sourceChannel === sc.channel)
+            .slice(0, perNetworkLimit)
+        );
+      }
+      falconItems = selected.sort((a, b) => b.timestampMs - a.timestampMs).slice(0, 30);
+    } else {
+      const socialSelected: ParsedRssItem[] = [];
+      for (const sc of SOCIAL_CHANNELS) {
+        const cap = sc.channel === 'instagram' || sc.channel === 'x' ? 5 : 3;
+        socialSelected.push(
+          ...filteredAll.filter((it) => it.sourceChannel === sc.channel).slice(0, cap)
+        );
+      }
+      const pressSelected = filteredAll
+        .filter((it) => it.sourceChannel === 'prensa')
+        .slice(0, 16);
+      falconItems = [...socialSelected, ...pressSelected].sort(
+        (a, b) => b.timestampMs - a.timestampMs
+      );
+    }
 
     const tokenSets = falconItems.map((it) =>
       new Set(
@@ -644,7 +738,7 @@ export async function getFalconFeedPayload(
       const fullContext = `${it.headline} ${it.summary}`;
       const muni = resolveFalconMunicipality(fullContext);
       const cls = classifyNewsItem(fullContext);
-      const credibility = scoreSourceCredibility(it.sourceName, fullContext);
+      const credibility = scoreSourceCredibility(it.sourceChannel, it.sourceName, fullContext);
 
       let corroboratingPeers = 0;
       const myTokens = tokenSets[idx];
@@ -672,6 +766,9 @@ export async function getFalconFeedPayload(
       const jitterLat = ((idx % 5) - 2) * 0.0085;
       const jitterLng = ((idx % 3) - 1) * 0.0095;
 
+      const socialLabel =
+        it.sourceChannel !== 'prensa' ? SOCIAL_CHANNEL_DISPLAY[it.sourceChannel] : null;
+
       return {
         id: `osint_${it.sourceChannel}_${it.timestampMs}_${idx}`,
         origin: 'osint' as const,
@@ -679,8 +776,8 @@ export async function getFalconFeedPayload(
         headline: it.headline,
         summary:
           it.summary ||
-          (it.sourceChannel === 'instagram'
-            ? `Publicación pública de Instagram geolocalizada en ${muni.capital}, municipio ${muni.nombre} (${muni.eje}).`
+          (socialLabel
+            ? `Publicación pública de ${socialLabel} geolocalizada en ${muni.capital}, municipio ${muni.nombre} (${muni.eje}).`
             : `Reporte regional captado en ${muni.capital}, municipio ${muni.nombre} (${muni.eje}).`),
         sourceName: it.sourceName,
         sourceUrl: it.sourceUrl,
@@ -701,7 +798,7 @@ export async function getFalconFeedPayload(
 
     const payload: Record<string, unknown> = {
       items: normalizedItems,
-      sources: Array.from(sourcesMap.values()).slice(0, 12),
+      sources: Array.from(sourcesMap.values()).slice(0, 14),
       axis,
       category,
       updatedAt: new Date().toISOString(),

@@ -521,6 +521,39 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
     return items;
   }, [incidents, liveIncidents24h, gangZones, commissions, patrolPoints]);
 
+  const safeParseJsonResponse = async <T extends { error?: string }>(
+    resp: Response,
+    endpointLabel: string
+  ): Promise<{ ok: boolean; status: number; data: T | null; isMissingApi: boolean }> => {
+    const rawText = await resp.text();
+    const trimmed = rawText.trim();
+    let parsed: T | null = null;
+    if (trimmed) {
+      try {
+        parsed = JSON.parse(trimmed) as T;
+      } catch {
+        parsed = null;
+      }
+    }
+    const isMissingApi =
+      resp.status === 404 ||
+      (!parsed && (/^(the page could not be found|not found|<!doctype|<html)/i.test(trimmed)));
+    if (!resp.ok && !parsed) {
+      if (isMissingApi) {
+        throw new Error(
+          `El servicio ${endpointLabel} no está activo en este despliegue (HTTP ${resp.status}). Asegúrate de publicar la carpeta /api en tu servidor (Vercel o Node) y volver a desplegar.`
+        );
+      }
+      throw new Error(`El servidor respondió con un error inesperado (HTTP ${resp.status}).`);
+    }
+    if (!parsed) {
+      throw new Error(
+        `Respuesta inválida del servicio ${endpointLabel}. Verifica que las rutas /api estén desplegadas en el servidor.`
+      );
+    }
+    return { ok: resp.ok, status: resp.status, data: parsed, isMissingApi };
+  };
+
   const fetchOsintFeed = useCallback(
     async (opts?: { axis?: FalconMonitorAxis; category?: FalconMonitorCategory; query?: string; forceRefresh?: boolean }) => {
       const currentUser = auth.currentUser;
@@ -545,14 +578,14 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
             forceRefresh: opts?.forceRefresh === true,
           }),
         });
-        const data = (await resp.json()) as {
+        const { ok, status, data } = await safeParseJsonResponse<{
           items?: FalconMonitorFeedItem[];
           sources?: GroundingSource[];
           updatedAt?: string;
           error?: string;
-        };
-        if (!resp.ok) {
-          throw new Error(data.error || `Error del servidor (${resp.status})`);
+        }>(resp, 'de noticias OSINT Falcón');
+        if (!ok || !data) {
+          throw new Error(data?.error || `Error del servidor (${status})`);
         }
         setOsintItems(Array.isArray(data.items) ? data.items : []);
         setOsintSources(Array.isArray(data.sources) ? data.sources : []);
@@ -635,9 +668,11 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
             },
           }),
         });
-        const data = (await resp.json()) as AnalystSynthesis & { error?: string };
-        if (!resp.ok) {
-          throw new Error(data.error || `Error del servidor (${resp.status})`);
+        const { ok, status, data } = await safeParseJsonResponse<
+          AnalystSynthesis & { error?: string }
+        >(resp, 'Analista Falcón IA');
+        if (!ok || !data) {
+          throw new Error(data?.error || `Error del servidor (${status})`);
         }
         setAnalystData(data);
       } catch (err) {

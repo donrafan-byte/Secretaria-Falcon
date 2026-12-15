@@ -9,6 +9,7 @@ import {
   useMap as useLeafletMap,
 } from 'react-leaflet';
 import {
+  Activity,
   AlertTriangle,
   BookOpen,
   Check,
@@ -18,6 +19,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Factory,
   Layers,
   Loader2,
   MapPin,
@@ -35,6 +37,10 @@ import {
   Zap,
 } from 'lucide-react';
 import { auth } from '../lib/firebase';
+import {
+  FalconTelemetryPanel,
+  type FalconTelemetryData,
+} from './FalconTelemetryPanel';
 import {
   FALCON_MUNICIPALITY_BOUNDARIES,
   FALCON_STATE_BOUNDARY,
@@ -414,6 +420,8 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
     gedoZones: true,
     commissions: true,
     drones: true,
+    strategicInfra: true,
+    seismic: true,
     municipalities: true,
   });
   const [cameraTarget, setCameraTarget] = useState<{
@@ -434,6 +442,11 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
   const [osintError, setOsintError] = useState<string | null>(null);
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
   const [maxAgeHours, setMaxAgeHours] = useState<24 | 48 | 168>(48);
+
+  // Live Environmental, Marine, Seismic & CRP Strategic Telemetry (zero cost / zero AI quota)
+  const [telemetryData, setTelemetryData] = useState<FalconTelemetryData | null>(null);
+  const [telemetryLoading, setTelemetryLoading] = useState(false);
+  const [telemetryError, setTelemetryError] = useState<string | null>(null);
 
   // AI Analyst Synthesis state
   const [analystOpen, setAnalystOpen] = useState(false);
@@ -685,12 +698,46 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
     [selectedAxis, selectedCategory, searchTerm, maxAgeHours]
   );
 
-  // Auto-load OSINT news once when opening Monitor Falcón
+  const fetchTelemetry = useCallback(async (forceRefresh = false) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) return;
+    setTelemetryLoading(true);
+    setTelemetryError(null);
+    try {
+      const idToken = await currentUser.getIdToken();
+      const resp = await fetch('/api/falcon-monitor/telemetry', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ forceRefresh }),
+      });
+      const { ok, status, data } = await safeParseJsonResponse<
+        FalconTelemetryData & { error?: string }
+      >(resp, 'de telemetría ambiental y CRP Falcón');
+      if (!ok || !data) {
+        throw new Error(data?.error || `Error del servidor (${status})`);
+      }
+      setTelemetryData(data);
+    } catch (err) {
+      setTelemetryError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo cargar la telemetría de clima, oleaje, sismos y CRP.'
+      );
+    } finally {
+      setTelemetryLoading(false);
+    }
+  }, []);
+
+  // Auto-load OSINT news + environmental/CRP telemetry once when opening Monitor Falcón
   useEffect(() => {
     if (hasAutoLoadedOsintRef.current) return;
     hasAutoLoadedOsintRef.current = true;
     void fetchOsintFeed({ axis: 'Todos', category: 'todos', query: '', maxAgeHours: 48 });
-  }, [fetchOsintFeed]);
+    void fetchTelemetry(false);
+  }, [fetchOsintFeed, fetchTelemetry]);
 
   // Automatic 2-minute background refresh while tab is visible (zero AI quota, zero Firestore reads)
   useEffect(() => {
@@ -698,10 +745,11 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void fetchOsintFeed({ forceRefresh: true });
+        void fetchTelemetry(false);
       }
     }, 2 * 60_000);
     return () => window.clearInterval(intervalId);
-  }, [autoRefreshEnabled, fetchOsintFeed]);
+  }, [autoRefreshEnabled, fetchOsintFeed, fetchTelemetry]);
 
   // Real-time automatic situational briefing computed directly from live SSC Falcón data + OSINT news (zero AI quota / zero cost)
   const buildAutomaticBriefing = useCallback(
@@ -830,6 +878,29 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
           'Sin escalamiento crítico simultáneo en los ejes territoriales; mantener patrullaje preventivo habitual.'
         );
       }
+      if (telemetryData) {
+        const wAlerts = telemetryData.weather.filter((w) => w.status !== 'NORMAL');
+        const mAlerts = telemetryData.marine.filter((m) => m.status !== 'APTO ZARPE');
+        const crpAlerts = telemetryData.facilities.filter((f) => f.status !== 'OPERACION NORMAL');
+        const envNotes: string[] = [];
+        if (wAlerts.length > 0) {
+          envNotes.push(
+            `Clima: aviso en ${wAlerts.map((w) => `${w.eje} (${w.alertReason || `${w.temperatureC}°C`})`).join(', ')}`
+          );
+        }
+        if (mAlerts.length > 0) {
+          envNotes.push(
+            `Oleaje: ${mAlerts.map((m) => `${m.zone} ${m.waveHeightM}m`).join(', ')}`
+          );
+        }
+        envNotes.push(`Sismos: ${telemetryData.seismicSummary.label}`);
+        if (crpAlerts.length > 0) {
+          envNotes.push(
+            `Infraestructura CRP/Servicios con atención: ${crpAlerts.map((f) => f.shortName).join(', ')}`
+          );
+        }
+        executiveSummaryParts.push(`Telemetría estratégica en vivo — ${envNotes.join(' · ')}.`);
+      }
 
       // Priority Risks from real highest-severity events
       const prioritizedItems = [...scopedItems]
@@ -915,6 +986,7 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
       liveIncidents24h,
       incidents,
       osintSources,
+      telemetryData,
     ]
   );
 
@@ -1452,12 +1524,17 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
 
             <button
               type="button"
-              onClick={() => void fetchOsintFeed({ forceRefresh: true })}
-              disabled={osintLoading}
+              onClick={() => {
+                void fetchOsintFeed({ forceRefresh: true });
+                void fetchTelemetry(true);
+              }}
+              disabled={osintLoading && telemetryLoading}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-mono text-xs font-extrabold transition-colors cursor-pointer shrink-0"
-              title="Actualizar noticias y redes sociales en vivo del Estado Falcón"
+              title="Actualizar noticias, redes sociales y telemetría en vivo del Estado Falcón"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${osintLoading ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${osintLoading || telemetryLoading ? 'animate-spin' : ''}`}
+              />
               <span className="hidden sm:inline">Actualizar</span>
             </button>
           </div>
@@ -1671,6 +1748,97 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                     </RadarMarker>
                   );
                 })}
+
+                {/* Strategic Infrastructure & CRP Refineries Markers (Amuay, Cardón, Josefa Camejo, El Isiro) */}
+                {monitorLayers.strategicInfra &&
+                  (telemetryData?.facilities ?? []).map((fac) => {
+                    const isAlert = fac.status === 'ALERTA INCIDENTE';
+                    const isWatch = fac.status === 'ATENCION OSINT';
+                    const ringColor = isAlert
+                      ? 'bg-red-950/95 border-red-400 text-red-200 shadow-[0_0_16px_rgba(239,68,68,0.9)]'
+                      : isWatch
+                        ? 'bg-amber-950/95 border-amber-400 text-amber-200 shadow-[0_0_14px_rgba(245,158,11,0.85)]'
+                        : 'bg-violet-950/95 border-violet-400 text-violet-200 shadow-[0_0_12px_rgba(139,92,246,0.8)]';
+                    return (
+                      <RadarMarker
+                        key={`fac_${fac.id}`}
+                        position={[fac.lat, fac.lng]}
+                        zIndex={isAlert ? 78 : 52}
+                        title={`${fac.name} (${fac.status}): ${fac.statusSummary}`}
+                        onClick={() =>
+                          setSelectedItem({
+                            id: `fac_${fac.id}`,
+                            origin: 'osint',
+                            headline: `${fac.name} · ${fac.status}`,
+                            summary: `${fac.statusSummary}. Clima local: ${fac.localTempC ?? '—'}°C, ráfagas ${fac.localWindGustsKmh ?? '—'} km/h. ${fac.telemetryNote}.`,
+                            sourceName: 'VIGILANCIA ESTRATÉGICA CRP / SERVICIOS',
+                            sourceUrl: fac.recentReports[0]?.sourceUrl,
+                            credibility: 92,
+                            corroboration: 'VERIFICADO',
+                            category: 'servicios',
+                            severity: isAlert ? 'critica' : isWatch ? 'alta' : 'baja',
+                            isAlert: isAlert || isWatch,
+                            municipio: fac.municipio,
+                            eje: fac.eje,
+                            sector: fac.shortName,
+                            lat: fac.lat,
+                            lng: fac.lng,
+                            publishedLabel: 'TELEMETRÍA EN VIVO',
+                            timestampMs: Date.now(),
+                          })
+                        }
+                      >
+                        <div className="relative flex items-center justify-center hover:scale-115 transition-transform">
+                          <div
+                            className={`w-6 h-6 rounded-md rotate-45 border flex items-center justify-center ${ringColor}`}
+                          >
+                            <Factory className="w-3.5 h-3.5 -rotate-45" />
+                          </div>
+                        </div>
+                      </RadarMarker>
+                    );
+                  })}
+
+                {/* Live USGS Earthquake Epicenters in Falcón & Gulf of Venezuela */}
+                {monitorLayers.seismic &&
+                  (telemetryData?.earthquakes ?? []).slice(0, 8).map((q) => (
+                    <RadarMarker
+                      key={`quake_${q.id}`}
+                      position={[q.lat, q.lng]}
+                      zIndex={q.severity === 'critica' ? 88 : 68}
+                      title={`Sismo M${q.magnitude.toFixed(1)} · ${q.place} (${q.relativeTime})`}
+                      onClick={() =>
+                        setSelectedItem({
+                          id: `quake_${q.id}`,
+                          origin: 'osint',
+                          headline: `Sismo M${q.magnitude.toFixed(1)} · ${q.place}`,
+                          summary: `Profundidad: ${q.depthKm} km · Distancia a Coro: ${q.distanceCoroKm} km · Registrado ${q.relativeTime} por Red Sísmica USGS.`,
+                          sourceName: 'RED SÍSMICA USGS',
+                          sourceUrl: q.detailUrl,
+                          credibility: 99,
+                          corroboration: 'VERIFICADO',
+                          category: 'clima',
+                          severity: q.severity,
+                          isAlert: q.magnitude >= 3.5,
+                          municipio: q.inFalconDirect ? 'Estado Falcón' : 'Zona de Influencia',
+                          eje: 'Eje Central',
+                          sector: q.place,
+                          lat: q.lat,
+                          lng: q.lng,
+                          publishedLabel: q.relativeTime,
+                          timestampMs: q.timestampMs,
+                        })
+                      }
+                    >
+                      <div className="relative flex items-center justify-center hover:scale-115 transition-transform">
+                        <span className="absolute w-9 h-9 rounded-full border border-orange-400/70 animate-ping" />
+                        <div className="px-1.5 py-0.5 rounded-full bg-orange-950/95 border border-orange-400 text-orange-200 font-mono text-[9px] font-extrabold shadow-[0_0_14px_rgba(251,146,60,0.9)] flex items-center gap-0.5">
+                          <Activity className="w-2.5 h-2.5" />
+                          <span>M{q.magnitude.toFixed(1)}</span>
+                        </div>
+                      </div>
+                    </RadarMarker>
+                  ))}
               </LeafletMap>
 
               {/* Subtle World Monitor Tactical Emerald Grid Overlay in 2D mode */}
@@ -1740,6 +1908,8 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                           { key: 'gedoZones', label: 'Alertas GEDO' },
                           { key: 'commissions', label: 'Comisiones Activas / S.O.S' },
                           { key: 'drones', label: 'Vuelos Dron (VANT)' },
+                          { key: 'strategicInfra', label: 'Refinerías CRP y Servicios' },
+                          { key: 'seismic', label: 'Sismos en Vivo (USGS)' },
                           { key: 'municipalities', label: '25 Municipios' },
                         ] as const
                       ).map((opt) => (
@@ -1810,6 +1980,14 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                       <div className="flex items-center gap-2 text-slate-200">
                         <span className="w-3 h-3 rounded-full bg-violet-500 border border-violet-200 shrink-0" />
                         <span>Patrullaje Aéreo Dron (VANT)</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-slate-200">
+                        <Factory className="w-3.5 h-3.5 text-violet-300 shrink-0" />
+                        <span>Refinerías CRP (Amuay/Cardón) y Servicios</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-slate-200">
+                        <Activity className="w-3.5 h-3.5 text-orange-300 shrink-0" />
+                        <span>Epicentro Sísmico en Vivo (USGS)</span>
                       </div>
                     </div>
                   )}
@@ -2080,6 +2258,18 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
             </div>
           )}
         </section>
+
+        {/* Live Environmental, Marine Wave, USGS Seismic & CRP Refineries Telemetry (Zero Quota / Free) */}
+        <FalconTelemetryPanel
+          data={telemetryData}
+          loading={telemetryLoading}
+          error={telemetryError}
+          onRefresh={() => void fetchTelemetry(true)}
+          onFocusMap={(lat, lng, zoom) => {
+            setMapCollapsed(false);
+            setCameraTarget({ lat, lng, zoom: zoom ?? 11, seq: Date.now() });
+          }}
+        />
 
         {/* Live Per-Axis Situational Strip (Real-time RSS + SSC Falcón counts, zero AI quota) */}
         <section className="grid grid-cols-2 sm:grid-cols-5 gap-2">

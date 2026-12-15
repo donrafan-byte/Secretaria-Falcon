@@ -8,6 +8,7 @@ import {
   verifyFirebaseBearerToken,
   type VerifiedUser,
 } from './lib/falconMonitorCore.ts';
+import { getFalconTelemetryPayload } from './lib/falconTelemetryCore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -70,6 +71,17 @@ app.post(
     const body =
       req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
     const result = await getFalconAnalystPayload(body);
+    res.status(result.status).json(result.body);
+  }
+);
+
+app.post(
+  '/api/falcon-monitor/telemetry',
+  requireFirebaseAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const body =
+      req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const result = await getFalconTelemetryPayload(body);
     res.status(result.status).json(result.body);
   }
 );

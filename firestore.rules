@@ -287,7 +287,7 @@ service cloud.firestore {
           'ownerId', 'codigo', 'nombre', 'modalidad', 'estado',
           'jefeGrado', 'jefeNombre', 'jefeCedula', 'jefeTelefono',
           'efectivos', 'vehiculoTipo', 'vehiculoPlaca', 'armamento',
-          'sector', 'cuadrantePaz', 'destacamento', 'compania', 'puesto',
+          'sector', 'cuadrantePaz', 'organismo', 'adiDetalle', 'destacamento', 'compania', 'puesto',
           'lat', 'lng', 'alertaApoyo', 'motivoAlerta', 'notas',
           'autorizadaPor', 'resultadoCategoria', 'resultadoResumen',
           'detenidosCount', 'incautacionesResumen',
@@ -315,6 +315,8 @@ service cloud.firestore {
         && isValidWeaponEntry(data.armamento[data.armamento.size() - 1])
         && data.sector is string && data.sector.size() >= 2 && data.sector.size() <= 100
         && (!('cuadrantePaz' in data) || (data.cuadrantePaz is string && data.cuadrantePaz.size() <= 40))
+        && (!('organismo' in data) || (data.organismo is string && data.organismo.size() <= 80))
+        && (!('adiDetalle' in data) || (data.adiDetalle is string && data.adiDetalle.size() <= 100))
         && (!('destacamento' in data) || isValidDestacamento(data.destacamento))
         && (!('compania' in data) || (data.compania is string && data.compania.size() <= 100))
         && (!('puesto' in data) || (data.puesto is string && data.puesto.size() <= 100))
@@ -351,7 +353,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'titulo', 'tipo', 'severidad', 'modalidad',
-          'sector', 'municipio', 'parroquia', 'cuadrantePaz', 'destacamento', 'compania', 'puesto',
+          'sector', 'municipio', 'parroquia', 'cuadrantePaz', 'organismo', 'adiDetalle', 'destacamento', 'compania', 'puesto',
           'descripcion', 'commissionId',
           'reportadoPor', 'lat', 'lng', 'estado',
           'fallecidos', 'lesionados', 'vehiculosInvolucrados',
@@ -385,6 +387,8 @@ service cloud.firestore {
         && data.municipio is string && data.municipio.size() >= 2 && data.municipio.size() <= 80
         && (!('parroquia' in data) || (data.parroquia is string && data.parroquia.size() <= 80))
         && (!('cuadrantePaz' in data) || (data.cuadrantePaz is string && data.cuadrantePaz.size() <= 40))
+        && (!('organismo' in data) || (data.organismo is string && data.organismo.size() <= 80))
+        && (!('adiDetalle' in data) || (data.adiDetalle is string && data.adiDetalle.size() <= 100))
         && (!('destacamento' in data) || isValidDestacamento(data.destacamento))
         && (!('compania' in data) || (data.compania is string && data.compania.size() <= 100))
         && (!('puesto' in data) || (data.puesto is string && data.puesto.size() <= 100))
@@ -577,14 +581,19 @@ service cloud.firestore {
           'lat', 'lng', 'notas', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'codigo', 'nombre', 'nivel', 'destacamento', 'compania',
+          'ownerId', 'codigo', 'nombre', 'organismo', 'organismoCategoria', 'adiDetalle',
+          'nivel', 'destacamento', 'compania',
           'municipio', 'sector', 'modalidad', 'comandante', 'telefono',
-          'frecuenciaRadio', 'efectivosGuardia', 'estadoOperativo',
+          'frecuenciaRadio', 'efectivosGuardia', 'patrullasActivas', 'motosActivas', 'procedimientosRealizados',
+          'estadoOperativo',
           'lat', 'lng', 'notas', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && data.codigo is string && data.codigo.size() >= 2 && data.codigo.size() <= 32
         && data.nombre is string && data.nombre.size() >= 2 && data.nombre.size() <= 120
+        && (!('organismo' in data) || (data.organismo is string && data.organismo.size() >= 2 && data.organismo.size() <= 80))
+        && (!('organismoCategoria' in data) || data.organismoCategoria in ['militar_defensa', 'policial_investigacion', 'gestion_riesgo', 'otros_osc'])
+        && (!('adiDetalle' in data) || (data.adiDetalle is string && data.adiDetalle.size() <= 100))
         && data.nivel in ['comando_zona', 'destacamento', 'compania', 'puesto_pac']
         && isValidDestacamento(data.destacamento)
         && data.compania is string && data.compania.size() <= 100
@@ -595,6 +604,9 @@ service cloud.firestore {
         && data.telefono is string && (data.telefono == '' || isValidPhone(data.telefono))
         && data.frecuenciaRadio is string && data.frecuenciaRadio.size() <= 40
         && data.efectivosGuardia is int && data.efectivosGuardia >= 0 && data.efectivosGuardia <= 500
+        && (!('patrullasActivas' in data) || (data.patrullasActivas is int && data.patrullasActivas >= 0 && data.patrullasActivas <= 200))
+        && (!('motosActivas' in data) || (data.motosActivas is int && data.motosActivas >= 0 && data.motosActivas <= 300))
+        && (!('procedimientosRealizados' in data) || (data.procedimientosRealizados is int && data.procedimientosRealizados >= 0 && data.procedimientosRealizados <= 10000))
         && data.estadoOperativo in ['operativo', 'alerta', 'reforzado', 'inactivo']
         && isValidTrujilloCoords(data.lat, data.lng)
         && data.notas is string && data.notas.size() <= 400
@@ -1096,7 +1108,7 @@ service cloud.firestore {
                       'codigo', 'nombre', 'modalidad', 'estado',
                       'jefeGrado', 'jefeNombre', 'jefeCedula', 'jefeTelefono',
                       'efectivos', 'vehiculoTipo', 'vehiculoPlaca', 'armamento',
-                      'sector', 'cuadrantePaz', 'destacamento', 'compania', 'puesto',
+                      'sector', 'cuadrantePaz', 'organismo', 'adiDetalle', 'destacamento', 'compania', 'puesto',
                       'lat', 'lng', 'gpsTrail', 'alertaApoyo', 'motivoAlerta', 'notas', 'autorizadaPor', 'updatedAt'
                     ])
                   )
@@ -1176,7 +1188,7 @@ service cloud.firestore {
               // Action 2: Full Incident Edit
               || incoming().diff(existing()).affectedKeys().hasOnly([
                 'titulo', 'tipo', 'severidad', 'modalidad', 'sector', 'municipio', 'parroquia', 'cuadrantePaz',
-                'destacamento', 'compania', 'puesto',
+                'organismo', 'adiDetalle', 'destacamento', 'compania', 'puesto',
                 'descripcion', 'commissionId', 'reportadoPor', 'lat', 'lng', 'estado',
                 'fallecidos', 'lesionados', 'vehiculosInvolucrados',
                 'causaProbable', 'viaAfectada', 'placasInvolucradas',
@@ -1402,9 +1414,11 @@ service cloud.firestore {
                 incoming().nivel != 'comando_zona'
                 && (incoming().nivel == existing().nivel || canEditCatalogs())
                 && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'codigo', 'nombre', 'nivel', 'destacamento', 'compania',
+                  'codigo', 'nombre', 'organismo', 'organismoCategoria', 'adiDetalle',
+                  'nivel', 'destacamento', 'compania',
                   'municipio', 'sector', 'modalidad', 'comandante', 'telefono',
-                  'frecuenciaRadio', 'efectivosGuardia', 'estadoOperativo',
+                  'frecuenciaRadio', 'efectivosGuardia', 'patrullasActivas', 'motosActivas', 'procedimientosRealizados',
+                  'estadoOperativo',
                   'lat', 'lng', 'notas', 'updatedAt'
                 ])
               )

@@ -31,6 +31,12 @@ export const EMERGENCY_CALL_CONTACTS = {
   },
 } as const;
 
+export type OscCategoryId =
+  | 'militar_defensa'
+  | 'policial_investigacion'
+  | 'gestion_riesgo'
+  | 'otros_osc';
+
 export type ZoneUnitLevel =
   | 'comando_zona'
   | 'destacamento'
@@ -44,6 +50,9 @@ export interface ZoneUnit {
   ownerId: string;
   codigo: string;
   nombre: string;
+  organismo?: string;
+  organismoCategoria?: OscCategoryId;
+  adiDetalle?: string;
   nivel: ZoneUnitLevel;
   destacamento: DestacamentoId;
   compania: string;
@@ -54,6 +63,9 @@ export interface ZoneUnit {
   telefono: string;
   frecuenciaRadio: string;
   efectivosGuardia: number;
+  patrullasActivas?: number;
+  motosActivas?: number;
+  procedimientosRealizados?: number;
   estadoOperativo: ZoneUnitStatus;
   lat: number;
   lng: number;
@@ -277,9 +289,9 @@ export function getDestacamentoMeta(
 
 export const ZONE_UNIT_LEVEL_LABELS: Record<ZoneUnitLevel, string> = {
   comando_zona: 'Secretaría de Seguridad Ciudadana (Ente Rector)',
-  destacamento: 'Región Policial / CCP Polifalcón',
-  compania: 'Estación Policial / División',
-  puesto_pac: 'Puesto Policial / PAC',
+  destacamento: 'Comando / Región / CCP / ZODI-ADI',
+  compania: 'Estación / Delegación / División',
+  puesto_pac: 'Puesto Operativo / PAC',
 };
 
 export const ZONE_UNIT_STATUS_LABELS: Record<ZoneUnitStatus, string> = {
@@ -513,6 +525,8 @@ export interface Commission {
   armamento: WeaponAssignment[];
   sector: string;
   cuadrantePaz?: string;
+  organismo?: string;
+  adiDetalle?: string;
   destacamento?: DestacamentoId;
   compania?: string;
   puesto?: string;
@@ -550,6 +564,8 @@ export interface Incident {
   municipio: string;
   parroquia?: string;
   cuadrantePaz?: string;
+  organismo?: string;
+  adiDetalle?: string;
   destacamento?: DestacamentoId;
   compania?: string;
   puesto?: string;

@@ -1,6 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Crosshair, MapPin, Shield, Trash2, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
 import {
+  Building2,
+  Crosshair,
+  MapPin,
+  Save,
+  Shield,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  DESTACAMENTO_META,
+  OPERATIONAL_DESTACAMENTOS,
   PHONE_REGEX,
   TRUJILLO_BOUNDS,
   TRUJILLO_MUNICIPALITIES,
@@ -9,16 +19,25 @@ import {
   getDestacamentoMeta,
   type DestacamentoId,
   type GangOperationMode,
+  type OscCategoryId,
   type ZoneUnit,
   type ZoneUnitLevel,
   type ZoneUnitStatus,
 } from '../types/operations';
-import { getCompaniasForDestacamento } from '../data/czgnb23Structure';
+import {
+  getOscAgencyMeta,
+  resolveZoneUnitOsc,
+} from '../data/oscCatalog';
+import { findTrujilloMunicipalityAtCoords, formatCoords } from '../lib/geo';
 import { GeoCoordInput } from './GeoCoordInput';
+import { OscAgencySelect } from './OscAgencySelect';
 
 export interface ZoneUnitFormValues {
   codigo: string;
   nombre: string;
+  organismo: string;
+  organismoCategoria: OscCategoryId;
+  adiDetalle?: string;
   nivel: ZoneUnitLevel;
   destacamento: DestacamentoId;
   compania: string;
@@ -29,6 +48,9 @@ export interface ZoneUnitFormValues {
   telefono: string;
   frecuenciaRadio: string;
   efectivosGuardia: number;
+  patrullasActivas: number;
+  motosActivas: number;
+  procedimientosRealizados: number;
   estadoOperativo: ZoneUnitStatus;
   lat: number;
   lng: number;
@@ -41,11 +63,15 @@ interface ZoneUnitFormModalProps {
   defaultDestacamento?: DestacamentoId;
   defaultNivel?: ZoneUnitLevel;
   defaultCompania?: string;
+  defaultOrganismo?: string;
+  defaultAdiDetalle?: string;
   defaultCoords?: { lat: number; lng: number } | null;
+  canEditCatalogs: boolean;
+  isCommandAdmin: boolean;
   canDelete?: boolean;
-  canEditCatalogs?: boolean;
-  isCommandAdmin?: boolean;
   allUnits: ZoneUnit[];
+  customOscAgencies?: string[];
+  onRegisterCustomOsc?: (name: string) => void;
   onClose: () => void;
   onStartRelocateOnMap?: (unit: ZoneUnit) => void;
   onRequestDelete?: (unit: ZoneUnit) => void;
@@ -57,129 +83,122 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
   existingUnit,
   defaultDestacamento = 'REG-CENTRAL',
   defaultNivel = 'puesto_pac',
-  defaultCompania,
+  defaultCompania = '',
+  defaultOrganismo,
+  defaultAdiDetalle = '',
   defaultCoords,
+  canEditCatalogs,
+  isCommandAdmin,
   canDelete = false,
-  canEditCatalogs = false,
-  isCommandAdmin = false,
   allUnits,
+  customOscAgencies = [],
+  onRegisterCustomOsc,
   onClose,
   onStartRelocateOnMap,
   onRequestDelete,
   onSubmit,
 }) => {
-  const [codigo, setCodigo] = useState('');
-  const [nombre, setNombre] = useState('');
-  const [nivel, setNivel] = useState<ZoneUnitLevel>('puesto_pac');
-  const [destacamento, setDestacamento] = useState<DestacamentoId>(defaultDestacamento);
-  const [compania, setCompania] = useState('');
-  const [municipio, setMunicipio] = useState('Miranda');
-  const [sector, setSector] = useState('');
-  const [modalidad, setModalidad] = useState<GangOperationMode>('terrestre');
-  const [comandante, setComandante] = useState('');
-  const [telefono, setTelefono] = useState('');
-  const [frecuenciaRadio, setFrecuenciaRadio] = useState('VHF 154.650 MHz');
-  const [efectivosGuardia, setEfectivosGuardia] = useState('12');
-  const [estadoOperativo, setEstadoOperativo] = useState<ZoneUnitStatus>('operativo');
-  const [lat, setLat] = useState('11.4045');
-  const [lng, setLng] = useState('-69.6734');
-  const [notas, setNotas] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const isEditing = Boolean(existingUnit);
+  const initialDest: DestacamentoId =
+    existingUnit?.destacamento ?? defaultDestacamento;
+  const destMeta = getDestacamentoMeta(initialDest);
 
-  const companiaOptions = useMemo(
-    () => getCompaniasForDestacamento(allUnits, destacamento),
-    [allUnits, destacamento]
+  const initialOsc = existingUnit
+    ? resolveZoneUnitOsc(existingUnit).id
+    : defaultOrganismo || 'POLIFALCON';
+
+  const initialCoords = existingUnit
+    ? { lat: existingUnit.lat, lng: existingUnit.lng }
+    : defaultCoords ?? { lat: destMeta.lat, lng: destMeta.lng };
+
+  const detectedMun = findTrujilloMunicipalityAtCoords(
+    initialCoords.lat,
+    initialCoords.lng
   );
 
-  const allUnitsRef = useRef(allUnits);
-  allUnitsRef.current = allUnits;
+  const [organismo, setOrganismo] = useState<string>(initialOsc);
+  const [adiDetalle, setAdiDetalle] = useState<string>(
+    existingUnit?.adiDetalle ?? defaultAdiDetalle ?? ''
+  );
+  const [codigo, setCodigo] = useState(existingUnit?.codigo ?? '');
+  const [nombre, setNombre] = useState(existingUnit?.nombre ?? '');
+  const [nivel, setNivel] = useState<ZoneUnitLevel>(
+    existingUnit?.nivel ?? defaultNivel
+  );
+  const [destacamento, setDestacamento] =
+    useState<DestacamentoId>(initialDest);
+  const [compania, setCompania] = useState(
+    existingUnit?.compania ?? defaultCompania
+  );
+  const [municipio, setMunicipio] = useState(
+    existingUnit?.municipio ?? detectedMun?.nombre ?? destMeta.municipioSede
+  );
+  const [sector, setSector] = useState(existingUnit?.sector ?? '');
+  const [modalidad, setModalidad] = useState<GangOperationMode>(
+    existingUnit?.modalidad ?? 'terrestre'
+  );
+  const [comandante, setComandante] = useState(existingUnit?.comandante ?? '');
+  const [telefono, setTelefono] = useState(existingUnit?.telefono ?? '');
+  const [frecuenciaRadio, setFrecuenciaRadio] = useState(
+    existingUnit?.frecuenciaRadio ?? ''
+  );
+  const [efectivosGuardia, setEfectivosGuardia] = useState(
+    String(existingUnit?.efectivosGuardia ?? 14)
+  );
+  const [patrullasActivas, setPatrullasActivas] = useState(
+    String(existingUnit?.patrullasActivas ?? (defaultNivel === 'puesto_pac' ? 1 : 2))
+  );
+  const [motosActivas, setMotosActivas] = useState(
+    String(existingUnit?.motosActivas ?? (defaultNivel === 'puesto_pac' ? 2 : 4))
+  );
+  const [procedimientosRealizados, setProcedimientosRealizados] = useState(
+    String(existingUnit?.procedimientosRealizados ?? 0)
+  );
+  const [estadoOperativo, setEstadoOperativo] = useState<ZoneUnitStatus>(
+    existingUnit?.estadoOperativo ?? 'operativo'
+  );
+  const [lat, setLat] = useState<number>(initialCoords.lat);
+  const [lng, setLng] = useState<number>(initialCoords.lng);
+  const [notas, setNotas] = useState(existingUnit?.notas ?? '');
+  const [locating, setLocating] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    setError(null);
-    if (existingUnit) {
-      setCodigo(existingUnit.codigo);
-      setNombre(existingUnit.nombre);
-      setNivel(existingUnit.nivel);
-      setDestacamento(existingUnit.destacamento);
-      setCompania(existingUnit.compania);
-      setMunicipio(existingUnit.municipio);
-      setSector(existingUnit.sector);
-      setModalidad(existingUnit.modalidad);
-      setComandante(existingUnit.comandante);
-      setTelefono(existingUnit.telefono);
-      setFrecuenciaRadio(existingUnit.frecuenciaRadio);
-      setEfectivosGuardia(String(existingUnit.efectivosGuardia ?? 0));
-      setEstadoOperativo(existingUnit.estadoOperativo);
-      setLat(String(existingUnit.lat));
-      setLng(String(existingUnit.lng));
-      setNotas(existingUnit.notas);
-    } else {
-      const meta = getDestacamentoMeta(defaultDestacamento);
-      const comps = getCompaniasForDestacamento(allUnitsRef.current, defaultDestacamento);
-      const levelPrefix =
-        defaultNivel === 'compania'
-          ? 'CIA'
-          : defaultNivel === 'destacamento'
-            ? 'DEST'
-            : 'PAC';
-      setCodigo(`${meta.prefijoComision}-${levelPrefix}-`);
-      setNombre('');
-      setNivel(defaultNivel);
-      setDestacamento(defaultDestacamento);
-      setCompania(
-        defaultCompania !== undefined
-          ? defaultCompania
-          : defaultNivel === 'compania'
-            ? ''
-            : comps[0] || ''
-      );
-      setMunicipio(meta.municipioSede);
-      setSector('');
-      setModalidad('terrestre');
-      setComandante('');
-      setTelefono('');
-      setFrecuenciaRadio(
-        defaultDestacamento === 'REG-PARAGUANA'
-          ? 'UHF 456.230 MHz'
-          : defaultDestacamento === 'REG-COSTA'
-            ? 'VHF 154.825 MHz'
-            : defaultDestacamento === 'VIAL-FALCON'
-              ? 'VHF 154.775 MHz'
-              : 'VHF 154.650 MHz'
-      );
-      setEfectivosGuardia(defaultNivel === 'compania' ? '28' : '10');
-      setEstadoOperativo('operativo');
-      setLat((defaultCoords?.lat ?? meta.lat).toFixed(6));
-      setLng((defaultCoords?.lng ?? meta.lng).toFixed(6));
-      setNotas('');
+  const companiaSuggestions = useMemo(() => {
+    const set = new Set<string>();
+    for (const u of allUnits) {
+      if (u.destacamento === destacamento && u.compania) {
+        set.add(u.compania);
+      }
     }
-  }, [
-    open,
-    existingUnit?.id,
-    defaultDestacamento,
-    defaultNivel,
-    defaultCompania,
-    defaultCoords?.lat,
-    defaultCoords?.lng,
-  ]);
+    return Array.from(set);
+  }, [allUnits, destacamento]);
 
   if (!open) return null;
 
-  const handleCaptureGps = () => {
+  const isComandoZonaLocked =
+    existingUnit?.nivel === 'comando_zona' && !isCommandAdmin;
+
+  const handleUseMyGps = () => {
     if (!navigator.geolocation) {
-      setError('El navegador no soporta geolocalización GPS.');
+      setError('Este navegador no soporta geolocalización GPS.');
       return;
     }
+    setLocating(true);
+    setError(null);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setLat(pos.coords.latitude.toFixed(6));
-        setLng(pos.coords.longitude.toFixed(6));
-        setError(null);
+        const nextLat = Number(pos.coords.latitude.toFixed(6));
+        const nextLng = Number(pos.coords.longitude.toFixed(6));
+        setLat(nextLat);
+        setLng(nextLng);
+        const m = findTrujilloMunicipalityAtCoords(nextLat, nextLng);
+        if (m) setMunicipio(m.nombre);
+        setLocating(false);
       },
       () => {
-        setError('No se pudo obtener la posición GPS. Verifique permisos.');
+        setError('No se pudo obtener tu ubicación GPS actual.');
+        setLocating(false);
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );
@@ -189,67 +208,84 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
     e.preventDefault();
     setError(null);
 
-    const parsedLat = Number(lat);
-    const parsedLng = Number(lng);
-    const parsedGuard = Math.round(Number(efectivosGuardia));
+    const cleanOsc = organismo.trim().slice(0, 80);
+    if (cleanOsc.length < 2) {
+      setError('Debes seleccionar el Órgano de Seguridad Ciudadana (OSC) o unidad articulada.');
+      return;
+    }
 
-    if (codigo.trim().length < 2 || codigo.trim().length > 32) {
-      setError('El código debe tener entre 2 y 32 caracteres.');
+    const cleanAdi = cleanOsc === 'ADI' ? adiDetalle.trim().slice(0, 100) : '';
+    if (cleanOsc === 'ADI' && cleanAdi.length < 3) {
+      setError('Especifica cuál Área de Defensa Integral (ej. ADI 121 Manaure, ADI 122 Paraguaná).');
       return;
     }
-    if (nombre.trim().length < 2 || nombre.trim().length > 120) {
-      setError('El nombre de la unidad/puesto debe tener entre 2 y 120 caracteres.');
+
+    const oscMeta = getOscAgencyMeta(cleanOsc);
+    const cleanCodigo = codigo.trim().toUpperCase().slice(0, 32);
+    const cleanNombre = nombre.trim().slice(0, 120);
+    const cleanSector = sector.trim().slice(0, 100);
+    const cleanPhone = telefono.trim().slice(0, 24);
+    const cleanEff = Math.max(0, Math.min(500, Math.floor(Number(efectivosGuardia) || 0)));
+    const cleanPatrullas = Math.max(0, Math.min(200, Math.floor(Number(patrullasActivas) || 0)));
+    const cleanMotos = Math.max(0, Math.min(300, Math.floor(Number(motosActivas) || 0)));
+    const cleanProcedimientos = Math.max(
+      0,
+      Math.min(10000, Math.floor(Number(procedimientosRealizados) || 0))
+    );
+
+    if (cleanCodigo.length < 2) {
+      setError('El código debe tener al menos 2 caracteres (ej. ZODI-12, ADI-121, CONAS-13, EP-CORO).');
       return;
     }
-    if (sector.trim().length < 2 || sector.trim().length > 100) {
-      setError('Indique el sector o ubicación exacta (2 a 100 caracteres).');
+    if (cleanNombre.length < 2) {
+      setError('Indica el nombre oficial de la unidad o despliegue OSC.');
       return;
     }
-    if (telefono.trim() && !PHONE_REGEX.test(telefono.trim())) {
-      setError('Formato de teléfono inválido (ej: +58 268-2510911 o 0414-6800000).');
+    if (cleanSector.length < 2) {
+      setError('Indica el sector, dirección o ubicación de la unidad.');
       return;
     }
-    if (!Number.isFinite(parsedGuard) || parsedGuard < 0 || parsedGuard > 500) {
-      setError('Efectivos de guardia debe estar entre 0 y 500.');
+    if (cleanPhone && !PHONE_REGEX.test(cleanPhone)) {
+      setError('El teléfono debe contener solo números, espacios, guiones o prefijo + (7 a 20 caracteres).');
       return;
     }
     if (
-      !Number.isFinite(parsedLat) ||
-      !Number.isFinite(parsedLng) ||
-      parsedLat < TRUJILLO_BOUNDS.minLat ||
-      parsedLat > TRUJILLO_BOUNDS.maxLat ||
-      parsedLng < TRUJILLO_BOUNDS.minLng ||
-      parsedLng > TRUJILLO_BOUNDS.maxLng
+      lat < TRUJILLO_BOUNDS.minLat ||
+      lat > TRUJILLO_BOUNDS.maxLat ||
+      lng < TRUJILLO_BOUNDS.minLng ||
+      lng > TRUJILLO_BOUNDS.maxLng
     ) {
       setError(
-        `Coordenadas fuera del Estado Falcón (Lat ${TRUJILLO_BOUNDS.minLat}..${TRUJILLO_BOUNDS.maxLat}, Lng ${TRUJILLO_BOUNDS.minLng}..${TRUJILLO_BOUNDS.maxLng}).`
+        `Las coordenadas (${formatCoords(lat, lng)}) están fuera del Estado Falcón.`
       );
       return;
     }
 
-    setSaving(true);
+    setSubmitting(true);
     try {
-      const normalizedCompania =
-        nivel === 'compania' && !compania.trim()
-          ? nombre.trim()
-          : compania.trim();
       await onSubmit(
         {
-          codigo: codigo.trim().toUpperCase().slice(0, 32),
-          nombre: nombre.trim().slice(0, 120),
+          codigo: cleanCodigo,
+          nombre: cleanNombre,
+          organismo: oscMeta.id,
+          organismoCategoria: oscMeta.category,
+          ...(cleanAdi ? { adiDetalle: cleanAdi } : {}),
           nivel,
           destacamento,
-          compania: normalizedCompania.slice(0, 100),
+          compania: compania.trim().slice(0, 100),
           municipio: municipio.trim().slice(0, 80),
-          sector: sector.trim().slice(0, 100),
+          sector: cleanSector,
           modalidad,
           comandante: comandante.trim().slice(0, 100),
-          telefono: telefono.trim().slice(0, 24),
+          telefono: cleanPhone,
           frecuenciaRadio: frecuenciaRadio.trim().slice(0, 40),
-          efectivosGuardia: parsedGuard,
+          efectivosGuardia: cleanEff,
+          patrullasActivas: cleanPatrullas,
+          motosActivas: cleanMotos,
+          procedimientosRealizados: cleanProcedimientos,
           estadoOperativo,
-          lat: parsedLat,
-          lng: parsedLng,
+          lat: Number(lat.toFixed(6)),
+          lng: Number(lng.toFixed(6)),
           notas: notas.trim().slice(0, 400),
         },
         existingUnit?.id
@@ -257,366 +293,448 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
       onClose();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'No se pudo guardar la unidad. Intente de nuevo.'
+        err instanceof Error ? err.message : 'No se pudo guardar la unidad OSC.'
       );
     } finally {
-      setSaving(false);
+      setSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-      <div className="w-full max-w-2xl bg-[#111822] border border-slate-700 rounded-lg shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
-        <div className="px-4 py-3 bg-[#151F2D] border-b border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Shield className="w-4 h-4 text-emerald-400" />
-            <h3 className="text-sm font-bold text-white uppercase tracking-wide">
-              {existingUnit
-                ? `Editar Unidad — ${existingUnit.codigo}`
-                : 'Registrar Estación / Puesto / PAC en SSC Falcón'}
-            </h3>
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+      <div className="w-full max-w-2xl bg-[#111822] border border-slate-700 rounded-xl shadow-2xl my-auto max-h-[92vh] flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="px-5 py-4 bg-[#0D141F] border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-[#0F295C] border border-sky-400/60 flex items-center justify-center shrink-0">
+              <Building2 className="w-5 h-5 text-sky-200" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-display text-xl font-bold text-white truncate">
+                {isEditing
+                  ? `Editar Unidad OSC — ${existingUnit?.codigo}`
+                  : 'Registrar Unidad / Despliegue OSC'}
+              </h2>
+              <p className="text-[11px] text-slate-400 truncate">
+                Secretaría de Seguridad Ciudadana (Ente Rector) · Articulación ZODI Falcón, ADI y Órganos de Seguridad Ciudadana
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 text-slate-400 hover:text-white rounded cursor-pointer"
+            className="text-slate-400 hover:text-white p-1.5 cursor-pointer shrink-0"
+            aria-label="Cerrar formulario"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 overflow-y-auto space-y-3.5 text-xs">
+        <form onSubmit={handleSubmit} className="overflow-y-auto p-5 space-y-4">
           {error && (
-            <div className="p-2.5 bg-red-950/70 border border-red-500/70 rounded text-red-200 font-medium">
+            <div className="p-3 rounded-md bg-red-950/70 border border-red-500/45 text-xs text-red-200">
               {error}
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                Región / Dirección Polifalcón *
+          {/* 1. Mandatory Grouped OSC Selector */}
+          <div className="rounded-lg bg-[#0D141F] border border-sky-500/35 p-3.5 space-y-3">
+            <OscAgencySelect
+              label="Organismo / OSC / Unidad Articulada (ZODI / ADI / Policial / Riesgo) *"
+              value={organismo}
+              adiDetalle={adiDetalle}
+              customAgencies={customOscAgencies}
+              includeRectorOption={isCommandAdmin || existingUnit?.nivel === 'comando_zona'}
+              onChange={(nextOrg, nextAdi) => {
+                setOrganismo(nextOrg);
+                setAdiDetalle(nextAdi);
+              }}
+              onRegisterCustomAgency={onRegisterCustomOsc}
+            />
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <div className="sm:col-span-4">
+                <label className="block text-[11px] text-slate-300 font-semibold mb-1">
+                  Código Operativo *
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={32}
+                  placeholder="Ej. ADI-121, CONAS-13, EP-CORO"
+                  value={codigo}
+                  onChange={(e) => setCodigo(e.target.value)}
+                  className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs font-mono-tabular uppercase text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="sm:col-span-8">
+                <label className="block text-[11px] text-slate-300 font-semibold mb-1">
+                  Nombre Oficial de la Unidad / Despliegue *
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={120}
+                  placeholder="Ej. ADI 122 Paraguaná / Estación Policial Coro / Base PC Tucacas"
+                  value={nombre}
+                  onChange={(e) => setNombre(e.target.value)}
+                  className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 2. Jerarquía y Eje Territorial SSC Falcón */}
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="sm:col-span-5">
+              <label className="block text-[11px] text-slate-300 font-semibold mb-1">
+                Eje Territorial / Dirección Operativa (SSC Falcón) *
               </label>
               <select
                 value={destacamento}
+                disabled={isComandoZonaLocked}
                 onChange={(e) => {
                   const next = e.target.value as DestacamentoId;
                   setDestacamento(next);
-                  const comps = getCompaniasForDestacamento(allUnits, next);
-                  if (comps.length > 0 && !existingUnit) {
-                    setCompania(comps[0]);
+                  const meta = getDestacamentoMeta(next);
+                  if (!isEditing) {
+                    setMunicipio(meta.municipioSede);
+                    setLat(meta.lat);
+                    setLng(meta.lng);
                   }
                 }}
-                className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white focus:outline-none focus:border-emerald-500"
+                className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-2.5 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 disabled:opacity-60"
               >
-                <option value="REG-CENTRAL">Eje Central (Coro / Miranda)</option>
-                <option value="REG-PARAGUANA">Eje Península (Punto Fijo / Carirubana)</option>
-                <option value="REG-COSTA">Eje Oriental (Tucacas / Silva)</option>
-                <option value="REG-OCCIDENTE">Eje Occidental (Dabajuro / Mauroa)</option>
-                <option value="REG-SIERRA">Eje La Sierra (Churuguara / Federación)</option>
-                <option value="VIAL-FALCON">Patrullaje Vial Falcón (Troncales T003/T004)</option>
-                <option value="SSC-FALCON">SSC Falcón (Ente Rector)</option>
+                <option value="SSC-FALCON">
+                  {DESTACAMENTO_META['SSC-FALCON'].shortLabel} (Ente Rector)
+                </option>
+                {OPERATIONAL_DESTACAMENTOS.map((d) => (
+                  <option key={d} value={d}>
+                    {DESTACAMENTO_META[d].shortLabel} — {DESTACAMENTO_META[d].municipioSede}
+                  </option>
+                ))}
               </select>
             </div>
 
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+            <div className="sm:col-span-4">
+              <label className="block text-[11px] text-slate-300 font-semibold mb-1">
                 Nivel Orgánico *
               </label>
               <select
                 value={nivel}
-                disabled={existingUnit?.nivel === 'comando_zona' && !isCommandAdmin}
+                disabled={isComandoZonaLocked || (isEditing && !canEditCatalogs)}
                 onChange={(e) => setNivel(e.target.value as ZoneUnitLevel)}
-                className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white disabled:opacity-60 focus:outline-none focus:border-emerald-500"
+                className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-2.5 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 disabled:opacity-60"
               >
-                {Object.entries(ZONE_UNIT_LEVEL_LABELS)
-                  .filter(([k]) => {
-                    if (k === 'comando_zona') {
-                      return isCommandAdmin || existingUnit?.nivel === 'comando_zona';
-                    }
-                    if (k === 'destacamento') {
-                      return canEditCatalogs || existingUnit?.nivel === 'destacamento';
-                    }
-                    return true;
-                  })
-                  .map(([k, label]) => (
-                    <option key={k} value={k}>
-                      {label}
-                    </option>
-                  ))}
+                {isCommandAdmin && (
+                  <option value="comando_zona">
+                    {ZONE_UNIT_LEVEL_LABELS.comando_zona}
+                  </option>
+                )}
+                {(canEditCatalogs || existingUnit?.nivel === 'destacamento') && (
+                  <option value="destacamento">
+                    {ZONE_UNIT_LEVEL_LABELS.destacamento}
+                  </option>
+                )}
+                <option value="compania">{ZONE_UNIT_LEVEL_LABELS.compania}</option>
+                <option value="puesto_pac">{ZONE_UNIT_LEVEL_LABELS.puesto_pac}</option>
               </select>
             </div>
 
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                Código Táctico *
+            <div className="sm:col-span-3">
+              <label className="block text-[11px] text-slate-300 font-semibold mb-1">
+                Estado Operativo
+              </label>
+              <select
+                value={estadoOperativo}
+                onChange={(e) => setEstadoOperativo(e.target.value as ZoneUnitStatus)}
+                className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-2.5 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+              >
+                {(Object.keys(ZONE_UNIT_STATUS_LABELS) as ZoneUnitStatus[]).map((st) => (
+                  <option key={st} value={st}>
+                    {ZONE_UNIT_STATUS_LABELS[st]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* 3. Métricas de Despliegue Operativo (Efectivos, Patrullas, Motos, Procedimientos) */}
+          <div className="rounded-lg bg-[#0D141F] border border-emerald-500/30 p-3.5 space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+              <Shield className="w-3.5 h-3.5" />
+              Capacidad y Despliegue Operativo (KPIs Consolidados OSC)
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">
+                  Efectivos / Funcionarios *
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  required
+                  value={efectivosGuardia}
+                  onChange={(e) => setEfectivosGuardia(e.target.value)}
+                  className="w-full bg-[#0B1117] border border-emerald-700/60 rounded-md px-2.5 py-2 text-xs font-mono-tabular text-emerald-200 focus:outline-none focus:border-emerald-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">
+                  Patrullas / Unidades Activas
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={200}
+                  value={patrullasActivas}
+                  onChange={(e) => setPatrullasActivas(e.target.value)}
+                  className="w-full bg-[#0B1117] border border-sky-700/60 rounded-md px-2.5 py-2 text-xs font-mono-tabular text-sky-200 focus:outline-none focus:border-sky-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">
+                  Motos Desplegadas
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={300}
+                  value={motosActivas}
+                  onChange={(e) => setMotosActivas(e.target.value)}
+                  className="w-full bg-[#0B1117] border border-amber-700/60 rounded-md px-2.5 py-2 text-xs font-mono-tabular text-amber-200 focus:outline-none focus:border-amber-400"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">
+                  Procedimientos Realizados
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={10000}
+                  value={procedimientosRealizados}
+                  onChange={(e) => setProcedimientosRealizados(e.target.value)}
+                  className="w-full bg-[#0B1117] border border-violet-700/60 rounded-md px-2.5 py-2 text-xs font-mono-tabular text-violet-200 focus:outline-none focus:border-violet-400"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 4. Ubicación, Adscripción y Mando */}
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="sm:col-span-4">
+              <label className="block text-[11px] text-slate-300 mb-1">Municipio *</label>
+              <select
+                value={municipio}
+                onChange={(e) => setMunicipio(e.target.value)}
+                className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-2.5 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+              >
+                {TRUJILLO_MUNICIPALITIES.map((mun) => (
+                  <option key={mun} value={mun}>
+                    {mun}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="sm:col-span-5">
+              <label className="block text-[11px] text-slate-300 mb-1">
+                Sector / Dirección Exacta *
               </label>
               <input
                 type="text"
-                value={codigo}
-                onChange={(e) => setCodigo(e.target.value)}
-                maxLength={32}
                 required
-                placeholder="Ej. CENT-PAC-CORO"
-                className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white font-mono-tabular uppercase focus:outline-none focus:border-emerald-500"
+                minLength={2}
+                maxLength={100}
+                placeholder="Ej. Av. Independencia / Troncal 003"
+                value={sector}
+                onChange={(e) => setSector(e.target.value)}
+                className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div className="sm:col-span-3">
+              <label className="block text-[11px] text-slate-300 mb-1">Modalidad</label>
+              <select
+                value={modalidad}
+                onChange={(e) => setModalidad(e.target.value as GangOperationMode)}
+                className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-2.5 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+              >
+                <option value="terrestre">Terrestre</option>
+                <option value="lacustre">Marítimo / Costero</option>
+                <option value="mixta">Mixta</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="sm:col-span-6">
+              <label className="block text-[11px] text-slate-300 mb-1">
+                Dependencia / Estación / Agrupación
+              </label>
+              <input
+                type="text"
+                list="osc-compania-suggestions"
+                maxLength={100}
+                placeholder="Ej. Plana Mayor / Delegación / Base Operativa"
+                value={compania}
+                onChange={(e) => setCompania(e.target.value)}
+                className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+              />
+              <datalist id="osc-compania-suggestions">
+                {companiaSuggestions.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </div>
+            <div className="sm:col-span-6">
+              <label className="block text-[11px] text-slate-300 mb-1">
+                Comandante / Jefe de Unidad
+              </label>
+              <input
+                type="text"
+                maxLength={100}
+                placeholder="Grado y Nombre / Cargo"
+                value={comandante}
+                onChange={(e) => setComandante(e.target.value)}
+                className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                Nombre de la Unidad / Estación / PAC *
+              <label className="block text-[11px] text-slate-300 mb-1">
+                Teléfono de Contacto / Guardia
               </label>
               <input
-                type="text"
-                value={nombre}
-                onChange={(e) => setNombre(e.target.value)}
-                maxLength={120}
-                required
-                placeholder="Ej. PAC Los Médanos / Estación Policial Punto Fijo"
-                className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white focus:outline-none focus:border-emerald-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                Estación / CCP de Adscripción
-              </label>
-              <input
-                type="text"
-                list="ssc-falcon-companias-list"
-                value={compania}
-                onChange={(e) => setCompania(e.target.value)}
-                maxLength={100}
-                placeholder="Ej. Estación Policial Coro"
-                className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white focus:outline-none focus:border-emerald-500"
-              />
-              <datalist id="ssc-falcon-companias-list">
-                {companiaOptions.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                Municipio *
-              </label>
-              <select
-                value={municipio}
-                onChange={(e) => setMunicipio(e.target.value)}
-                className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white focus:outline-none focus:border-emerald-500"
-              >
-                {TRUJILLO_MUNICIPALITIES.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                Modalidad *
-              </label>
-              <select
-                value={modalidad}
-                onChange={(e) => setModalidad(e.target.value as GangOperationMode)}
-                className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white focus:outline-none focus:border-emerald-500"
-              >
-                <option value="terrestre">Terrestre</option>
-                <option value="lacustre">Marítimo / Costero</option>
-                <option value="mixta">Mixta (Terrestre / Marítimo)</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                Estado Operativo *
-              </label>
-              <select
-                value={estadoOperativo}
-                onChange={(e) => setEstadoOperativo(e.target.value as ZoneUnitStatus)}
-                className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white focus:outline-none focus:border-emerald-500"
-              >
-                {Object.entries(ZONE_UNIT_STATUS_LABELS).map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-              Sector / Dirección Operativa *
-            </label>
-            <input
-              type="text"
-              value={sector}
-              onChange={(e) => setSector(e.target.value)}
-              maxLength={100}
-              required
-              placeholder="Ej. Distribuidor Los Médanos — Troncal 004"
-              className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white focus:outline-none focus:border-emerald-500"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <div className="sm:col-span-2">
-              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                Director / Jefe de Estación o Puesto
-              </label>
-              <input
-                type="text"
-                value={comandante}
-                onChange={(e) => setComandante(e.target.value)}
-                maxLength={100}
-                placeholder="Ej. Com. Jefe Juan Pérez"
-                className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white focus:outline-none focus:border-emerald-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                Teléfono Comando
-              </label>
-              <input
-                type="text"
+                type="tel"
+                maxLength={24}
+                placeholder="+58 268-2514410"
                 value={telefono}
                 onChange={(e) => setTelefono(e.target.value)}
-                maxLength={24}
-                placeholder="+58 268-0000000"
-                className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white focus:outline-none focus:border-emerald-500"
+                className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs font-mono-tabular text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
-
             <div>
-              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                Efectivos Guardia
+              <label className="block text-[11px] text-slate-300 mb-1">
+                Frecuencia de Radio / Canal
               </label>
               <input
-                type="number"
-                min={0}
-                max={500}
-                value={efectivosGuardia}
-                onChange={(e) => setEfectivosGuardia(e.target.value)}
-                className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white font-mono-tabular focus:outline-none focus:border-emerald-500"
+                type="text"
+                maxLength={40}
+                placeholder="Ej. VHF 154.650 MHz"
+                value={frecuenciaRadio}
+                onChange={(e) => setFrecuenciaRadio(e.target.value)}
+                className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs font-mono-tabular text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
           </div>
 
-          <div className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                  Frecuencia Radio
-                </label>
-                <input
-                  type="text"
-                  value={frecuenciaRadio}
-                  onChange={(e) => setFrecuenciaRadio(e.target.value)}
-                  maxLength={40}
-                  placeholder="VHF 154.650 MHz"
-                  className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white font-mono-tabular focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-              <div className="flex justify-end">
+          {/* 5. Coordenadas Geográficas */}
+          <div className="rounded-lg bg-[#0D141F] border border-slate-800 p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-sky-400" />
+                Georreferenciación en el Estado Falcón
+              </span>
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleCaptureGps}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-600 rounded text-xs font-semibold cursor-pointer"
-                  title="Usar mi GPS actual"
+                  disabled={locating}
+                  onClick={handleUseMyGps}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-600/50 text-emerald-200 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
                 >
-                  <Crosshair className="w-4 h-4" />
-                  <span>Usar mi GPS actual</span>
+                  <Crosshair className="w-3 h-3" />
+                  {locating ? 'Obteniendo GPS...' : 'Usar Mi GPS'}
                 </button>
+                {existingUnit && onStartRelocateOnMap && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onStartRelocateOnMap(existingUnit);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-indigo-950/80 hover:bg-indigo-900 border border-indigo-500/50 text-indigo-200 text-[11px] font-semibold cursor-pointer"
+                  >
+                    <MapPin className="w-3 h-3" />
+                    Reubicar en Mapa
+                  </button>
+                )}
               </div>
             </div>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <GeoCoordInput
                 axis="lat"
-                label="Latitud Geográfica (Falcón) *"
-                value={Number.isFinite(Number(lat)) ? Number(lat) : 11.4045}
-                onChange={(next) => setLat(next.toFixed(6))}
+                label="Latitud Geográfica"
+                value={lat}
+                onChange={setLat}
+                compact
               />
               <GeoCoordInput
                 axis="lng"
-                label="Longitud Geográfica (Falcón) *"
-                value={Number.isFinite(Number(lng)) ? Number(lng) : -69.6734}
-                onChange={(next) => setLng(next.toFixed(6))}
+                label="Longitud Geográfica"
+                value={lng}
+                onChange={setLng}
+                compact
               />
             </div>
           </div>
 
+          {/* 6. Notas */}
           <div>
-            <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+            <label className="block text-[11px] text-slate-300 mb-1">
               Misión / Observaciones Operativas
             </label>
             <textarea
               rows={2}
+              maxLength={400}
+              placeholder="Jurisdicción, cobertura de Cuadrantes de Paz, despliegue conjunto ZODI / ADI / OSC..."
               value={notas}
               onChange={(e) => setNotas(e.target.value)}
-              maxLength={400}
-              placeholder="Jurisdicción, puntos de control vial, patrullaje costero o instalaciones estratégicas bajo resguardo..."
-              className="w-full px-2.5 py-2 bg-[#0B1117] border border-slate-700 rounded text-white focus:outline-none focus:border-emerald-500"
+              className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
-            <div className="flex items-center gap-1.5">
-              {existingUnit && onStartRelocateOnMap && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onStartRelocateOnMap(existingUnit);
-                  }}
-                  className="px-3 py-2 text-xs font-semibold text-sky-200 hover:text-white bg-sky-900/70 hover:bg-sky-800 border border-sky-600/60 rounded inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <MapPin className="w-3.5 h-3.5" />
-                  Reubicar en Mapa
-                </button>
-              )}
-              {existingUnit && canDelete && onRequestDelete && existingUnit.nivel !== 'comando_zona' && (
+          {/* Footer Buttons */}
+          <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-800">
+            <div>
+              {canDelete && existingUnit && onRequestDelete && (
                 <button
                   type="button"
                   onClick={() => {
                     onClose();
                     onRequestDelete(existingUnit);
                   }}
-                  className="px-3 py-2 text-xs font-semibold text-red-200 hover:text-white bg-red-950/70 hover:bg-red-800 border border-red-600/60 rounded inline-flex items-center gap-1.5 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-red-950/80 hover:bg-red-900 border border-red-500/50 text-red-200 text-xs font-semibold cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Eliminar
                 </button>
               )}
             </div>
-            <div className="flex items-center gap-2 ml-auto">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-3.5 py-2 text-xs font-semibold text-slate-300 hover:text-white bg-slate-800 rounded cursor-pointer"
+                className="px-4 py-2 rounded-md bg-[#192332] hover:bg-[#233145] text-slate-300 text-xs font-semibold cursor-pointer"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
-                disabled={saving}
-                className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 rounded cursor-pointer"
+                disabled={submitting}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
               >
-                {saving
+                <Save className="w-3.5 h-3.5" />
+                {submitting
                   ? 'Guardando...'
-                  : existingUnit
+                  : isEditing
                     ? 'Guardar Cambios'
-                    : nivel === 'compania'
-                      ? 'Crear Estación / CCP'
-                      : 'Crear Puesto / PAC'}
+                    : 'Registrar Unidad OSC'}
               </button>
             </div>
           </div>

@@ -28,6 +28,8 @@ import {
 } from '../data/czgnb23Structure';
 import { GeoCoordInput } from './GeoCoordInput';
 import { DroneIcon } from './DroneIcon';
+import { OscAgencySelect } from './OscAgencySelect';
+import { resolveZoneUnitOsc } from '../data/oscCatalog';
 
 export type CommissionFormPayload = Omit<
   Commission,
@@ -52,6 +54,8 @@ interface CommissionFormModalProps {
   existingCommissions?: Commission[];
   defaultDestacamento?: DestacamentoId;
   defaultAuthorizer?: string;
+  customOscAgencies?: string[];
+  onRegisterCustomOsc?: (name: string) => void;
   nextCode: string;
   onClose: () => void;
   onSave: (payload: CommissionFormPayload, existingId?: string) => Promise<void>;
@@ -65,6 +69,8 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
   existingCommissions = [],
   defaultDestacamento = 'REG-CENTRAL',
   defaultAuthorizer = '',
+  customOscAgencies = [],
+  onRegisterCustomOsc,
   nextCode,
   onClose,
   onSave,
@@ -74,7 +80,14 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
   const initialModalidad: OperationMode =
     initial?.modalidad ??
     (prefillUnit?.modalidad === 'lacustre' ? 'lacustre' : 'terrestre');
+  const initialOrganismo: string =
+    initial?.organismo ??
+    (prefillUnit ? resolveZoneUnitOsc(prefillUnit).id : 'POLIFALCON');
 
+  const [organismo, setOrganismo] = useState<string>(initialOrganismo);
+  const [adiDetalle, setAdiDetalle] = useState<string>(
+    initial?.adiDetalle ?? prefillUnit?.adiDetalle ?? ''
+  );
   const [destacamento, setDestacamento] = useState<DestacamentoId>(initialDest);
   const [compania, setCompania] = useState(
     initial?.compania ?? prefillUnit?.compania ?? ''
@@ -466,6 +479,17 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
 
     const coords = clampTrujilloCoords(parsedLat, parsedLng);
 
+    const cleanOrganismo = organismo.trim().slice(0, 80);
+    if (cleanOrganismo.length < 2) {
+      setError('Debes seleccionar el Órgano de Seguridad Ciudadana (OSC) o unidad articulada responsable.');
+      return;
+    }
+    const cleanAdiDetalle = cleanOrganismo === 'ADI' ? adiDetalle.trim().slice(0, 100) : '';
+    if (cleanOrganismo === 'ADI' && cleanAdiDetalle.length < 3) {
+      setError('Especifica cuál ADI corresponde a esta comisión (ej. ADI 121 Manaure, ADI 122 Paraguaná).');
+      return;
+    }
+
     const payload: CommissionFormPayload = {
       codigo: cleanCodigo,
       nombre: cleanNombre,
@@ -481,6 +505,8 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
       armamento: cleanArmamento,
       sector: cleanSector,
       cuadrantePaz: cuadrantePaz.trim().slice(0, 40),
+      organismo: cleanOrganismo,
+      ...(cleanAdiDetalle ? { adiDetalle: cleanAdiDetalle } : {}),
       destacamento,
       compania: compania.trim().slice(0, 100),
       puesto: puesto.trim().slice(0, 100),
@@ -512,7 +538,7 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
               {initial ? `Editar Comisión ${initial.codigo}` : 'Desplegar Nueva Comisión'}
             </h2>
             <p className="text-xs text-slate-400">
-              Secretaría de Seguridad Ciudadana (SSC Falcón) · Polifalcón · Regiones Central, Paraguaná, Costa Oriental, Sierra, Occidente y Patrullaje Vial
+              Secretaría de Seguridad Ciudadana (SSC Falcón) · Órganos de Seguridad Ciudadana (OSC) · Articulación ZODI / ADI / Polifalcón
             </p>
           </div>
           <button
@@ -532,15 +558,28 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
             </div>
           )}
 
-          {/* 1. Datos de Operación, Adscripción Polifalcón / SSC Falcón y Modalidad */}
+          {/* 1. Datos de Operación, Organismo OSC / ZODI-ADI y Modalidad */}
           <section className="space-y-3">
             <h3 className="font-display text-lg font-bold text-slate-100 border-b border-slate-800 pb-1.5">
-              1. Adscripción Orgánica Polifalcón / SSC Falcón, Identificación y Modalidad
+              1. Organismo OSC / Unidad Articulada, Eje Territorial y Modalidad
             </h3>
+            <div className="bg-[#0D141F] border border-sky-500/35 rounded-md p-3">
+              <OscAgencySelect
+                label="Organismo / OSC / Unidad Articulada Responsable *"
+                value={organismo}
+                adiDetalle={adiDetalle}
+                customAgencies={customOscAgencies}
+                onChange={(nextOrg, nextAdi) => {
+                  setOrganismo(nextOrg);
+                  setAdiDetalle(nextAdi);
+                }}
+                onRegisterCustomAgency={onRegisterCustomOsc}
+              />
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 bg-[#0D141F] border border-slate-800/90 rounded-md p-3">
               <div className="sm:col-span-4">
                 <label className="block text-xs text-emerald-300 font-semibold mb-1">
-                  Eje / Dirección (Polifalcón)
+                  Eje Territorial / Dirección (SSC Falcón)
                 </label>
                 <select
                   value={destacamento}

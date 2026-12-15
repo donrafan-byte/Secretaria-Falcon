@@ -657,7 +657,7 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
             <div>
               <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
                 <BarChart3 className="w-4 h-4 text-emerald-400" />
-                Despliegue Operativo por Eje Polifalcón
+                Despliegue Operativo OSC por Eje Territorial
               </h2>
               <p className="text-[11px] text-slate-400">
                 Comisiones activas, cerradas y efectivos desplegados actualmente

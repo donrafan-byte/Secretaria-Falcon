@@ -71,6 +71,7 @@ import {
 } from '../lib/geo';
 import { GeoCoordInput } from './GeoCoordInput';
 import { GeoPhotoPicker } from './GeoPhotoPicker';
+import { OscAgencySelect } from './OscAgencySelect';
 
 export type IncidentFormPayload = Omit<
   Incident,
@@ -87,6 +88,8 @@ interface IncidentFormModalProps {
   defaultCuadrantePaz?: string;
   defaultMunicipio?: string;
   defaultSector?: string;
+  customOscAgencies?: string[];
+  onRegisterCustomOsc?: (name: string) => void;
   onStartRelocateOnMap?: (incident: Incident) => void;
   onClose: () => void;
   onSave: (payload: IncidentFormPayload, existingIncident?: Incident | null) => Promise<void>;
@@ -171,6 +174,8 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
   defaultCuadrantePaz,
   defaultMunicipio,
   defaultSector,
+  customOscAgencies = [],
+  onRegisterCustomOsc,
   onStartRelocateOnMap,
   onClose,
   onSave,
@@ -230,6 +235,16 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
   const [parroquia, setParroquia] = useState(existingIncident?.parroquia ?? '');
   const [commissionId, setCommissionId] = useState(
     existingIncident?.commissionId ?? defaultCommissionId
+  );
+  const [organismo, setOrganismo] = useState<string>(
+    existingIncident?.organismo ??
+      commissions.find((c) => c.id === defaultCommissionId)?.organismo ??
+      'POLIFALCON'
+  );
+  const [adiDetalle, setAdiDetalle] = useState<string>(
+    existingIncident?.adiDetalle ??
+      commissions.find((c) => c.id === defaultCommissionId)?.adiDetalle ??
+      ''
   );
   const [reportadoPor, setReportadoPor] = useState(
     existingIncident?.reportadoPor ??
@@ -561,6 +576,17 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
       Math.min(500, Math.floor(Number(detenidosCount) || 0))
     );
 
+    const cleanOrganismo = organismo.trim().slice(0, 80);
+    if (cleanOrganismo.length < 2) {
+      setError('Selecciona el Órgano de Seguridad Ciudadana (OSC) o unidad que reporta/atiende.');
+      return;
+    }
+    const cleanAdiDetalle = cleanOrganismo === 'ADI' ? adiDetalle.trim().slice(0, 100) : '';
+    if (cleanOrganismo === 'ADI' && cleanAdiDetalle.length < 3) {
+      setError('Especifica cuál ADI corresponde al reporte (ej. ADI 121 Manaure, ADI 122 Paraguaná).');
+      return;
+    }
+
     const payload: IncidentFormPayload = {
       titulo: finalTitulo,
       tipo,
@@ -570,6 +596,8 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
       municipio: municipio.trim().slice(0, 80),
       ...(parroquia.trim() ? { parroquia: parroquia.trim().slice(0, 80) } : {}),
       cuadrantePaz: cuadrantePaz.trim().slice(0, 40),
+      organismo: cleanOrganismo,
+      ...(cleanAdiDetalle ? { adiDetalle: cleanAdiDetalle } : {}),
       descripcion: finalDescripcion,
       commissionId: commissionId.trim().slice(0, 128),
       reportadoPor: finalReportadoPor,
@@ -850,6 +878,22 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
                 </select>
               </div>
             )}
+          </div>
+
+          {/* 2b. Mandatory Grouped OSC / ZODI / ADI Agency Selector */}
+          <div className="bg-[#0D141F] border border-sky-500/35 rounded-md p-2.5">
+            <OscAgencySelect
+              label="Organismo / OSC / Unidad que Reporta o Atiende *"
+              value={organismo}
+              adiDetalle={adiDetalle}
+              customAgencies={customOscAgencies}
+              compact
+              onChange={(nextOrg, nextAdi) => {
+                setOrganismo(nextOrg);
+                setAdiDetalle(nextAdi);
+              }}
+              onRegisterCustomAgency={onRegisterCustomOsc}
+            />
           </div>
 
           {/* 3. Adaptive Crime-Specific Panel (Strictly non-repeating fields) */}

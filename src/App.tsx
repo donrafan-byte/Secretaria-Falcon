@@ -124,6 +124,11 @@ import {
 } from './data/trujilloCuadrantes';
 import { TRUJILLO_MUNICIPALITY_BOUNDARIES } from './data/trujilloBoundaries';
 import {
+  loadCustomOscAgencies,
+  normalizeOscAgencyId,
+  saveCustomOscAgencies,
+} from './data/oscCatalog';
+import {
   clampTrujilloCoords,
   evaluateCommissionDeviation,
   findTrujilloMunicipalityAtCoords,
@@ -557,12 +562,38 @@ export default function App() {
     editing: Commission | null;
     prefillUnit?: ZoneUnit | null;
   }>({ open: false, editing: null, prefillUnit: null });
+  const [customOscAgencies, setCustomOscAgencies] = useState<string[]>(() =>
+    loadCustomOscAgencies()
+  );
+
+  const handleRegisterCustomOsc = useCallback((rawName: string): string => {
+    const normalized = normalizeOscAgencyId(rawName);
+    if (!normalized) return '';
+    setCustomOscAgencies((prev) => {
+      if (prev.includes(normalized)) return prev;
+      const next = [...prev, normalized];
+      saveCustomOscAgencies(next);
+      return next;
+    });
+    return normalized;
+  }, []);
+
+  const handleRemoveCustomOsc = useCallback((agencyName: string) => {
+    setCustomOscAgencies((prev) => {
+      const next = prev.filter((item) => item !== agencyName);
+      saveCustomOscAgencies(next);
+      return next;
+    });
+  }, []);
+
   const [zoneUnitModal, setZoneUnitModal] = useState<{
     open: boolean;
     editing: ZoneUnit | null;
     defaultDestacamento: DestacamentoId;
     defaultNivel?: ZoneUnit['nivel'];
     defaultCompania?: string;
+    defaultOrganismo?: string;
+    defaultAdiDetalle?: string;
     defaultCoords?: { lat: number; lng: number } | null;
   }>({ open: false, editing: null, defaultDestacamento: 'REG-CENTRAL' });
   const [relocatingUnit, setRelocatingUnit] = useState<ZoneUnit | null>(null);
@@ -857,7 +888,19 @@ export default function App() {
     });
 
     falconUnits.forEach((unit) => {
-      byCode.set(unit.codigo.trim().toUpperCase(), {
+      const codeKey = unit.codigo.trim().toUpperCase();
+      const refUnit = byCode.get(codeKey);
+      byCode.set(codeKey, {
+        ...(refUnit
+          ? {
+              organismo: refUnit.organismo,
+              organismoCategoria: refUnit.organismoCategoria,
+              adiDetalle: refUnit.adiDetalle,
+              patrullasActivas: refUnit.patrullasActivas,
+              motosActivas: refUnit.motosActivas,
+              procedimientosRealizados: refUnit.procedimientosRealizados,
+            }
+          : {}),
         ...unit,
         nombre: renameLegacyEjeTerms(unit.nombre),
         compania: unit.compania ? renameLegacyEjeTerms(unit.compania) : unit.compania,
@@ -1100,7 +1143,7 @@ export default function App() {
       showNotice('Notificaciones push activadas según tus preferencias (S.O.S, Novedades e Inteligencia).');
       void dispatchSystemPushNotification({
         title: 'SSC Falcón — Push Activo',
-        body: 'Recibirás alertas en tiempo real de la Secretaría de Seguridad Ciudadana del Estado Falcón y Polifalcón.',
+        body: 'Recibirás alertas en tiempo real de la Secretaría de Seguridad Ciudadana del Estado Falcón y los Órganos de Seguridad Ciudadana (OSC).',
         tag: 'ssc_falcon_push_enabled',
       });
     } else if (result === 'denied') {
@@ -1124,7 +1167,7 @@ export default function App() {
       id: `test_${Date.now()}`,
       kind: 'test',
       title: 'Prueba de Alerta Push — SSC Falcón',
-      body: 'Canal de alertas en tiempo real operativo para Secretaría de Seguridad Ciudadana y Regiones Polifalcón.',
+      body: 'Canal de alertas en tiempo real operativo para Secretaría de Seguridad Ciudadana y Órganos de Seguridad Ciudadana (OSC).',
       sector: 'Sede Secretaría de Seguridad Ciudadana (Santa Ana de Coro)',
       lat: 11.4045,
       lng: -69.6734,
@@ -3074,6 +3117,8 @@ export default function App() {
       }
 
       const optionalKeys: (keyof IncidentFormPayload)[] = [
+        'organismo',
+        'adiDetalle',
         'parroquia',
         'fallecidos',
         'lesionados',
@@ -4623,7 +4668,7 @@ export default function App() {
       return;
     }
     if (unit.id.startsWith('cz23_ref_') || unit.id.startsWith('ssc_falcon_ref_')) {
-      showNotice('Sincronizando estructura inicial de SSC Falcón / Polifalcón, intenta en unos segundos.');
+      showNotice('Sincronizando estructura inicial de SSC Falcón y Órganos de Seguridad Ciudadana (OSC), intenta en unos segundos.');
       return;
     }
     try {
@@ -5398,7 +5443,7 @@ export default function App() {
               { id: 'mapa', label: 'Mapa', restrictedForOperator: false },
               { id: 'monitor', label: 'Monitor', restrictedForOperator: true },
               { id: 'comando', label: 'Comando', restrictedForOperator: true },
-              { id: 'unidades', label: 'Polifalcón', restrictedForOperator: false },
+              { id: 'unidades', label: 'Monitoreo OSC', restrictedForOperator: false },
               { id: 'comisiones', label: 'Comisiones', restrictedForOperator: true },
               { id: 'verificacion', label: 'Verificación', restrictedForOperator: false },
               { id: 'criminalidad', label: 'Criminalidad', restrictedForOperator: true },
@@ -6102,7 +6147,7 @@ export default function App() {
                       Comisiones Activas ({commissions.filter((c) => c.estado !== 'finalizada').length})
                     </h2>
                     <p className="text-[11px] text-slate-400 mt-0.5">
-                      Polifalcón · Tierra y Eje Costero / Marítimo
+                      SSC Falcón · Órganos de Seguridad Ciudadana (OSC)
                     </p>
                   </div>
                   {staleCommissions.length > 0 && (
@@ -7014,6 +7059,9 @@ export default function App() {
                 isCommandAdmin={isCommandAdmin}
                 isRestrictedOperator={isStrictOperator}
                 selectedDestacamento={selectedDestacamento}
+                customOscAgencies={customOscAgencies}
+                onRegisterCustomOsc={handleRegisterCustomOsc}
+                onRemoveCustomOsc={handleRemoveCustomOsc}
                 onSelectDestacamento={setSelectedDestacamento}
                 onLocateUnitOnMap={handleLocateZoneUnitOnMap}
                 onRelocateUnitOnMap={handleStartRelocateZoneUnit}
@@ -7028,6 +7076,8 @@ export default function App() {
                       (selectedDestacamento === 'ALL' ? 'REG-CENTRAL' : selectedDestacamento),
                     defaultNivel: preset?.nivel ?? 'puesto_pac',
                     defaultCompania: preset?.compania,
+                    defaultOrganismo: preset?.organismo,
+                    defaultAdiDetalle: preset?.adiDetalle,
                     defaultCoords: null,
                   });
                 }}
@@ -7305,7 +7355,7 @@ export default function App() {
           (
             [
               { id: 'mapa', label: 'Mapa', Icon: MapPin },
-              { id: 'unidades', label: 'Polifalcón', Icon: Building2 },
+              { id: 'unidades', label: 'Monitoreo OSC', Icon: Building2 },
               { id: 'verificacion', label: 'Verificación', Icon: UserCheck },
               { id: 'inteligencia', label: 'OSC / GEDO', Icon: Shield },
             ] as const
@@ -7380,7 +7430,7 @@ export default function App() {
                 activeTab === 'comisiones'
                   ? 'Comisiones'
                   : activeTab === 'unidades'
-                    ? 'Polifalcón'
+                    ? 'Monit. OSC'
                     : activeTab === 'verificacion'
                       ? 'SIIPOL'
                       : activeTab === 'inteligencia'
@@ -7430,7 +7480,7 @@ export default function App() {
                   Menú Operativo SSC Falcón
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  Módulos de Secretaría de Seguridad Ciudadana y Polifalcón
+                  Módulos de Secretaría de Seguridad Ciudadana y Órganos de Seguridad Ciudadana (OSC)
                 </p>
               </div>
               <button
@@ -7459,8 +7509,8 @@ export default function App() {
                       },
                       {
                         id: 'unidades',
-                        title: 'Unidades SSC / Polifalcón',
-                        subtitle: 'Ente Rector, Regiones CCP, Estaciones y PACs',
+                        title: 'Órganos de Seguridad Ciudadana (OSC)',
+                        subtitle: 'ZODI, ADI, GNB, CONAS, Polifalcón, PNB, CICPC, Bomberos y PC',
                         Icon: Building2,
                         accent: 'text-emerald-400 bg-emerald-500/12 border-emerald-500/30',
                       },
@@ -7629,6 +7679,8 @@ export default function App() {
             selectedDestacamento === 'ALL' ? 'REG-CENTRAL' : selectedDestacamento
           }
           defaultAuthorizer={myOfficerDisplayLabel}
+          customOscAgencies={customOscAgencies}
+          onRegisterCustomOsc={handleRegisterCustomOsc}
           onClose={() =>
             setCommissionModal({ open: false, editing: null, prefillUnit: null })
           }
@@ -7643,7 +7695,11 @@ export default function App() {
           defaultDestacamento={zoneUnitModal.defaultDestacamento}
           defaultNivel={zoneUnitModal.defaultNivel}
           defaultCompania={zoneUnitModal.defaultCompania}
+          defaultOrganismo={zoneUnitModal.defaultOrganismo}
+          defaultAdiDetalle={zoneUnitModal.defaultAdiDetalle}
           defaultCoords={zoneUnitModal.defaultCoords}
+          customOscAgencies={customOscAgencies}
+          onRegisterCustomOsc={handleRegisterCustomOsc}
           canEditCatalogs={canEditCatalogs}
           isCommandAdmin={isCommandAdmin}
           canDelete={Boolean(
@@ -7662,6 +7718,8 @@ export default function App() {
               defaultDestacamento: 'REG-CENTRAL',
               defaultNivel: 'puesto_pac',
               defaultCompania: undefined,
+              defaultOrganismo: undefined,
+              defaultAdiDetalle: undefined,
               defaultCoords: null,
             })
           }
@@ -7700,7 +7758,7 @@ export default function App() {
                   </strong>{' '}
                   ({ZONE_UNIT_LEVEL_LABELS[deleteUnitCandidate.nivel]} ·{' '}
                   {getDestacamentoMeta(deleteUnitCandidate.destacamento).shortLabel}) del
-                  despliegue orgánico de SSC Falcón / Polifalcón?
+                  despliegue consolidado de Órganos de Seguridad Ciudadana (OSC)?
                 </p>
                 {linkedPuestosCount > 0 && (
                   <div className="p-2.5 bg-amber-950/60 border border-amber-500/50 rounded text-amber-200 text-[11px]">
@@ -7757,6 +7815,8 @@ export default function App() {
           defaultCuadrantePaz={incidentModal.defaultCuadrantePaz}
           defaultMunicipio={incidentModal.defaultMunicipio}
           defaultSector={incidentModal.defaultSector}
+          customOscAgencies={customOscAgencies}
+          onRegisterCustomOsc={handleRegisterCustomOsc}
           onStartRelocateOnMap={
             canViewOperationalOverview ? handleStartRelocateIncident : undefined
           }

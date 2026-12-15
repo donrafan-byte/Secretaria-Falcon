@@ -199,6 +199,10 @@ import {
   type RouteTravelMode,
 } from './MapSearchAndRoutePanel';
 import {
+  formatOscDisplayBadge,
+  resolveZoneUnitOsc,
+} from '../data/oscCatalog';
+import {
   AGENCY_GROUP_ORDER,
   AGENCY_GROUP_SHORT_LABELS,
   AGENCY_SHORT_LABELS,
@@ -1653,10 +1657,10 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       ? 'bg-indigo-600 text-white'
                       : 'bg-[#192332] text-indigo-200 hover:bg-[#223044] border border-slate-700/80'
                   }`}
-                  title="Toca el mapa para crear una nueva Estación Policial o PAC de Polifalcón"
+                  title="Toca el mapa para registrar una nueva Unidad o Puesto de los Órganos de Seguridad Ciudadana (OSC)"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  {mapMode === 'create_unit' ? 'Cancelar Estación' : 'Estación / PAC'}
+                  {mapMode === 'create_unit' ? 'Cancelar Unidad' : 'Unidad OSC'}
                 </button>
               )}
 
@@ -1806,7 +1810,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 { key: 'boundaries', label: 'Delimitación Edo.' },
                 { key: 'ovsChoropleth', label: 'OVS Municipal' },
                 { key: 'commissions', label: 'Comisiones' },
-                { key: 'zoneUnits', label: 'Unid. Polifalcón' },
+                { key: 'zoneUnits', label: 'Unidades OSC' },
                 { key: 'cuadrantesPaz', label: 'Cuadrantes' },
                 { key: 'sectorGeofence', label: 'Geocerca' },
                 { key: 'liveUsers', label: isRestrictedOperator ? 'Mi GPS' : 'GPS Vivo' },
@@ -2160,7 +2164,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                               : mapMode === 'mark_patrol'
                                 ? 'Toca cualquier punto del mapa para registrar un sector patrullado, lo observado y adjuntar fotos o videos del sitio.'
                               : mapMode === 'create_unit'
-                                ? 'Toca el punto exacto del mapa donde deseas crear la nueva Estación Policial o PAC de Polifalcón / SSC Falcón.'
+                                ? 'Toca el punto exacto del mapa donde deseas registrar la nueva Unidad, Estación o Puesto de los Órganos de Seguridad Ciudadana (OSC).'
                                 : mapMode === 'create_cuadrante'
                                   ? 'Toca el centro geográfico en el mapa donde deseas crear el nuevo Cuadrante de Paz del Estado Falcón.'
                                   : mapMode === 'create_friendly'
@@ -2360,10 +2364,12 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             </LeafletMarker>
           )}
 
-          {/* SSC Falcón & Polifalcón Organic Units */}
+          {/* SSC Falcón & Multi-Agency OSC Units */}
           {layers.zoneUnits &&
             zoneUnits.map((unit) => {
               const meta = getDestacamentoMeta(unit.destacamento);
+              const osc = resolveZoneUnitOsc(unit);
+              const oscTag = formatOscDisplayBadge(osc.id, unit.adiDetalle);
               const isHq = unit.nivel === 'comando_zona' || unit.nivel === 'destacamento';
               const isCompania = unit.nivel === 'compania';
               const shortName = unit.nombre
@@ -2411,12 +2417,12 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     }
                     setActivePopup({ kind: 'zone_unit', item: unit });
                   }}
-                  title={`${meta.shortLabel} · ${unit.codigo} — ${unit.nombre}`}
+                  title={`${oscTag} · ${meta.shortLabel} · ${unit.codigo} — ${unit.nombre}`}
                 >
                   {renderIconPinOnly ? (
                     <div
                       className={`w-6 h-6 rounded-full border-2 flex items-center justify-center shadow-lg transition-transform hover:scale-110 ${
-                        meta.markerClass
+                        osc.markerClass
                       } ${unit.estadoOperativo === 'inactivo' ? 'opacity-50 grayscale' : ''} ${
                         unit.estadoOperativo === 'alerta' ? 'ring-2 ring-amber-400 animate-pulse' : ''
                       }`}
@@ -2426,7 +2432,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   ) : (
                     <div
                       className={`flex items-center gap-1 rounded border shadow-lg hover:scale-105 transition-transform ${
-                        meta.markerClass
+                        osc.markerClass
                       } ${
                         isHq
                           ? 'px-2 py-0.5 border-2 ring-1 ring-white/30 text-[10px]'
@@ -2447,7 +2453,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         <Sun className="w-3.5 h-3.5 shrink-0 text-amber-300 fill-amber-300/35" />
                       ) : unit.nivel === 'destacamento' ? (
                         unit.destacamento === 'VIAL-FALCON' ? (
-                          <Star className="w-3 h-3 shrink-0 fill-current text-slate-950" aria-hidden="true" />
+                          <Star className="w-3 h-3 shrink-0 fill-current text-amber-300" aria-hidden="true" />
                         ) : (
                           <span className="inline-flex items-center gap-0.5 shrink-0" aria-hidden="true">
                             <Star className="w-2.5 h-2.5 fill-current text-amber-300" />
@@ -2459,12 +2465,14 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       )}
                       <span className="font-mono-tabular font-bold tracking-tight whitespace-nowrap">
                         {unit.nivel === 'comando_zona'
-                          ? 'SSC FALCÓN'
+                          ? osc.id === 'SSC_FALCON'
+                            ? 'SSC FALCÓN'
+                            : oscTag
                           : unit.nivel === 'destacamento'
                             ? useCompactUnitPins
-                              ? meta.shortLabel.replace(/^Eje\s+/i, '')
-                              : `CCP ${meta.shortLabel}`
-                            : `${unit.codigo.split('-').slice(-1)[0]} · ${shortName}`}
+                              ? oscTag
+                              : `${oscTag} · ${meta.shortLabel.replace(/^Eje\s+/i, '')}`
+                            : `${oscTag} · ${shortName}`}
                       </span>
                     </div>
                   )}
@@ -3209,24 +3217,25 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 {activePopup.kind === 'zone_unit' && (() => {
                   const u = activePopup.item;
                   const meta = getDestacamentoMeta(u.destacamento);
+                  const osc = resolveZoneUnitOsc(u);
+                  const oscLabel = formatOscDisplayBadge(osc.id, u.adiDetalle);
                   return (
                     <>
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[10px] font-bold ${meta.badgeClass}`}
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border ${osc.markerClass}`}
                         >
                           {u.nivel === 'comando_zona' && (
                             <Sun className="w-3 h-3 shrink-0 text-amber-300 fill-amber-300/35" />
                           )}
-                          {u.nivel === 'destacamento' &&
-                            (u.destacamento === 'VIAL-FALCON' ? (
-                              <Star className="w-2.5 h-2.5 shrink-0 fill-current text-slate-950" />
-                            ) : (
-                              <span className="inline-flex items-center gap-0.5 shrink-0">
-                                <Star className="w-2.5 h-2.5 fill-current text-amber-300" />
-                                <Star className="w-2.5 h-2.5 fill-current text-amber-300" />
-                              </span>
-                            ))}
+                          {u.nivel === 'destacamento' && (
+                            <Star className="w-2.5 h-2.5 shrink-0 fill-current text-amber-300" />
+                          )}
+                          {oscLabel}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[10px] font-bold ${meta.badgeClass}`}
+                        >
                           {meta.shortLabel} · {u.codigo}
                         </span>
                         <span className="text-[11px] font-semibold text-slate-700">
@@ -3234,6 +3243,10 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         </span>
                       </div>
                       <div className="font-bold text-sm text-slate-950">{u.nombre}</div>
+                      <div className="text-[11px] text-slate-700">
+                        <span className="font-semibold">Organismo:</span> {osc.fullName}
+                        {u.adiDetalle ? ` (${u.adiDetalle})` : ''}
+                      </div>
                       {u.compania && (
                         <div className="text-[11px] text-slate-700">
                           <span className="font-semibold">Adscripción:</span> {u.compania}
@@ -3246,6 +3259,21 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         <span className="font-semibold">Comandante:</span> {u.comandante || 'Por asignar'} ·{' '}
                         <span className="font-semibold">{u.efectivosGuardia}</span> eff. guardia
                       </div>
+                      {(typeof u.patrullasActivas === 'number' ||
+                        typeof u.motosActivas === 'number' ||
+                        typeof u.procedimientosRealizados === 'number') && (
+                        <div className="text-[11px] text-slate-700 flex flex-wrap gap-2 bg-slate-100 rounded px-2 py-1">
+                          <span>
+                            Patrullas: <strong>{u.patrullasActivas ?? 0}</strong>
+                          </span>
+                          <span>
+                            Motos: <strong>{u.motosActivas ?? 0}</strong>
+                          </span>
+                          <span>
+                            Proced.: <strong>{u.procedimientosRealizados ?? 0}</strong>
+                          </span>
+                        </div>
+                      )}
                       <div className="text-[11px] text-slate-600 flex flex-wrap gap-2">
                         <span>Estado: <strong>{ZONE_UNIT_STATUS_LABELS[u.estadoOperativo]}</strong></span>
                         {u.frecuenciaRadio && <span className="font-mono">{u.frecuenciaRadio}</span>}
@@ -4675,50 +4703,40 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             )}
             {layers.zoneUnits && (
               <div className="pt-1 border-t border-slate-800 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-300">
-                <span className="text-slate-400 font-semibold">SSC / Polifalcón:</span>
+                <span className="text-slate-400 font-semibold">Unidades OSC (SSC Falcón):</span>
                 <span className="inline-flex items-center gap-1">
                   <span className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-sm bg-[#1E3A8A] border border-amber-300">
                     <Sun className="w-2.5 h-2.5 text-amber-300" />
                   </span>
-                  SSC Falcón (Ente Rector)
+                  SSC Falcón
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className="inline-flex items-center gap-px px-1 h-3.5 rounded-sm bg-emerald-800 border border-emerald-300 text-amber-300">
-                    <Star className="w-2 h-2 fill-current" />
-                    <Star className="w-2 h-2 fill-current" />
-                  </span>
-                  Eje Central
+                  <span className="w-3 h-3 rounded-sm inline-block bg-[#3F5326] border border-lime-300" />
+                  ZODI / ADI / GNB
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className="inline-flex items-center gap-px px-1 h-3.5 rounded-sm bg-sky-800 border border-sky-300 text-amber-300">
-                    <Star className="w-2 h-2 fill-current" />
-                    <Star className="w-2 h-2 fill-current" />
-                  </span>
-                  Eje Península
+                  <span className="w-3 h-3 rounded-sm inline-block bg-zinc-950 border border-amber-400" />
+                  CONAS
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className="inline-flex items-center gap-px px-1 h-3.5 rounded-sm bg-teal-800 border border-teal-300 text-amber-300">
-                    <Star className="w-2 h-2 fill-current" />
-                  </span>
-                  Eje Oriental
+                  <span className="w-3 h-3 rounded-sm inline-block bg-blue-700 border border-sky-300" />
+                  Polifalcón
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className="inline-flex items-center gap-px px-1 h-3.5 rounded-sm bg-violet-800 border border-violet-200 text-amber-200">
-                    <Star className="w-2 h-2 fill-current" />
-                  </span>
-                  Eje Occidental
+                  <span className="w-3 h-3 rounded-sm inline-block bg-[#0F2447] border border-blue-400" />
+                  PNB
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className="inline-flex items-center gap-px px-1 h-3.5 rounded-sm bg-amber-800 border border-amber-200 text-amber-200">
-                    <Star className="w-2 h-2 fill-current" />
-                  </span>
-                  Eje La Sierra
+                  <span className="w-3 h-3 rounded-sm inline-block bg-slate-800 border border-slate-400" />
+                  CICPC / GOES / SIPEF
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-sm bg-yellow-400 border border-yellow-100 text-slate-950">
-                    <Star className="w-2.5 h-2.5 fill-current" />
-                  </span>
-                  Patrullaje Vial
+                  <span className="w-3 h-3 rounded-sm inline-block bg-red-700 border border-red-300" />
+                  Bomberos
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-3 h-3 rounded-sm inline-block bg-orange-600 border border-amber-200" />
+                  Protección Civil
                 </span>
               </div>
             )}
@@ -5184,7 +5202,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     group: 'Despliegue y Operaciones',
                     items: [
                       { key: 'commissions', label: 'Comisiones', accent: 'bg-emerald-400' },
-                      { key: 'zoneUnits', label: 'Unid. Polifalcón', accent: 'bg-emerald-300' },
+                      { key: 'zoneUnits', label: 'Unidades OSC', accent: 'bg-emerald-300' },
                       { key: 'cuadrantesPaz', label: 'Cuadrantes de Paz', accent: 'bg-teal-400' },
                       { key: 'patrolPoints', label: 'Puntos Patrullados', accent: 'bg-cyan-400' },
                       { key: 'dronePatrols', label: 'Drones (VANT)', accent: 'bg-violet-400' },

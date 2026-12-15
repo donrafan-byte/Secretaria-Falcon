@@ -6660,6 +6660,46 @@ export default function App() {
         })}
       </nav>
 
+      {/* Mobile Executive Quick Command Bar for Administrators & Supervisors */}
+      {canViewOperationalOverview && (
+        <nav aria-label="Navegación rápida móvil de mando superior" className="flex md:hidden items-center gap-1.5 bg-[#0E151E] border-b border-slate-800/90 px-3 py-1.5 shrink-0 overflow-x-auto z-20 scrollbar-none">
+          {[
+            { id: 'mapa', label: 'Mapa', icon: MapPin },
+            { id: 'comando', label: 'Sala C2', icon: BarChart3 },
+            { id: 'estadisticas', label: 'BI', icon: TrendingUp },
+            { id: 'monitor', label: 'Clima', icon: Radar },
+            { id: 'unidades', label: 'OSC', icon: Building2 },
+            { id: 'vial', label: 'Vial', icon: TrafficCone },
+            { id: 'osint', label: 'OSINT', icon: Search },
+            { id: 'comisiones', label: 'Comisiones', icon: Radio },
+            { id: 'verificacion', label: 'SIIPOL', icon: UserCheck },
+            { id: 'criminalidad', label: 'Delitos', icon: Flame },
+            { id: 'inteligencia', label: 'GEDO', icon: Shield },
+          ].map((tab) => {
+            const active = activeTab === tab.id;
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(tab.id as AppTab);
+                  if (tab.id === 'mapa') setMobileMapPane('mapa');
+                }}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-[#1B2B3F] text-white border border-cyan-500/50 shadow-sm'
+                    : 'text-slate-300 hover:text-white bg-[#151E2B]/60'
+                }`}
+              >
+                <Icon className={`w-3 h-3 ${active ? 'text-cyan-400' : 'text-slate-400'}`} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
       {/* Admin-only Operator Preview Banner */}
       {isOperatorPreviewActive && (
         <div className="bg-amber-950/90 border-b border-amber-500/60 px-3 sm:px-5 py-1.5 flex items-center justify-between gap-2 text-xs text-amber-100 shrink-0 z-20">

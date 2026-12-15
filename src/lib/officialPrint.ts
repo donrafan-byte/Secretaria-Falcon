@@ -13,6 +13,7 @@ import { formatCoords } from './geo';
 import { computeTrailDistanceKm } from '../hooks/useCommissionInactivity';
 import type { DailyCommandSummary } from './dailyCommandReport';
 import type { SitrepReportData } from './sitrepReport';
+import type { BiDashboardAnalytics } from './biAnalytics';
 
 function escapeHtml(raw: unknown): string {
   return String(raw ?? '')
@@ -919,4 +920,182 @@ export function printSitrepOfficialPdf(
   `;
 
   return printHtmlDocument(`${sitrep.codigoSitrep} — Parte Situacional SSC Falcón`, body);
+}
+
+export function printBiExecutiveReportOfficial(
+  analytics: BiDashboardAnalytics,
+  officerLabel?: string
+): boolean {
+  const kpiBoxes = analytics.kpis
+    .map(
+      (k) => `
+      <div class="kpi-box">
+        <div class="kpi-label">${escapeHtml(k.label)}</div>
+        <div class="kpi-value">${escapeHtml(k.valueDisplay)}</div>
+        <div class="kpi-sub">
+          <strong>${escapeHtml(k.deltaLabel)}</strong><br/>
+          Anterior: ${escapeHtml(k.previousDisplay)}
+        </div>
+      </div>`
+    )
+    .join('');
+
+  const muniRows =
+    analytics.performanceTable.length === 0
+      ? '<tr><td colspan="8" style="text-align:center;color:#64748b;">Sin registros para los filtros seleccionados.</td></tr>'
+      : analytics.performanceTable
+          .map(
+            (r, idx) => `<tr>
+              <td class="mono">${idx + 1}</td>
+              <td><strong>${escapeHtml(r.municipio)}</strong><br/><span style="font-size:8.5px;color:#475569;">${escapeHtml(r.subregionLabel)}</span></td>
+              <td><strong>${escapeHtml(r.liderOrganismoLabel)}</strong> (${r.liderProcedimientos})</td>
+              <td class="mono"><strong>${r.volumenTotal}</strong></td>
+              <td class="mono">${r.incidencias}</td>
+              <td class="mono">${r.procedimientos} / ${r.aprehendidos} det.</td>
+              <td class="mono">${r.emergenciasPcBomberos}</td>
+              <td class="mono">${r.tiempoRespuestaMin} min · ${r.efectividadPct}%</td>
+            </tr>`
+          )
+          .join('');
+
+  const oscRows =
+    analytics.byOrganism.length === 0
+      ? '<tr><td colspan="6" style="text-align:center;color:#64748b;">Sin datos de organismos en este rango.</td></tr>'
+      : analytics.byOrganism
+          .map(
+            (o) => `<tr>
+              <td><strong>${escapeHtml(o.organismoLabel)}</strong></td>
+              <td class="mono">${o.procedimientos}</td>
+              <td class="mono">${o.aprehendidos}</td>
+              <td class="mono">${o.recuperados}</td>
+              <td class="mono">${o.armas}</td>
+              <td class="mono">${o.preventivos}</td>
+            </tr>`
+          )
+          .join('');
+
+  const typologyRows = analytics.typologyDistribution
+    .map(
+      (t) => `<tr>
+        <td><strong>${escapeHtml(t.label)}</strong></td>
+        <td class="mono">${t.count}</td>
+        <td class="mono">${t.pct}%</td>
+      </tr>`
+    )
+    .join('');
+
+  const slotRows = analytics.timeSlots
+    .map(
+      (s) => `<tr>
+        <td><strong>${escapeHtml(s.label)}</strong> (${escapeHtml(s.hoursLabel)})</td>
+        <td class="mono">${s.eventos}</td>
+        <td class="mono">${s.delitos}</td>
+        <td class="mono">${s.vialEmergencias}</td>
+        <td class="mono">${s.sharePct}%</td>
+      </tr>`
+    )
+    .join('');
+
+  const body = `
+    <div class="doc-title-bar">
+      <div>
+        <h1>Informe Ejecutivo de Estadísticas e Inteligencia Operativa</h1>
+        <div style="font-size:10px;color:#334155;margin-top:2px;">
+          <strong>${escapeHtml(analytics.periodLabel)}</strong> · Alcance: ${escapeHtml(analytics.scopeLabel)}
+        </div>
+      </div>
+      <div class="meta">
+        EVENTOS ANALIZADOS: ${analytics.totalEventosPeriodo}<br/>
+        PICO TEMPORAL: ${escapeHtml(analytics.peakDayLabel)} (${analytics.peakDayCount})
+      </div>
+    </div>
+
+    <h2>1. Indicadores Clave de Rendimiento Comparativos (KPIs)</h2>
+    <div class="kpi-grid">
+      ${kpiBoxes}
+    </div>
+
+    <h2>2. Desempeño por Municipio, Eje Territorial y Organismo Líder</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:28px">#</th>
+          <th>Municipio / Eje</th>
+          <th>OSC Líder</th>
+          <th>Vol. Total</th>
+          <th>Incidencia</th>
+          <th>Proc. / Det.</th>
+          <th>Emerg. PC/B</th>
+          <th>Resp. / Efect.</th>
+        </tr>
+      </thead>
+      <tbody>${muniRows}</tbody>
+    </table>
+
+    <h2>3. Efectividad Operativa por Organismo de Seguridad Ciudadana (OSC)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Organismo Actuante</th>
+          <th>Procedimientos</th>
+          <th>Aprehendidos</th>
+          <th>Veh./Motos Recup.</th>
+          <th>Armas Incaut.</th>
+          <th>Serv. Preventivos</th>
+        </tr>
+      </thead>
+      <tbody>${oscRows}</tbody>
+    </table>
+
+    <div class="info-grid">
+      <div>
+        <h2>4. Distribución Tipológica de Eventos</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Tipología Operativa</th>
+              <th>Eventos</th>
+              <th>Proporción</th>
+            </tr>
+          </thead>
+          <tbody>${typologyRows}</tbody>
+        </table>
+      </div>
+      <div>
+        <h2>5. Análisis por Franja Horaria Crítica</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Franja Horaria</th>
+              <th>Total</th>
+              <th>Delitos</th>
+              <th>Vial / Emerg.</th>
+              <th>%</th>
+            </tr>
+          </thead>
+          <tbody>${slotRows}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="signatures">
+      <div class="sig-col">
+        <div class="sig-line">${escapeHtml(officerLabel || 'Sala Situacional e Inteligencia BI')}</div>
+        <div class="sig-role">Análisis Estadístico — SSC Falcón</div>
+      </div>
+      <div class="sig-col">
+        <div class="sig-line">Estado Mayor de Seguridad Falcón</div>
+        <div class="sig-role">ZODI-12 / Dirección de Operaciones</div>
+      </div>
+      <div class="sig-col">
+        <div class="sig-line">Secretario de Seguridad Ciudadana</div>
+        <div class="sig-role">Aprobación Estratégica — Estado Falcón</div>
+      </div>
+    </div>
+  `;
+
+  return printHtmlDocument(
+    `Informe Estadístico BI — SSC Falcón (${analytics.scopeLabel})`,
+    body
+  );
 }

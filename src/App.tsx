@@ -50,6 +50,7 @@ import {
   Settings,
   Shield,
   TrafficCone,
+  TrendingUp,
   Truck,
   UserCheck,
   Users,
@@ -308,11 +309,13 @@ import {
   OsintAlertFormModal,
   type OsintAlertFormPayload,
 } from './components/OsintAlertFormModal';
+import { BiIntelligenceDashboardView } from './components/BiIntelligenceDashboardView';
 
 type AppTab =
   | 'mapa'
   | 'monitor'
   | 'comando'
+  | 'estadisticas'
   | 'unidades'
   | 'vial'
   | 'osint'
@@ -882,6 +885,7 @@ export default function App() {
     if (
       activeTab === 'monitor' ||
       activeTab === 'comando' ||
+      activeTab === 'estadisticas' ||
       activeTab === 'criminalidad' ||
       activeTab === 'comisiones'
     ) {
@@ -6428,12 +6432,13 @@ export default function App() {
           </div>
         </button>
 
-        <nav className="hidden md:flex items-center gap-3 lg:gap-4 text-xs lg:text-sm font-medium text-slate-400">
+        <nav className="hidden md:flex items-center gap-2.5 lg:gap-3.5 text-xs lg:text-[13px] font-medium text-slate-400 overflow-x-auto no-scrollbar">
           {(
             [
               { id: 'mapa', label: 'Mapa', restrictedForOperator: false },
               { id: 'monitor', label: 'Monitor', restrictedForOperator: true },
               { id: 'comando', label: 'Comando', restrictedForOperator: true },
+              { id: 'estadisticas', label: 'Estadísticas BI', restrictedForOperator: true },
               { id: 'unidades', label: 'Monitoreo OSC', restrictedForOperator: false },
               { id: 'vial', label: 'Control Vial', restrictedForOperator: false },
               { id: 'osint', label: 'OSINT / Medios', restrictedForOperator: false },
@@ -8153,6 +8158,17 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'estadisticas' && canViewOperationalOverview && (
+              <BiIntelligenceDashboardView
+                incidents={incidents}
+                commissions={commissions}
+                patrolPoints={patrolPoints}
+                verificationLogs={verificationLogs}
+                zoneUnits={effectiveZoneUnits}
+                officerLabel={myOfficerDisplayLabel}
+              />
+            )}
+
             {activeTab === 'unidades' && (
               <ZoneUnitsView
                 zoneUnits={effectiveZoneUnits}
@@ -8645,6 +8661,7 @@ export default function App() {
 
             {(() => {
               const isSecondaryActive =
+                activeTab === 'estadisticas' ||
                 activeTab === 'comisiones' ||
                 activeTab === 'unidades' ||
                 activeTab === 'vial' ||
@@ -8653,7 +8670,9 @@ export default function App() {
                 activeTab === 'inteligencia';
               const active = mobileMoreSheetOpen || isSecondaryActive;
               const secondaryLabel =
-                activeTab === 'comisiones'
+                activeTab === 'estadisticas'
+                  ? 'Estadíst. BI'
+                  : activeTab === 'comisiones'
                   ? 'Comisiones'
                   : activeTab === 'unidades'
                     ? 'Monit. OSC'
@@ -8730,6 +8749,13 @@ export default function App() {
                 <div className="grid grid-cols-1 gap-2">
                   {(
                     [
+                      {
+                        id: 'estadisticas',
+                        title: 'Estadísticas e Inteligencia BI',
+                        subtitle: 'KPIs comparativos, tendencia temporal, OSC y exportación ejecutiva',
+                        Icon: TrendingUp,
+                        accent: 'text-emerald-300 bg-emerald-500/12 border-emerald-500/30',
+                      },
                       {
                         id: 'comisiones',
                         title: 'Comisiones Activas',

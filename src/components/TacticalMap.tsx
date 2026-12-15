@@ -2158,7 +2158,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 { key: 'boundaries', label: 'Delimitación Edo.' },
                 { key: 'ovsChoropleth', label: 'OVS Municipal' },
                 { key: 'commissions', label: 'Comisiones' },
-                { key: 'zoneUnits', label: 'Unidades OSC' },
+                { key: 'zoneUnits', label: 'Despliegue OSC' },
                 { key: 'roadControl', label: 'Vías / PAC' },
                 {
                   key: 'osintAlerts',
@@ -2187,9 +2187,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 },
                 { key: 'heatmap', label: 'Mapa de Calor (Heatmap)' },
                 { key: 'crimeZones', label: 'Criminalidad' },
-                { key: 'gangZones', label: 'Bandas' },
-                { key: 'friendlyForces', label: 'OSC' },
-                { key: 'fanbForces', label: 'FANB' },
+                { key: 'gangZones', label: 'Amenazas GEDO' },
+                { key: 'friendlyForces', label: 'Salud y Auxilio Cívico' },
+                { key: 'fanbForces', label: 'Bases FANB' },
               ] as const
             )
               .filter((item) => !isLayerHiddenForRole(item.key))
@@ -6495,7 +6495,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     group: 'Despliegue y Operaciones',
                     items: [
                       { key: 'commissions', label: 'Comisiones', accent: 'bg-emerald-400' },
-                      { key: 'zoneUnits', label: 'Unidades OSC', accent: 'bg-emerald-300' },
+                      { key: 'zoneUnits', label: 'Despliegue OSC (Comandos)', accent: 'bg-emerald-300' },
                       { key: 'roadControl', label: 'Control Vial / PAC', accent: 'bg-sky-400' },
                       { key: 'weatherRisk', label: 'Capa Meteorológica / Riesgo PC', accent: 'bg-teal-400' },
                       { key: 'osintAlerts', label: 'Capa OSINT / Medios', accent: 'bg-purple-400' },
@@ -6511,7 +6511,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     ],
                   },
                   {
-                    group: isRestrictedOperator ? 'OSC, FANB y GEDO' : 'Novedades, OSC y FANB',
+                    group: isRestrictedOperator ? 'Amenazas y Apoyo Cívico' : 'Novedades, Amenazas y Apoyo',
                     items: [
                       {
                         key: 'incidents',
@@ -6520,9 +6520,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           : 'Novedades',
                         accent: 'bg-red-400',
                       },
-                      { key: 'gangZones', label: 'Zonas Bandas', accent: 'bg-red-500' },
-                      { key: 'friendlyForces', label: 'OSC (Seguridad / Salud)', accent: 'bg-sky-400' },
-                      { key: 'fanbForces', label: 'FANB (ZODI / GNB / Milicia)', accent: 'bg-amber-400' },
+                      { key: 'gangZones', label: 'Zonas de Amenaza GEDO', accent: 'bg-red-500' },
+                      { key: 'friendlyForces', label: 'Sedes de Salud y Auxilio Cívico', accent: 'bg-sky-400' },
+                      { key: 'fanbForces', label: 'Bases FANB (ZODI / Naval)', accent: 'bg-amber-400' },
                     ],
                   },
                 ] as const

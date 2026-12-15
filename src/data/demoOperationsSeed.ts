@@ -192,7 +192,7 @@ export function buildDemoInitialIncidents(): Incident[] {
       parroquia: 'Dabajuro',
       organismo: 'ZODI',
       destacamento: 'REG-OCCIDENTE',
-      compania: 'ADI 125 Occidente',
+      compania: 'ZODI-12 Eje Occidente',
       puesto: 'Comando Táctico ZODI 12',
       descripcion:
         'Patrullaje conjunto ZODI Nro. 12 / Polifalcón / GNB para protección de infraestructura estratégica energética.',

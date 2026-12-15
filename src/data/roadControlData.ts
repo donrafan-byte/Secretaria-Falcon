@@ -137,7 +137,6 @@ export const PAC_AGENCY_OPTIONS: string[] = [
   'Polimiranda',
   'Policarirubana',
   'ZODI',
-  'ADI',
   'CONAS',
   'CICPC',
   'GOES',

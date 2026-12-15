@@ -355,7 +355,7 @@ export function getDestacamentoMeta(
 
 export const ZONE_UNIT_LEVEL_LABELS: Record<ZoneUnitLevel, string> = {
   comando_zona: 'Secretaría de Seguridad Ciudadana (Ente Rector)',
-  destacamento: 'Comando / Región / CCP / ZODI-ADI',
+  destacamento: 'Comando / Región / CCP / ZODI',
   compania: 'Estación / Delegación / División',
   puesto_pac: 'Puesto Operativo / PAC',
 };
@@ -1395,7 +1395,7 @@ export const AGENCY_LABELS: Record<FriendlyAgency, string> = {
   GUARDACOSTAS: 'Estación Principal de Guardacostas (Marítima / Costera)',
   ZODI: 'ZODI Nro. 12 Falcón — Defensa Integral',
   EJERCITO: 'FANB / Armada / Ejército Bolivariano',
-  MILICIA: 'MILICIA — ADI (Área de Defensa Integral)',
+  MILICIA: 'Milicia Bolivariana (Defensa Territorial)',
   PROTECCION_CIVIL: 'Protección Civil Falcón (ZOEDAN)',
   BOMBEROS: 'Cuerpo de Bomberos del Estado Falcón',
   HOSPITAL: 'Hospital / Red Hospitalaria de Falcón',

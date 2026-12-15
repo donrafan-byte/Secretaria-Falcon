@@ -20,6 +20,7 @@ import {
   Search,
   Shield,
   ShieldAlert,
+  Skull,
   Star,
   Trash2,
   Users,
@@ -36,6 +37,7 @@ import {
   type FleetReadinessStatus,
   type FleetVehicle,
   type FriendlyForce,
+  type GangZone,
   type Incident,
   type OscCategoryId,
   type ZoneUnit,
@@ -57,6 +59,7 @@ import { FleetReadinessView } from './FleetReadinessView';
 import type { FleetVehicleFormPayload } from './FleetVehicleFormModal';
 import { HydroMeteoRiskPanel } from './HydroMeteoRiskPanel';
 import type { HydroMeteoNodeReading } from '../lib/hydroMeteo';
+import { IntelligenceView } from './IntelligenceView';
 import { useAuth } from '../contexts/AuthContext';
 import {
   canDeleteScopedRecord,
@@ -114,6 +117,17 @@ interface ZoneUnitsViewProps {
   onRefreshHydroMeteo?: () => void;
   onFocusHydroNodeOnMap?: (reading: HydroMeteoNodeReading) => void;
   onDeployHydroPreventive?: (reading: HydroMeteoNodeReading) => void;
+  gangZones?: GangZone[];
+  onAddGangZone?: () => void;
+  onEditGangZone?: (zone: GangZone) => void;
+  onToggleGangActive?: (zone: GangZone) => Promise<void>;
+  onDeleteGangZone?: (zone: GangZone) => void;
+  onAddFriendlyForce?: () => void;
+  onEditFriendlyForce?: (force: FriendlyForce) => void;
+  onToggleForceAvailable?: (force: FriendlyForce) => Promise<void>;
+  onDeleteFriendlyForce?: (force: FriendlyForce) => void;
+  onLocateCoords?: (lat: number, lng: number, zoom?: number) => void;
+  initialSubTab?: 'despliegue' | 'gedo' | 'civico_salud' | 'apresto';
 }
 
 const STATUS_STYLE: Record<ZoneUnitStatus, string> = {
@@ -129,6 +143,8 @@ const LEVEL_SORT_ORDER: Record<ZoneUnitLevel, number> = {
   compania: 2,
   puesto_pac: 3,
 };
+
+export type OscModuleSubTab = 'despliegue' | 'gedo' | 'civico_salud' | 'apresto';
 
 export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
   zoneUnits,
@@ -167,12 +183,22 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
   onRefreshHydroMeteo,
   onFocusHydroNodeOnMap,
   onDeployHydroPreventive,
+  gangZones = [],
+  onAddGangZone,
+  onEditGangZone,
+  onToggleGangActive,
+  onDeleteGangZone,
+  onAddFriendlyForce,
+  onEditFriendlyForce,
+  onToggleForceAvailable,
+  onDeleteFriendlyForce,
+  onLocateCoords,
+  initialSubTab = 'despliegue',
 }) => {
   const { activeSession, permissions } = useAuth();
-  const [oscSubTab, setOscSubTab] = useState<'despliegue' | 'apresto'>('despliegue');
+  const [oscSubTab, setOscSubTab] = useState<OscModuleSubTab>(initialSubTab);
   const [selectedCategory, setSelectedCategory] = useState<OscCategoryId | 'ALL'>('ALL');
   const [selectedAgency, setSelectedAgency] = useState<string>('ALL');
-  const [selectedAdiFilter, setSelectedAdiFilter] = useState<string>('ALL');
   const [search, setSearch] = useState('');
   const [levelFilter, setLevelFilter] = useState<ZoneUnitLevel | 'ALL'>('ALL');
   const [groupMode, setGroupMode] = useState<'organismo' | 'eje'>('organismo');
@@ -207,17 +233,6 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [customOscAgencies, enrichedUnits]);
-
-  // All available ADI designations present in units
-  const availableAdis = useMemo(() => {
-    const set = new Set<string>();
-    for (const { unit, osc } of enrichedUnits) {
-      if (osc.id === 'ADI' && unit.adiDetalle?.trim()) {
-        set.add(unit.adiDetalle.trim());
-      }
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [enrichedUnits]);
 
   // Agencies visible in the filter strip based on active category
   const visibleAgenciesForStrip = useMemo<OscAgencyMeta[]>(() => {
@@ -264,13 +279,6 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
         if (selectedAgency !== 'ALL' && osc.id !== selectedAgency) {
           return false;
         }
-        if (
-          selectedAgency === 'ADI' &&
-          selectedAdiFilter !== 'ALL' &&
-          (unit.adiDetalle?.trim() || '') !== selectedAdiFilter
-        ) {
-          return false;
-        }
         if (selectedDestacamento !== 'ALL' && unit.destacamento !== selectedDestacamento) {
           return false;
         }
@@ -299,7 +307,6 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
     enrichedUnits,
     selectedCategory,
     selectedAgency,
-    selectedAdiFilter,
     selectedDestacamento,
     levelFilter,
     search,
@@ -454,16 +461,13 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
   const activeScopeLabel = useMemo(() => {
     if (selectedAgency !== 'ALL') {
       const meta = getOscAgencyMeta(selectedAgency);
-      if (selectedAgency === 'ADI' && selectedAdiFilter !== 'ALL') {
-        return selectedAdiFilter;
-      }
       return meta.fullName;
     }
     if (selectedCategory !== 'ALL') {
       return OSC_CATEGORY_MAP[selectedCategory].label;
     }
     return 'Consolidado Estadal — Todos los Órganos de Seguridad Ciudadana (OSC)';
-  }, [selectedAgency, selectedAdiFilter, selectedCategory]);
+  }, [selectedAgency, selectedCategory]);
 
   const canModifyUnit = (u: ZoneUnit) => {
     if (!canOperate || !activeSession) return false;
@@ -487,16 +491,13 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
   const handleSelectCategory = (cat: OscCategoryId | 'ALL') => {
     setSelectedCategory(cat);
     setSelectedAgency('ALL');
-    setSelectedAdiFilter('ALL');
   };
 
   const handleSelectAgency = (agencyId: string) => {
     if (selectedAgency === agencyId) {
       setSelectedAgency('ALL');
-      setSelectedAdiFilter('ALL');
     } else {
       setSelectedAgency(agencyId);
-      setSelectedAdiFilter('ALL');
       const meta = getOscAgencyMeta(agencyId);
       if (selectedCategory !== 'ALL' && selectedCategory !== meta.category) {
         setSelectedCategory(meta.category);
@@ -572,11 +573,6 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
               {ZONE_UNIT_LEVEL_LABELS[unit.nivel]}
               {unit.compania ? ` · ${unit.compania}` : ''}
             </p>
-            {unit.adiDetalle && osc.id === 'ADI' && (
-              <p className="text-[11px] font-semibold text-lime-300 mt-0.5">
-                {unit.adiDetalle}
-              </p>
-            )}
           </div>
 
           {/* Per-Unit Operational Metrics Strip */}
@@ -748,18 +744,18 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
                   Ente Rector · Secretaría de Seguridad Ciudadana del Estado Falcón
                 </span>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2F4423] border border-lime-500/60 text-[10px] font-bold uppercase tracking-wider text-lime-200">
-                  Fusión Popular-Militar-Policial · ZODI-12 Falcón &amp; ADI
+                  Fusión Popular-Militar-Policial · ZODI-12 Falcón &amp; FANB
                 </span>
               </div>
               <h1 className="font-display text-2xl sm:text-3xl font-bold text-white leading-tight">
-                Órganos de Seguridad Ciudadana (OSC)
+                Fuerza OSC &amp; Amenazas GEDO — Estado Falcón
               </h1>
               <p className="text-xs sm:text-sm text-slate-300 max-w-3xl">
-                Centro de monitoreo y despliegue integral coordinado por la Secretaría de Seguridad Ciudadana: articulación con{' '}
-                <strong className="text-lime-200">ZODI, ADI, GNB, CONAS</strong>, brazo policial principal{' '}
-                <strong className="text-sky-200">Polifalcón</strong>, cuerpos policiales y de investigación (
-                <strong className="text-slate-100">PNB, Polimiranda, Policarirubana, CICPC, GOES, SIPEF</strong>) y Gestión de Riesgo (
-                <strong className="text-orange-200">Bomberos y Protección Civil</strong>).
+                Centro de comando, control y despliegue integral coordinado por la Secretaría de Seguridad Ciudadana: articulación con{' '}
+                <strong className="text-lime-200">ZODI Nro. 12, GNB y CONAS</strong>, brazo policial principal{' '}
+                <strong className="text-sky-200">Polifalcón</strong>, cuerpos de seguridad e investigación (
+                <strong className="text-slate-100">PNB, Polimiranda, Policarirubana, CICPC, GOES, SIPEF</strong>), Gestión de Riesgo (
+                <strong className="text-orange-200">Bomberos y Protección Civil</strong>) y monitoreo georreferenciado de bandas delictivas (GEDO).
               </p>
             </div>
           </div>
@@ -797,10 +793,6 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
                       nivel: 'compania',
                       organismo:
                         selectedAgency !== 'ALL' ? selectedAgency : 'POLIFALCON',
-                      adiDetalle:
-                        selectedAgency === 'ADI' && selectedAdiFilter !== 'ALL'
-                          ? selectedAdiFilter
-                          : undefined,
                     })
                   }
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md cursor-pointer transition-colors"
@@ -889,32 +881,56 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
             )}
           </div>
         )}
-        {/* Sub-module Switcher: Despliegue OSC vs Apresto Operacional */}
+        {/* Sub-module Switcher: Despliegue OSC vs GEDO vs Sedes Cívicas vs Apresto Flota */}
         <div className="mt-4 pt-3 border-t border-slate-700/60 flex items-center justify-between gap-3 flex-wrap">
-          <div className="inline-flex items-center bg-[#0B1117] border border-slate-800 rounded-lg p-1 gap-1">
+          <div className="inline-flex items-center bg-[#0B1117] border border-slate-800 rounded-lg p-1 gap-1 flex-wrap">
             <button
               type="button"
               onClick={() => setOscSubTab('despliegue')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-bold transition-colors cursor-pointer ${
                 oscSubTab === 'despliegue'
                   ? 'bg-[#103D88] text-white shadow-sm'
                   : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
               }`}
             >
               <Shield className="w-3.5 h-3.5" />
-              Despliegue OSC ({zoneUnits.length})
+              Despliegue Policial OSC ({zoneUnits.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setOscSubTab('gedo')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                oscSubTab === 'gedo'
+                  ? 'bg-red-900/90 text-white shadow-sm border border-red-500/50'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+              }`}
+            >
+              <Skull className="w-3.5 h-3.5 text-red-400" />
+              Amenazas GEDO ({gangZones.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setOscSubTab('civico_salud')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                oscSubTab === 'civico_salud'
+                  ? 'bg-sky-800 text-white shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5 text-sky-400" />
+              Sedes Cívicas y Salud ({friendlyForces.length})
             </button>
             <button
               type="button"
               onClick={() => setOscSubTab('apresto')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-bold transition-colors cursor-pointer ${
                 oscSubTab === 'apresto'
                   ? 'bg-emerald-700 text-white shadow-sm'
                   : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
               }`}
             >
               <Gauge className="w-3.5 h-3.5" />
-              Apresto Operacional
+              Apresto Flota
               <span
                 className={`ml-0.5 px-1.5 py-0.5 rounded font-mono-tabular text-[10px] ${
                   oscSubTab === 'apresto'
@@ -932,8 +948,12 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
           </div>
           <span className="text-[11px] text-slate-400">
             {oscSubTab === 'apresto'
-              ? 'Parque Automotor, Semáforo de Flota y Disponibilidad por Organismo'
-              : 'Unidades Orgánicas, Efectivos Desplegados y Cuadrantes Articulados'}
+              ? 'Parque Automotor, Semáforo de Flota y Disponibilidad'
+              : oscSubTab === 'gedo'
+                ? 'Monitoreo de Bandas Criminales, Radios de Acción y Nivel de Amenaza'
+                : oscSubTab === 'civico_salud'
+                  ? 'Hospitales de Referencia, CDIs, Puertos, Base Naval y Alcaldías'
+                  : 'Unidades Orgánicas, Efectivos Desplegados y Cuadrantes Articulados'}
           </span>
         </div>
       </div>
@@ -948,15 +968,49 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
           selectedDestacamento={selectedDestacamento}
           customOscAgencies={allCustomAgencies}
           onRegisterCustomOsc={onRegisterCustomOsc}
-          onSaveFleetVehicle={
-            onSaveFleetVehicle ?? (async () => {})
-          }
-          onQuickUpdateStatus={
-            onQuickFleetStatus ?? (async () => {})
-          }
-          onDeleteFleetVehicle={
-            onDeleteFleetVehicle ?? (async () => {})
-          }
+          onSaveFleetVehicle={onSaveFleetVehicle ?? (async () => {})}
+          onQuickUpdateStatus={onQuickFleetStatus ?? (async () => {})}
+          onDeleteFleetVehicle={onDeleteFleetVehicle ?? (async () => {})}
+        />
+      ) : oscSubTab === 'gedo' ? (
+        <IntelligenceView
+          gangZones={gangZones}
+          friendlyForces={friendlyForces}
+          currentUserUid={currentUserUid}
+          canAdd={canOperate}
+          canEditAll={canModerate}
+          canDeleteOwn={canModerate}
+          canDeleteAll={isCommandAdmin}
+          onAddGangZone={onAddGangZone ?? (() => {})}
+          onEditGangZone={onEditGangZone ?? (() => {})}
+          onAddFriendlyForce={onAddFriendlyForce ?? (() => {})}
+          onEditFriendlyForce={onEditFriendlyForce ?? (() => {})}
+          onToggleGangActive={onToggleGangActive ?? (async () => {})}
+          onToggleForceAvailable={onToggleForceAvailable ?? (async () => {})}
+          onDeleteGangZone={onDeleteGangZone ?? (() => {})}
+          onDeleteFriendlyForce={onDeleteFriendlyForce ?? (() => {})}
+          onLocateCoords={onLocateCoords ?? ((lat, lng) => onLocateUnitOnMap({ lat, lng } as any))}
+          viewMode="gangs_only"
+        />
+      ) : oscSubTab === 'civico_salud' ? (
+        <IntelligenceView
+          gangZones={gangZones}
+          friendlyForces={friendlyForces}
+          currentUserUid={currentUserUid}
+          canAdd={canOperate}
+          canEditAll={canModerate}
+          canDeleteOwn={canModerate}
+          canDeleteAll={isCommandAdmin}
+          onAddGangZone={onAddGangZone ?? (() => {})}
+          onEditGangZone={onEditGangZone ?? (() => {})}
+          onAddFriendlyForce={onAddFriendlyForce ?? (() => {})}
+          onEditFriendlyForce={onEditFriendlyForce ?? (() => {})}
+          onToggleGangActive={onToggleGangActive ?? (async () => {})}
+          onToggleForceAvailable={onToggleForceAvailable ?? (async () => {})}
+          onDeleteGangZone={onDeleteGangZone ?? (() => {})}
+          onDeleteFriendlyForce={onDeleteFriendlyForce ?? (() => {})}
+          onLocateCoords={onLocateCoords ?? ((lat, lng) => onLocateUnitOnMap({ lat, lng } as any))}
+          viewMode="forces_only"
         />
       ) : (
         <>
@@ -1022,7 +1076,6 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
                 onClick={() => {
                   setSelectedCategory('ALL');
                   setSelectedAgency('ALL');
-                  setSelectedAdiFilter('ALL');
                   onSelectDestacamento('ALL');
                   setLevelFilter('ALL');
                   setSearch('');
@@ -1039,7 +1092,6 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
               type="button"
               onClick={() => {
                 setSelectedAgency('ALL');
-                setSelectedAdiFilter('ALL');
               }}
               className={`px-2.5 py-1.5 rounded-md border text-xs font-semibold transition-colors cursor-pointer ${
                 selectedAgency === 'ALL'
@@ -1083,40 +1135,6 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
               </span>
             )}
           </div>
-
-          {/* ADI Specific Selector when ADI is active */}
-          {selectedAgency === 'ADI' && availableAdis.length > 0 && (
-            <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-slate-800/70">
-              <span className="text-[11px] font-semibold text-lime-300 mr-1">
-                Área de Defensa Integral (ADI):
-              </span>
-              <button
-                type="button"
-                onClick={() => setSelectedAdiFilter('ALL')}
-                className={`px-2 py-1 rounded text-[11px] font-semibold border cursor-pointer ${
-                  selectedAdiFilter === 'ALL'
-                    ? 'bg-[#3A5328] border-lime-300 text-lime-50'
-                    : 'bg-[#0B1117] border-slate-800 text-slate-300 hover:border-slate-600'
-                }`}
-              >
-                Todas las ADI ({availableAdis.length})
-              </button>
-              {availableAdis.map((adi) => (
-                <button
-                  key={adi}
-                  type="button"
-                  onClick={() => setSelectedAdiFilter(adi)}
-                  className={`px-2 py-1 rounded text-[11px] font-semibold border cursor-pointer ${
-                    selectedAdiFilter === adi
-                      ? 'bg-[#3A5328] border-lime-300 text-lime-50'
-                      : 'bg-[#0B1117] border-slate-800 text-slate-300 hover:border-slate-600'
-                  }`}
-                >
-                  {adi.split('(')[0].trim()}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
 
         {/* Territorial Axis + Search + Group Mode Controls */}
@@ -1127,7 +1145,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar por organismo, ADI, código, municipio, sector o comandante..."
+              placeholder="Buscar por organismo, código, municipio, sector o comandante..."
               className="w-full bg-[#0B1117] border border-slate-700/80 rounded-lg pl-9 pr-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
             />
           </div>

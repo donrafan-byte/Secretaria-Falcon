@@ -36,6 +36,7 @@ interface IntelligenceViewProps {
   onDeleteGangZone: (zone: GangZone) => void;
   onDeleteFriendlyForce: (force: FriendlyForce) => void;
   onLocateCoords: (lat: number, lng: number, zoom?: number) => void;
+  viewMode?: 'all' | 'gangs_only' | 'forces_only';
 }
 
 export const IntelligenceView: React.FC<IntelligenceViewProps> = ({
@@ -55,6 +56,7 @@ export const IntelligenceView: React.FC<IntelligenceViewProps> = ({
   onDeleteGangZone,
   onDeleteFriendlyForce,
   onLocateCoords,
+  viewMode = 'all',
 }) => {
   const [groupFilter, setGroupFilter] = useState<'all' | FriendlyAgencyGroup>('all');
   const [agencyFilter, setAgencyFilter] = useState<'all' | FriendlyAgency>('all');
@@ -133,6 +135,7 @@ export const IntelligenceView: React.FC<IntelligenceViewProps> = ({
       )}
 
       {/* Section 1: Bandas Criminales (GEDO) */}
+      {viewMode !== 'forces_only' && (
       <section className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -289,8 +292,10 @@ export const IntelligenceView: React.FC<IntelligenceViewProps> = ({
         </div>
         )}
       </section>
+      )}
 
-      {/* Section 2: Organismos de Seguridad Ciudadana, FANB, Emergencias, Salud y Gobierno */}
+      {/* Section 2: Infraestructura Cívica, Salud, FANB y Gobierno */}
+      {viewMode !== 'gangs_only' && (
       <section className="space-y-4 pt-4 border-t border-slate-800">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -491,6 +496,7 @@ export const IntelligenceView: React.FC<IntelligenceViewProps> = ({
         </div>
         )}
       </section>
+      )}
     </div>
   );
 };

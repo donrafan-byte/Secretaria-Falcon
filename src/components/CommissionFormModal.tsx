@@ -488,11 +488,7 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
       setError('Debes seleccionar el Órgano de Seguridad Ciudadana (OSC) o unidad articulada responsable.');
       return;
     }
-    const cleanAdiDetalle = cleanOrganismo === 'ADI' ? adiDetalle.trim().slice(0, 100) : '';
-    if (cleanOrganismo === 'ADI' && cleanAdiDetalle.length < 3) {
-      setError('Especifica cuál ADI corresponde a esta comisión (ej. ADI 121 Manaure, ADI 122 Paraguaná).');
-      return;
-    }
+    const cleanAdiDetalle = '';
 
     const payload: CommissionFormPayload = {
       codigo: cleanCodigo,

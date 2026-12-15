@@ -6625,7 +6625,7 @@ export default function App() {
             { id: 'comando', label: 'Comando C2', icon: BarChart3 },
             { id: 'estadisticas', label: 'Estadísticas BI', icon: TrendingUp },
           ] : []),
-          { id: 'unidades', label: 'Monitoreo OSC', icon: Building2 },
+          { id: 'unidades', label: 'Fuerza OSC & GEDO', icon: Building2 },
           { id: 'vial', label: 'Control Vial', icon: TrafficCone },
           { id: 'osint', label: 'Monitoreo OSINT', icon: Search },
           ...(canViewOperationalOverview ? [
@@ -6635,7 +6635,6 @@ export default function App() {
           ...(canViewOperationalOverview ? [
             { id: 'criminalidad', label: 'Delitos & Histórico', icon: Flame },
           ] : []),
-          { id: 'inteligencia', label: 'OSC y GEDO', icon: Shield },
         ].map((tab) => {
           const active = activeTab === tab.id;
           const Icon = tab.icon;
@@ -6668,13 +6667,12 @@ export default function App() {
             { id: 'comando', label: 'Sala C2', icon: BarChart3 },
             { id: 'estadisticas', label: 'BI', icon: TrendingUp },
             { id: 'monitor', label: 'Clima', icon: Radar },
-            { id: 'unidades', label: 'OSC', icon: Building2 },
+            { id: 'unidades', label: 'OSC & GEDO', icon: Building2 },
             { id: 'vial', label: 'Vial', icon: TrafficCone },
             { id: 'osint', label: 'OSINT', icon: Search },
             { id: 'comisiones', label: 'Comisiones', icon: Radio },
             { id: 'verificacion', label: 'SIIPOL', icon: UserCheck },
             { id: 'criminalidad', label: 'Delitos', icon: Flame },
-            { id: 'inteligencia', label: 'GEDO', icon: Shield },
           ].map((tab) => {
             const active = activeTab === tab.id;
             const Icon = tab.icon;
@@ -8123,7 +8121,7 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'unidades' && (
+            {(activeTab === 'unidades' || activeTab === 'inteligencia') && (
               <ZoneUnitsView
                 zoneUnits={effectiveZoneUnits}
                 commissions={canViewOperationalOverview ? commissions : []}
@@ -8176,6 +8174,37 @@ export default function App() {
                 onQuickFleetStatus={handleQuickFleetStatus}
                 onDeleteFleetVehicle={handleDeleteFleetVehicle}
                 friendlyForces={effectiveFriendlyForces}
+                gangZones={gangZones}
+                onAddGangZone={() => {
+                  if (!canManageInfrastructure) return;
+                  setGangModal({ open: true, editing: null, defaultCoords: null });
+                }}
+                onEditGangZone={(z) => {
+                  if (!canManageInfrastructure) return;
+                  setGangModal({ open: true, editing: z, defaultCoords: null });
+                }}
+                onAddFriendlyForce={() => {
+                  if (!canManageInfrastructure) return;
+                  setFriendlyModal({ open: true, editing: null, defaultCoords: null });
+                }}
+                onEditFriendlyForce={(f) => {
+                  if (!canManageInfrastructure) return;
+                  setFriendlyModal({ open: true, editing: f, defaultCoords: null });
+                }}
+                onToggleGangActive={handleToggleGangActive}
+                onToggleForceAvailable={handleToggleForceAvailable}
+                onDeleteGangZone={(z) => void handleDeleteGangZone(z)}
+                onDeleteFriendlyForce={(f) => void handleDeleteFriendlyForce(f)}
+                onLocateCoords={(lat, lng, zoom) => {
+                  setLayers((prev) => ({
+                    ...prev,
+                    gangZones: true,
+                    friendlyForces: true,
+                    fanbForces: true,
+                  }));
+                  focusOnCoords(lat, lng, zoom);
+                }}
+                initialSubTab={activeTab === 'inteligencia' ? 'gedo' : undefined}
                 hydroMeteoNodes={hydroDataset?.nodes ?? []}
                 hydroMeteoLoading={hydroLoading}
                 hydroMeteoError={hydroError}
@@ -8491,47 +8520,6 @@ export default function App() {
                 onFocusOvsMunicipality={handleFocusOvsMunicipality}
               />
             )}
-
-            {activeTab === 'inteligencia' && (
-              <IntelligenceView
-                gangZones={gangZones}
-                friendlyForces={effectiveFriendlyForces}
-                currentUserUid={user.uid}
-                canAdd={canManageInfrastructure}
-                canEditAll={canEditCatalogs}
-                canDeleteOwn={canEditCatalogs}
-                canDeleteAll={isCommandAdmin}
-                onAddGangZone={() => {
-                  if (!canManageInfrastructure) return;
-                  setGangModal({ open: true, editing: null, defaultCoords: null });
-                }}
-                onEditGangZone={(z) => {
-                  if (!canManageInfrastructure) return;
-                  setGangModal({ open: true, editing: z, defaultCoords: null });
-                }}
-                onAddFriendlyForce={() => {
-                  if (!canManageInfrastructure) return;
-                  setFriendlyModal({ open: true, editing: null, defaultCoords: null });
-                }}
-                onEditFriendlyForce={(f) => {
-                  if (!canManageInfrastructure) return;
-                  setFriendlyModal({ open: true, editing: f, defaultCoords: null });
-                }}
-                onToggleGangActive={handleToggleGangActive}
-                onToggleForceAvailable={handleToggleForceAvailable}
-                onDeleteGangZone={(z) => void handleDeleteGangZone(z)}
-                onDeleteFriendlyForce={(f) => void handleDeleteFriendlyForce(f)}
-                onLocateCoords={(lat, lng, zoom) => {
-                  setLayers((prev) => ({
-                    ...prev,
-                    gangZones: true,
-                    friendlyForces: true,
-                    fanbForces: true,
-                  }));
-                  focusOnCoords(lat, lng, zoom);
-                }}
-              />
-            )}
           </div>
         )}
       </main>
@@ -8657,8 +8645,8 @@ export default function App() {
                       },
                       {
                         id: 'unidades',
-                        title: 'Órganos de Seguridad Ciudadana (OSC)',
-                        subtitle: 'ZODI, ADI, GNB, CONAS, Polifalcón, PNB, CICPC, Bomberos y PC',
+                        title: 'Fuerza OSC & GEDO',
+                        subtitle: 'Despliegue táctico OSC, amenazas GEDO, salud y apresto operacional',
                         Icon: Building2,
                         accent: 'text-emerald-400 bg-emerald-500/12 border-emerald-500/30',
                       },
@@ -8682,13 +8670,6 @@ export default function App() {
                         subtitle: 'Chequeo de ciudadanos, vehículos y solicitados',
                         Icon: UserCheck,
                         accent: 'text-sky-400 bg-sky-500/12 border-sky-500/30',
-                      },
-                      {
-                        id: 'inteligencia',
-                        title: 'OSC e Inteligencia',
-                        subtitle: 'Directorio georreferenciado de OSC y zonas GEDO',
-                        Icon: Shield,
-                        accent: 'text-amber-400 bg-amber-500/12 border-amber-500/30',
                       },
                     ] as const
                   ).map(({ id, title, subtitle, Icon, accent }) => {

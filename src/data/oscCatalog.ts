@@ -3,7 +3,6 @@ import type { OscCategoryId, ZoneUnit } from '../types/operations';
 export type BuiltInOscAgencyId =
   | 'SSC_FALCON'
   | 'ZODI'
-  | 'ADI'
   | 'GNB'
   | 'CONAS'
   | 'POLIFALCON'
@@ -53,7 +52,7 @@ export const OSC_CATEGORIES: OscCategoryMeta[] = [
     id: 'militar_defensa',
     label: 'Articulación Militar / Defensa Integral',
     shortLabel: 'Militar / Defensa',
-    description: 'Fusión cívico-militar-policial: ZODI Falcón, ADI, GNB y CONAS',
+    description: 'Fusión cívico-militar-policial: ZODI Falcón, GNB y CONAS',
     accentClass: 'text-lime-300',
     activeTabClass: 'bg-[#2F4423] border-lime-400/80 text-lime-50',
     dotClass: 'bg-lime-500',
@@ -94,13 +93,7 @@ export const OSC_CATEGORY_MAP: Record<OscCategoryId, OscCategoryMeta> = {
   otros_osc: OSC_CATEGORIES[3],
 };
 
-export const ADI_FALCON_PRESETS: string[] = [
-  'ADI 121 Manaure (Eje Central — Coro / Miranda)',
-  'ADI 122 Paraguaná (Eje Península — Punto Fijo)',
-  'ADI 123 Costa Oriental (Eje Oriental — Tucacas)',
-  'ADI 124 Sierra (Eje La Sierra — Churuguara)',
-  'ADI 125 Occidente (Eje Occidental — Dabajuro)',
-];
+export const ADI_FALCON_PRESETS: string[] = [];
 
 export const BUILT_IN_OSC_AGENCIES: OscAgencyMeta[] = [
   // Ente Rector (categoría policial_investigacion o rector transversal)
@@ -130,18 +123,6 @@ export const BUILT_IN_OSC_AGENCIES: OscAgencyMeta[] = [
     dotClass: 'bg-lime-500',
     hexColor: '#65A30D',
     roleSummary: 'Comando conjunto de Defensa Integral y articulación cívico-militar-policial estadal.',
-  },
-  {
-    id: 'ADI',
-    shortLabel: 'ADI',
-    fullName: 'ADI (Áreas de Defensa Integral — Falcón)',
-    category: 'militar_defensa',
-    badgeClass: 'bg-[#3A5328] text-lime-50 border border-lime-400/75',
-    markerClass: 'bg-[#3A5328] border-lime-200 text-lime-50',
-    borderClass: 'border-lime-400/60',
-    dotClass: 'bg-lime-400',
-    hexColor: '#84CC16',
-    roleSummary: 'Defensa integral territorial por eje (ADI 121, 122, 123, 124, 125) en fusión popular-militar-policial.',
   },
   {
     id: 'GNB',
@@ -298,7 +279,6 @@ const AGENCY_ALIASES: Record<string, BuiltInOscAgencyId> = {
   'ZODI 12': 'ZODI',
   'ZODI FALCON': 'ZODI',
   'ZODI FALCÓN': 'ZODI',
-  ADI: 'ADI',
   GNB: 'GNB',
   'GNB CZ-13': 'GNB',
   'CZ-13': 'GNB',
@@ -364,7 +344,6 @@ export function normalizeOscAgencyId(raw?: string | null): string {
   const upper = trimmed.toUpperCase();
   if (BUILT_IN_MAP.has(upper)) return upper;
   if (AGENCY_ALIASES[upper]) return AGENCY_ALIASES[upper];
-  if (/^ADI\b/i.test(trimmed)) return 'ADI';
   return trimmed;
 }
 
@@ -411,7 +390,6 @@ export function resolveZoneUnitOsc(unit: Pick<ZoneUnit, 'organismo' | 'organismo
   }
   const haystack = `${unit.codigo} ${unit.nombre}`.toUpperCase();
   if (haystack.includes('ZODI')) return BUILT_IN_MAP.get('ZODI')!;
-  if (/\bADI\b/.test(haystack)) return BUILT_IN_MAP.get('ADI')!;
   if (haystack.includes('CONAS') || haystack.includes('GAES')) return BUILT_IN_MAP.get('CONAS')!;
   if (haystack.includes('GNB') || haystack.includes('CZ-13')) return BUILT_IN_MAP.get('GNB')!;
   if (haystack.includes('PNB') || haystack.includes('CPNB')) return BUILT_IN_MAP.get('PNB')!;
@@ -451,11 +429,7 @@ export function getGroupedOscOptions(customAgencies: string[] = []): Array<{
   });
 }
 
-export function formatOscDisplayBadge(organismo?: string | null, adiDetalle?: string | null): string {
+export function formatOscDisplayBadge(organismo?: string | null, _adiDetalle?: string | null): string {
   const meta = getOscAgencyMeta(organismo);
-  if (meta.id === 'ADI' && adiDetalle && adiDetalle.trim()) {
-    const shortAdi = adiDetalle.trim().split('(')[0].trim();
-    return shortAdi.slice(0, 26);
-  }
   return meta.shortLabel;
 }

@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Lock, Plus, Shield } from 'lucide-react';
 import {
-  ADI_FALCON_PRESETS,
   getGroupedOscOptions,
   getOscAgencyMeta,
   isBuiltInOscAgency,
@@ -223,31 +222,6 @@ export const OscAgencySelect: React.FC<OscAgencySelectProps> = ({
           </p>
         )}
       </div>
-
-      {/* Especificar ADI cuando se selecciona ADI */}
-      {!creatingCustom && normalizedVal === 'ADI' && (
-        <div className="bg-[#182414]/80 border border-lime-500/45 rounded-md p-2.5 space-y-1.5">
-          <label className="block text-[11px] font-semibold text-lime-200">
-            Especificar Área de Defensa Integral (ADI) *
-          </label>
-          <input
-            type="text"
-            list="adi-falcon-presets-list"
-            required
-            minLength={3}
-            maxLength={100}
-            value={adiDetalle}
-            onChange={(e) => onChange('ADI', e.target.value)}
-            placeholder="Ej. ADI 121 Manaure, ADI 122 Paraguaná, ADI 123 Costa Oriental..."
-            className="w-full bg-[#0B1117] border border-lime-600/60 rounded-md px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-lime-400"
-          />
-          <datalist id="adi-falcon-presets-list">
-            {ADI_FALCON_PRESETS.map((preset) => (
-              <option key={preset} value={preset} />
-            ))}
-          </datalist>
-        </div>
-      )}
 
       {/* Alta dinámica de "Otros OSC" */}
       {allowCustomOther && creatingCustom && (

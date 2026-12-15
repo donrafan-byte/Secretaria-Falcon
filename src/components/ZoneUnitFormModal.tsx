@@ -219,12 +219,7 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
       return;
     }
 
-    const cleanAdi = cleanOsc === 'ADI' ? adiDetalle.trim().slice(0, 100) : '';
-    if (cleanOsc === 'ADI' && cleanAdi.length < 3) {
-      setError('Especifica cuál Área de Defensa Integral (ej. ADI 121 Manaure, ADI 122 Paraguaná).');
-      return;
-    }
-
+    const cleanAdi = '';
     const oscMeta = getOscAgencyMeta(cleanOsc);
     const cleanCodigo = codigo.trim().toUpperCase().slice(0, 32);
     const cleanNombre = nombre.trim().slice(0, 120);
@@ -239,7 +234,7 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
     );
 
     if (cleanCodigo.length < 2) {
-      setError('El código debe tener al menos 2 caracteres (ej. ZODI-12, ADI-121, CONAS-13, EP-CORO).');
+      setError('El código debe tener al menos 2 caracteres (ej. ZODI-12, CONAS-13, EP-CORO, CCP-01).');
       return;
     }
     if (cleanNombre.length < 2) {
@@ -367,7 +362,7 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
                   required
                   minLength={2}
                   maxLength={32}
-                  placeholder="Ej. ADI-121, CONAS-13, EP-CORO"
+                  placeholder="Ej. CCP-01, CONAS-13, EP-CORO"
                   value={codigo}
                   onChange={(e) => setCodigo(e.target.value)}
                   className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs font-mono-tabular uppercase text-white focus:outline-none focus:border-emerald-500"
@@ -383,7 +378,7 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
                   required
                   minLength={2}
                   maxLength={120}
-                  placeholder="Ej. ADI 122 Paraguaná / Estación Policial Coro / Base PC Tucacas"
+                  placeholder="Ej. Estación Policial Coro / Base PC Tucacas / Destacamento 132"
                   value={nombre}
                   onChange={(e) => setNombre(e.target.value)}
                   className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"

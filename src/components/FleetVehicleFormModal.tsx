@@ -152,10 +152,6 @@ export const FleetVehicleFormModal: React.FC<FleetVehicleFormModalProps> = ({
       setErrorMsg('Ingresa la marca y modelo de la unidad.');
       return;
     }
-    if (organismo === 'ADI' && adiDetalle.trim().length < 3) {
-      setErrorMsg('Especifica el ADI correspondiente (ej. ADI 121 Manaure, ADI 122 Paraguaná).');
-      return;
-    }
     if (estatus === 'inoperativa' && cleanObs.length < 3) {
       setErrorMsg(
         'Cuando la unidad está Inoperativa debes indicar la causa (cauchos, batería, motor, etc.).'

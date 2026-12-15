@@ -610,11 +610,7 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
       setError('Selecciona el Órgano de Seguridad Ciudadana (OSC) o unidad que reporta/atiende.');
       return;
     }
-    const cleanAdiDetalle = cleanOrganismo === 'ADI' ? adiDetalle.trim().slice(0, 100) : '';
-    if (cleanOrganismo === 'ADI' && cleanAdiDetalle.length < 3) {
-      setError('Especifica cuál ADI corresponde al reporte (ej. ADI 121 Manaure, ADI 122 Paraguaná).');
-      return;
-    }
+    const cleanAdiDetalle = '';
 
     const payload: IncidentFormPayload = {
       titulo: finalTitulo,

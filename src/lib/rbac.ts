@@ -117,19 +117,7 @@ export const DEMO_ROLE_PRESETS: DemoRolePreset[] = [
     rank: 'G/B',
     cargo: 'Estado Mayor ZODI Nro. 12 Falcón',
     unitLabel: 'ZODI Nro. 12 Falcón',
-    description: 'Vista estratégica consolidada, unidades ZODI/ADI, PAC militares y Plan Candado.',
-  },
-  {
-    id: 'demo_adi_121',
-    credencial: 'adi121.manaure',
-    role: 'articulacion_militar',
-    organismo: 'ADI',
-    adiDetalle: 'ADI 121 Manaure (Eje Central — Coro / Miranda)',
-    displayName: 'Cnel. Ramón Chirinos',
-    rank: 'Cnel.',
-    cargo: 'Comandante ADI 121 Manaure',
-    unitLabel: 'ADI 121 Manaure',
-    description: 'Despliegue territorial ADI 121 y coordinación cívico-militar-policial.',
+    description: 'Vista estratégica consolidada, unidades ZODI, PAC militares y Plan Candado.',
   },
   // Rol 3: Operadores Policiales / Investigación
   {
@@ -307,7 +295,6 @@ export function inferOrganismoFromOfficerProfile(profile?: OfficerProfile | null
   const haystack = `${profile.unit || ''} ${profile.cargo || ''} ${profile.compania || ''} ${profile.puesto || ''}`.toUpperCase();
   if (haystack.includes('SSC') || haystack.includes('SECRETAR')) return 'SSC_FALCON';
   if (haystack.includes('ZODI')) return 'ZODI';
-  if (/\bADI\b/.test(haystack)) return 'ADI';
   if (haystack.includes('CONAS') || haystack.includes('GAES')) return 'CONAS';
   if (haystack.includes('GNB') || haystack.includes('CZ-13')) return 'GNB';
   if (haystack.includes('PNB') || haystack.includes('CPNB')) return 'PNB';

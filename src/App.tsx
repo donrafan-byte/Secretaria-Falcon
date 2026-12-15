@@ -26,6 +26,7 @@ import {
   Anchor,
   BarChart3,
   Building2,
+  ChevronDown,
   ClipboardCheck,
   ClipboardList,
   Clock,
@@ -457,6 +458,7 @@ export default function App() {
 
   const [mapMode, setMapMode] = useState<TacticalMapMode>('inspect');
   const [mobileHeaderMenuOpen, setMobileHeaderMenuOpen] = useState(false);
+  const [desktopToolsMenuOpen, setDesktopToolsMenuOpen] = useState(false);
   const [mobileMoreSheetOpen, setMobileMoreSheetOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'windowed' | 'fullscreen'>('windowed');
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
@@ -6401,356 +6403,478 @@ export default function App() {
         </button>
       )}
 
-      {/* Strict 3-Zone Top Bar Contract — Secretaría de Seguridad Ciudadana del Estado Falcón */}
+      {/* Two-Tier Command Center Top Bar — Secretaría de Seguridad Ciudadana del Estado Falcón */}
       <header
         className={`${
           isExpandedFallback ? 'hidden' : 'flex'
-        } h-13 md:h-14 bg-[#0C131C]/95 backdrop-blur-md border-b border-slate-800/85 px-2.5 sm:px-3.5 md:px-5 items-center justify-between gap-2 md:gap-6 shrink-0 z-30 relative`}
+        } w-full flex-col bg-[#0C131C]/95 backdrop-blur-md border-b border-slate-800/85 shrink-0 z-30 relative`}
       >
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('mapa');
-            setMobileMapPane('mapa');
-          }}
-          className="inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer text-left active:opacity-85 transition-opacity"
-        >
-          <img
-            src="/assets/escudo-ssc-falcon.png"
-            alt="Escudo Secretaría de Seguridad Ciudadana del Estado Falcón"
-            className="w-9 h-9 sm:w-10 sm:h-10 md:w-11 md:h-11 object-contain shrink-0 drop-shadow-md"
-          />
-          <div className="leading-tight">
-            <span className="block font-display text-base md:text-lg font-bold tracking-wide text-white">
-              <span className="sm:hidden">SSC Falcón</span>
-              <span className="hidden sm:inline">SSC Estado Falcón</span>
-            </span>
-            <span className="block text-[10px] font-medium text-emerald-400/90 tracking-wide">
-              <span className="sm:hidden">Seg. Ciudadana</span>
-              <span className="hidden sm:inline">Secretaría de Seguridad Ciudadana</span>
-            </span>
-          </div>
-        </button>
+        {/* Row 1: Institutional Brand & Priority Command Actions */}
+        <div className="w-full min-h-[52px] md:min-h-[54px] px-2.5 sm:px-3.5 md:px-5 flex items-center justify-between gap-2 sm:gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('mapa');
+              setMobileMapPane('mapa');
+            }}
+            className="inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer text-left active:opacity-85 transition-opacity"
+          >
+            <img
+              src="/assets/escudo-ssc-falcon.png"
+              alt="Escudo Secretaría de Seguridad Ciudadana del Estado Falcón"
+              className="w-9 h-9 sm:w-10 sm:h-10 object-contain shrink-0 drop-shadow-md"
+            />
+            <div className="leading-tight">
+              <span className="block font-display text-base md:text-lg font-bold tracking-wide text-white">
+                <span className="sm:hidden">SSC Falcón</span>
+                <span className="hidden sm:inline">SSC Estado Falcón</span>
+              </span>
+              <span className="block text-[10px] font-medium text-emerald-400/90 tracking-wide">
+                <span className="lg:hidden">Seg. Ciudadana</span>
+                <span className="hidden lg:inline">Secretaría de Seguridad Ciudadana</span>
+              </span>
+            </div>
+          </button>
 
-        <nav className="hidden md:flex items-center gap-2.5 lg:gap-3.5 text-xs lg:text-[13px] font-medium text-slate-400 overflow-x-auto no-scrollbar">
-          {(
-            [
-              { id: 'mapa', label: 'Mapa', restrictedForOperator: false },
-              { id: 'monitor', label: 'Monitor', restrictedForOperator: true },
-              { id: 'comando', label: 'Comando', restrictedForOperator: true },
-              { id: 'estadisticas', label: 'Estadísticas BI', restrictedForOperator: true },
-              { id: 'unidades', label: 'Monitoreo OSC', restrictedForOperator: false },
-              { id: 'vial', label: 'Control Vial', restrictedForOperator: false },
-              { id: 'osint', label: 'OSINT / Medios', restrictedForOperator: false },
-              { id: 'comisiones', label: 'Comisiones', restrictedForOperator: true },
-              { id: 'verificacion', label: 'Verificación', restrictedForOperator: false },
-              { id: 'criminalidad', label: 'Criminalidad', restrictedForOperator: true },
-              { id: 'inteligencia', label: 'OSC / Intel.', restrictedForOperator: false },
-            ] as const
-          )
-            .filter((navItem) => !(isStrictOperator && navItem.restrictedForOperator))
-            .map((navItem) => (
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {isRealCommandAdmin && (
               <button
-                key={navItem.id}
                 type="button"
-                onClick={() => setActiveTab(navItem.id)}
-                className={`h-14 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1 ${
-                  activeTab === navItem.id
-                    ? 'border-emerald-500 text-white'
-                    : 'border-transparent hover:text-slate-200'
+                onClick={() => setPreviewAsOperator((prev) => !prev)}
+                className={`${
+                  isOperatorPreviewActive ? 'hidden md:inline-flex' : 'hidden 2xl:inline-flex'
+                } items-center gap-1.5 px-2.5 py-2 text-xs font-semibold border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isOperatorPreviewActive
+                    ? 'bg-amber-600 hover:bg-amber-500 border-amber-300 text-white shadow'
+                    : 'text-indigo-100 hover:text-white bg-indigo-950/75 hover:bg-indigo-900/85 border-indigo-500/50'
                 }`}
+                title={
+                  isOperatorPreviewActive
+                    ? 'Salir de la vista previa y volver a tu rol de Administrador'
+                    : 'Simular en vivo la interfaz exacta que observa un Usuario Operador'
+                }
               >
-                <span>{navItem.label}</span>
-                {navItem.id === 'vial' && activePlanCandadoAlerts.length > 0 && (
-                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                {isOperatorPreviewActive ? (
+                  <EyeOff className="w-3.5 h-3.5 text-amber-100" />
+                ) : (
+                  <Eye className="w-3.5 h-3.5 text-indigo-300" />
                 )}
-                {navItem.id === 'osint' && unverifiedOsintCount > 0 && (
-                  <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+                <span>{isOperatorPreviewActive ? 'Salir Vista Operador' : 'Vista Operador'}</span>
+              </button>
+            )}
+            {isCommandAdmin && (
+              <button
+                type="button"
+                onClick={() =>
+                  openAuditModal(pendingOfficers.length > 0 ? 'control_acceso' : 'usuarios')
+                }
+                className={`relative inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-2 text-xs font-semibold border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  pendingOfficers.length > 0
+                    ? 'bg-amber-950/90 hover:bg-amber-900 border-amber-500/80 text-amber-100'
+                    : 'text-slate-200 hover:text-white bg-[#16202E] hover:bg-[#1E2C3E] border-slate-700/80'
+                }`}
+                title="Usuarios, Privilegios, Control de Acceso y Auditoría (Solo Administrador)"
+              >
+                <ClipboardList
+                  className={`w-3.5 h-3.5 ${
+                    pendingOfficers.length > 0 ? 'text-amber-300' : 'text-emerald-400'
+                  }`}
+                />
+                <span className="hidden xl:inline">
+                  Usuarios y Privilegios ({officers.length})
+                </span>
+                {pendingOfficers.length > 0 ? (
+                  <span className="font-mono-tabular min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold inline-flex items-center justify-center animate-pulse">
+                    {pendingOfficers.length}
+                  </span>
+                ) : (
+                  auditLogs.some((l) => l.severidad === 'alerta_mal_uso') && (
+                    <span
+                      className="w-2 h-2 rounded-full bg-red-500"
+                      aria-label="Alertas de auditoría registradas"
+                    />
+                  )
                 )}
               </button>
-            ))}
-        </nav>
-
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {isRealCommandAdmin && (
-            <button
-              type="button"
-              onClick={() => setPreviewAsOperator((prev) => !prev)}
-              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                isOperatorPreviewActive
-                  ? 'bg-amber-600 hover:bg-amber-500 border-amber-300 text-white shadow'
-                  : 'text-indigo-100 hover:text-white bg-indigo-950/75 hover:bg-indigo-900/85 border-indigo-500/50'
-              }`}
-              title={
-                isOperatorPreviewActive
-                  ? 'Salir de la vista previa y volver a tu rol de Administrador'
-                  : 'Simular en vivo la interfaz exacta que observa un Usuario Operador'
+            )}
+            <NotificationBellMenu
+              permission={pushPermission}
+              prefs={pushPrefs}
+              alerts={alertHistory}
+              onRequestPermission={handleRequestPushPermission}
+              onUpdatePrefs={handleUpdatePushPrefs}
+              onSendTestAlert={handleSendTestPushAlert}
+              onLocateAlert={focusAlertOnMap}
+              onOpenAccessControl={
+                isCommandAdmin ? () => openAuditModal('control_acceso') : undefined
               }
+              onOpenSettings={() =>
+                setSettingsModal({ open: true, initialTab: 'notificaciones' })
+              }
+              onMarkAllRead={() =>
+                setAlertHistory((prev) => prev.map((a) => ({ ...a, read: true })))
+              }
+              onClearAlerts={() => setAlertHistory([])}
+            />
+            <a
+              href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.ven911.phone)}`}
+              className="inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 py-2 text-xs font-bold text-white bg-red-700 hover:bg-red-600 border border-red-400/70 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title={`${EMERGENCY_CALL_CONTACTS.ven911.fullLabel} (${EMERGENCY_CALL_CONTACTS.ven911.phone})`}
+              aria-label="Llamar al 911 Emergencias"
             >
-              {isOperatorPreviewActive ? (
-                <EyeOff className="w-3.5 h-3.5 text-amber-100" />
-              ) : (
-                <Eye className="w-3.5 h-3.5 text-indigo-300" />
-              )}
-              <span>{isOperatorPreviewActive ? 'Salir Vista Operador' : 'Vista Operador'}</span>
-            </button>
-          )}
-          {isCommandAdmin && (
+              <Phone className="w-3.5 h-3.5 text-red-100" />
+              <span>911</span>
+            </a>
+            <a
+              href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.siipol.phone)}`}
+              className="hidden 2xl:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-600 border border-sky-400/70 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title={`${EMERGENCY_CALL_CONTACTS.siipol.fullLabel} (${EMERGENCY_CALL_CONTACTS.siipol.phone})`}
+              aria-label="Llamar a SIIPOL"
+            >
+              <Phone className="w-3.5 h-3.5 text-sky-100" />
+              <span>SIIPOL</span>
+            </a>
+            {canOperateField && (
+              <button
+                type="button"
+                onClick={() => setPlanCandadoModal({ open: true, liftingAlert: null })}
+                className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-extrabold text-white bg-rose-600 hover:bg-rose-500 border border-rose-400/70 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+                title="Activar Plan Candado Digital (Cierre perimetral en ejes viales y PAC en 30 km)"
+                aria-label="Activar Plan Candado"
+              >
+                <Lock className="w-3.5 h-3.5 text-rose-100" />
+                <span className="hidden xl:inline">Activar Plan Candado</span>
+                <span className="hidden lg:inline xl:hidden">Plan Candado</span>
+                <span className="lg:hidden">Candado</span>
+              </button>
+            )}
+            {canViewOperationalOverview && (
+              <button
+                type="button"
+                onClick={() => setSitrepModalOpen(true)}
+                className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-bold text-emerald-50 hover:text-white bg-emerald-700/90 hover:bg-emerald-600 border border-emerald-400/60 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+                title="Generar Parte Situacional Automatizado (SITREP 24h, Turno Diurno/Nocturno, PDF y Mensajería)"
+                aria-label="Generar Parte Situacional (24h)"
+              >
+                <FileText className="w-4 h-4 text-emerald-100" />
+                <span className="hidden xl:inline">Generar Parte Situacional (24h)</span>
+                <span className="hidden lg:inline xl:hidden">SITREP 24h</span>
+                <span className="lg:hidden">SITREP</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() =>
-                openAuditModal(pendingOfficers.length > 0 ? 'control_acceso' : 'usuarios')
+                setSettingsModal({ open: true, initialTab: 'notificaciones' })
               }
-              className={`relative inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-2 text-xs font-semibold border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                pendingOfficers.length > 0
-                  ? 'bg-amber-950/90 hover:bg-amber-900 border-amber-500/80 text-amber-100'
+              className="hidden 2xl:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-200 hover:text-white bg-[#16202E] hover:bg-[#1E2C3E] border border-slate-700/80 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Perfil y Ajustes de Notificaciones Push (S.O.S, Novedades e Inteligencia)"
+              aria-label="Abrir perfil y ajustes de notificaciones"
+            >
+              <Settings className="w-4 h-4 text-emerald-400" />
+              <span>Ajustes</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleToggleViewMode()}
+              className={`hidden 2xl:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isFullscreen
+                  ? 'text-amber-100 bg-amber-950/80 hover:bg-amber-900 border-amber-500/70'
                   : 'text-slate-200 hover:text-white bg-[#16202E] hover:bg-[#1E2C3E] border-slate-700/80'
               }`}
-              title="Usuarios, Privilegios, Control de Acceso y Auditoría (Solo Administrador)"
+              title={isFullscreen ? 'Ver en ventana (ESC)' : 'Ver en pantalla completa'}
+              aria-label={isFullscreen ? 'Ver en ventana' : 'Ver en pantalla completa'}
             >
-              <ClipboardList
-                className={`w-3.5 h-3.5 ${
-                  pendingOfficers.length > 0 ? 'text-amber-300' : 'text-emerald-400'
-                }`}
-              />
-              <span className="hidden lg:inline">
-                Usuarios y Privilegios ({officers.length})
-              </span>
-              {pendingOfficers.length > 0 ? (
-                <span className="font-mono-tabular min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold inline-flex items-center justify-center animate-pulse">
-                  {pendingOfficers.length}
-                </span>
+              {isFullscreen ? (
+                <Minimize2 className="w-4 h-4 text-amber-300" />
               ) : (
-                auditLogs.some((l) => l.severidad === 'alerta_mal_uso') && (
-                  <span
-                    className="w-2 h-2 rounded-full bg-red-500"
-                    aria-label="Alertas de auditoría registradas"
-                  />
-                )
+                <Maximize2 className="w-4 h-4 text-emerald-400" />
               )}
+              <span>{isFullscreen ? 'Ventana' : 'Pantalla completa'}</span>
             </button>
-          )}
-          <NotificationBellMenu
-            permission={pushPermission}
-            prefs={pushPrefs}
-            alerts={alertHistory}
-            onRequestPermission={handleRequestPushPermission}
-            onUpdatePrefs={handleUpdatePushPrefs}
-            onSendTestAlert={handleSendTestPushAlert}
-            onLocateAlert={focusAlertOnMap}
-            onOpenAccessControl={
-              isCommandAdmin ? () => openAuditModal('control_acceso') : undefined
-            }
-            onOpenSettings={() =>
-              setSettingsModal({ open: true, initialTab: 'notificaciones' })
-            }
-            onMarkAllRead={() =>
-              setAlertHistory((prev) => prev.map((a) => ({ ...a, read: true })))
-            }
-            onClearAlerts={() => setAlertHistory([])}
-          />
-          <a
-            href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.ven911.phone)}`}
-            className="inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 py-2 text-xs font-bold text-white bg-red-700 hover:bg-red-600 border border-red-400/70 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            title={`${EMERGENCY_CALL_CONTACTS.ven911.fullLabel} (${EMERGENCY_CALL_CONTACTS.ven911.phone})`}
-            aria-label="Llamar al 911 Emergencias"
-          >
-            <Phone className="w-3.5 h-3.5 text-red-100" />
-            <span>911</span>
-          </a>
-          <a
-            href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.siipol.phone)}`}
-            className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-600 border border-sky-400/70 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            title={`${EMERGENCY_CALL_CONTACTS.siipol.fullLabel} (${EMERGENCY_CALL_CONTACTS.siipol.phone})`}
-            aria-label="Llamar a SIIPOL"
-          >
-            <Phone className="w-3.5 h-3.5 text-sky-100" />
-            <span>SIIPOL</span>
-          </a>
-          {canOperateField && (
             <button
               type="button"
-              onClick={() => setPlanCandadoModal({ open: true, liftingAlert: null })}
-              className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-extrabold text-white bg-rose-600 hover:bg-rose-500 border border-rose-400/70 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
-              title="Activar Plan Candado Digital (Cierre perimetral en ejes viales y PAC en 30 km)"
-              aria-label="Activar Plan Candado"
+              onClick={() => setHelpModalOpen(true)}
+              className="hidden 2xl:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-200 hover:text-white bg-[#16202E] hover:bg-[#1E2C3E] border border-slate-700/80 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Ayuda — Manual de uso de la aplicación"
+              aria-label="Abrir ayuda y guía de uso"
             >
-              <Lock className="w-3.5 h-3.5 text-rose-100" />
-              <span className="hidden 2xl:inline">Activar Plan Candado</span>
-              <span className="2xl:hidden">Plan Candado</span>
+              <HelpCircle className="w-4 h-4 text-sky-400" />
+              <span>Ayuda</span>
             </button>
-          )}
-          {canViewOperationalOverview && (
-            <button
-              type="button"
-              onClick={() => setSitrepModalOpen(true)}
-              className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-bold text-emerald-50 hover:text-white bg-emerald-700/90 hover:bg-emerald-600 border border-emerald-400/60 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
-              title="Generar Parte Situacional Automatizado (SITREP 24h, Turno Diurno/Nocturno, PDF y Mensajería)"
-              aria-label="Generar Parte Situacional (24h)"
-            >
-              <FileText className="w-4 h-4 text-emerald-100" />
-              <span className="hidden xl:inline">Generar Parte Situacional (24h)</span>
-              <span className="xl:hidden">SITREP 24h</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() =>
-              setSettingsModal({ open: true, initialTab: 'notificaciones' })
-            }
-            className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-200 hover:text-white bg-[#16202E] hover:bg-[#1E2C3E] border border-slate-700/80 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            title="Perfil y Ajustes de Notificaciones Push (S.O.S, Novedades e Inteligencia)"
-            aria-label="Abrir perfil y ajustes de notificaciones"
-          >
-            <Settings className="w-4 h-4 text-emerald-400" />
-            <span className="hidden xl:inline">Ajustes</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleToggleViewMode()}
-            className={`hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              isFullscreen
-                ? 'text-amber-100 bg-amber-950/80 hover:bg-amber-900 border-amber-500/70'
-                : 'text-slate-200 hover:text-white bg-[#16202E] hover:bg-[#1E2C3E] border-slate-700/80'
-            }`}
-            title={isFullscreen ? 'Ver en ventana (ESC)' : 'Ver en pantalla completa'}
-            aria-label={isFullscreen ? 'Ver en ventana' : 'Ver en pantalla completa'}
-          >
-            {isFullscreen ? (
-              <Minimize2 className="w-4 h-4 text-amber-300" />
-            ) : (
-              <Maximize2 className="w-4 h-4 text-emerald-400" />
+            {canManageCommissions && (
+              <button
+                type="button"
+                onClick={() => setCommissionModal({ open: true, editing: null })}
+                className="hidden sm:inline-flex items-center gap-1 px-2.5 md:px-3 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                title="Crear Nueva Comisión"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">Nueva Comisión</span>
+                <span className="lg:hidden">Comisión</span>
+              </button>
             )}
-            <span className="hidden 2xl:inline">
-              {isFullscreen ? 'Ventana' : 'Pantalla completa'}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setHelpModalOpen(true)}
-            className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-200 hover:text-white bg-[#16202E] hover:bg-[#1E2C3E] border border-slate-700/80 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            title="Ayuda — Manual de uso de la aplicación"
-            aria-label="Abrir ayuda y guía de uso"
-          >
-            <HelpCircle className="w-4 h-4 text-sky-400" />
-            <span className="hidden xl:inline">Ayuda</span>
-          </button>
-          {canManageCommissions && (
-            <button
-              type="button"
-              onClick={() => setCommissionModal({ open: true, editing: null })}
-              className="hidden sm:inline-flex items-center gap-1 px-2.5 md:px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              title="Crear Nueva Comisión"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Nueva Comisión</span>
-            </button>
-          )}
-          {/* Mobile Overflow Menu so all secondary options remain 1 tap away without overflowing */}
-          <div className="relative md:hidden">
-            <button
-              type="button"
-              onClick={() => setMobileHeaderMenuOpen((v) => !v)}
-              className={`inline-flex items-center justify-center p-2 text-xs font-semibold border rounded-md transition-colors cursor-pointer ${
-                mobileHeaderMenuOpen
-                  ? 'bg-emerald-900/80 border-emerald-400 text-white'
-                  : 'bg-[#16202E] hover:bg-[#1E2C3E] border-slate-700/80 text-slate-200'
-              }`}
-              aria-label="Más opciones"
-              aria-expanded={mobileHeaderMenuOpen}
-            >
-              <MoreVertical className="w-4 h-4" />
-            </button>
-            {mobileHeaderMenuOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-40"
-                  onClick={() => setMobileHeaderMenuOpen(false)}
-                />
-                <div className="absolute right-0 mt-1.5 w-56 bg-[#111822] border border-slate-700 rounded-lg shadow-2xl py-1.5 z-50 text-xs">
-                  {isRealCommandAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileHeaderMenuOpen(false);
-                        setPreviewAsOperator((prev) => !prev);
-                      }}
-                      className={`w-full px-3.5 py-2.5 flex items-center gap-2.5 font-semibold text-left cursor-pointer border-b border-slate-800 mb-1 pb-2.5 ${
-                        isOperatorPreviewActive
-                          ? 'text-amber-300 hover:bg-amber-950/50'
-                          : 'text-indigo-200 hover:bg-slate-800/80'
-                      }`}
-                    >
-                      {isOperatorPreviewActive ? (
-                        <EyeOff className="w-4 h-4 text-amber-400 shrink-0" />
-                      ) : (
-                        <Eye className="w-4 h-4 text-indigo-400 shrink-0" />
-                      )}
-                      {isOperatorPreviewActive ? 'Volver a Administrador' : 'Vista previa: Operador'}
-                    </button>
-                  )}
-                  <a
-                    href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.siipol.phone)}`}
-                    onClick={() => setMobileHeaderMenuOpen(false)}
-                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-sky-200 hover:bg-slate-800/80 font-semibold"
-                  >
-                    <Phone className="w-4 h-4 text-sky-400 shrink-0" />
-                    Llamar a SIIPOL
-                  </a>
-                  {canViewOperationalOverview && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileHeaderMenuOpen(false);
-                        setDailyReportOpen(true);
-                      }}
-                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-emerald-200 hover:bg-slate-800/80 font-semibold text-left cursor-pointer"
-                    >
-                      <FileText className="w-4 h-4 text-emerald-400 shrink-0" />
-                      Parte Operativo 24h
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileHeaderMenuOpen(false);
-                      void handleToggleViewMode();
-                    }}
-                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-slate-100 hover:bg-slate-800/80 font-semibold text-left cursor-pointer"
-                  >
-                    {isFullscreen ? (
-                      <Minimize2 className="w-4 h-4 text-amber-300 shrink-0" />
-                    ) : (
-                      <Maximize2 className="w-4 h-4 text-emerald-400 shrink-0" />
+
+            {/* Desktop Secondary Tools Dropdown (md to xl) */}
+            <div className="relative hidden md:block 2xl:hidden">
+              <button
+                type="button"
+                onClick={() => setDesktopToolsMenuOpen((v) => !v)}
+                className={`inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold border rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  desktopToolsMenuOpen
+                    ? 'bg-emerald-900/80 border-emerald-400 text-white'
+                    : 'bg-[#16202E] hover:bg-[#1E2C3E] border-slate-700/80 text-slate-200'
+                }`}
+                aria-label="Herramientas y opciones del sistema"
+                aria-expanded={desktopToolsMenuOpen}
+                title="SIIPOL, Vista Operador, Ajustes, Pantalla completa y Ayuda"
+              >
+                <Settings className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="hidden lg:inline">Sistema</span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              </button>
+              {desktopToolsMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setDesktopToolsMenuOpen(false)}
+                  />
+                  <div className="absolute right-0 mt-1.5 w-60 bg-[#111822] border border-slate-700 rounded-lg shadow-2xl py-1.5 z-50 text-xs">
+                    {isRealCommandAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDesktopToolsMenuOpen(false);
+                          setPreviewAsOperator((prev) => !prev);
+                        }}
+                        className={`w-full px-3.5 py-2.5 flex items-center gap-2.5 font-semibold text-left cursor-pointer border-b border-slate-800 mb-1 pb-2.5 ${
+                          isOperatorPreviewActive
+                            ? 'text-amber-300 hover:bg-amber-950/50'
+                            : 'text-indigo-200 hover:bg-slate-800/80'
+                        }`}
+                      >
+                        {isOperatorPreviewActive ? (
+                          <EyeOff className="w-4 h-4 text-amber-400 shrink-0" />
+                        ) : (
+                          <Eye className="w-4 h-4 text-indigo-400 shrink-0" />
+                        )}
+                        {isOperatorPreviewActive ? 'Salir Vista Operador' : 'Simular Vista Operador'}
+                      </button>
                     )}
-                    {isFullscreen ? 'Ver en ventana' : 'Pantalla completa'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileHeaderMenuOpen(false);
-                      setSettingsModal({ open: true, initialTab: 'notificaciones' });
-                    }}
-                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-slate-100 hover:bg-slate-800/80 font-semibold text-left cursor-pointer"
-                  >
-                    <Settings className="w-4 h-4 text-emerald-400 shrink-0" />
-                    Perfil y Ajustes
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileHeaderMenuOpen(false);
-                      setHelpModalOpen(true);
-                    }}
-                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-slate-100 hover:bg-slate-800/80 font-semibold text-left cursor-pointer border-t border-slate-800 mt-1 pt-2.5"
-                  >
-                    <HelpCircle className="w-4 h-4 text-sky-400 shrink-0" />
-                    Ayuda / Manual
-                  </button>
-                </div>
-              </>
-            )}
+                    <a
+                      href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.siipol.phone)}`}
+                      onClick={() => setDesktopToolsMenuOpen(false)}
+                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-sky-200 hover:bg-slate-800/80 font-semibold"
+                    >
+                      <Phone className="w-4 h-4 text-sky-400 shrink-0" />
+                      Llamar a SIIPOL
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDesktopToolsMenuOpen(false);
+                        setSettingsModal({ open: true, initialTab: 'notificaciones' });
+                      }}
+                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-slate-100 hover:bg-slate-800/80 font-semibold text-left cursor-pointer"
+                    >
+                      <Settings className="w-4 h-4 text-emerald-400 shrink-0" />
+                      Perfil y Ajustes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDesktopToolsMenuOpen(false);
+                        void handleToggleViewMode();
+                      }}
+                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-slate-100 hover:bg-slate-800/80 font-semibold text-left cursor-pointer"
+                    >
+                      {isFullscreen ? (
+                        <Minimize2 className="w-4 h-4 text-amber-300 shrink-0" />
+                      ) : (
+                        <Maximize2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      )}
+                      {isFullscreen ? 'Ver en ventana' : 'Pantalla completa'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDesktopToolsMenuOpen(false);
+                        setHelpModalOpen(true);
+                      }}
+                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-slate-100 hover:bg-slate-800/80 font-semibold text-left cursor-pointer border-t border-slate-800 mt-1 pt-2.5"
+                    >
+                      <HelpCircle className="w-4 h-4 text-sky-400 shrink-0" />
+                      Ayuda / Manual
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Mobile Overflow Menu (< md) */}
+            <div className="relative md:hidden">
+              <button
+                type="button"
+                onClick={() => setMobileHeaderMenuOpen((v) => !v)}
+                className={`inline-flex items-center justify-center p-2 text-xs font-semibold border rounded-md transition-colors cursor-pointer ${
+                  mobileHeaderMenuOpen
+                    ? 'bg-emerald-900/80 border-emerald-400 text-white'
+                    : 'bg-[#16202E] hover:bg-[#1E2C3E] border-slate-700/80 text-slate-200'
+                }`}
+                aria-label="Más opciones"
+                aria-expanded={mobileHeaderMenuOpen}
+              >
+                <MoreVertical className="w-4 h-4" />
+              </button>
+              {mobileHeaderMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setMobileHeaderMenuOpen(false)}
+                  />
+                  <div className="absolute right-0 mt-1.5 w-60 bg-[#111822] border border-slate-700 rounded-lg shadow-2xl py-1.5 z-50 text-xs">
+                    {isRealCommandAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileHeaderMenuOpen(false);
+                          setPreviewAsOperator((prev) => !prev);
+                        }}
+                        className={`w-full px-3.5 py-2.5 flex items-center gap-2.5 font-semibold text-left cursor-pointer border-b border-slate-800 mb-1 pb-2.5 ${
+                          isOperatorPreviewActive
+                            ? 'text-amber-300 hover:bg-amber-950/50'
+                            : 'text-indigo-200 hover:bg-slate-800/80'
+                        }`}
+                      >
+                        {isOperatorPreviewActive ? (
+                          <EyeOff className="w-4 h-4 text-amber-400 shrink-0" />
+                        ) : (
+                          <Eye className="w-4 h-4 text-indigo-400 shrink-0" />
+                        )}
+                        {isOperatorPreviewActive ? 'Volver a Administrador' : 'Vista previa: Operador'}
+                      </button>
+                    )}
+                    <a
+                      href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.siipol.phone)}`}
+                      onClick={() => setMobileHeaderMenuOpen(false)}
+                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-sky-200 hover:bg-slate-800/80 font-semibold"
+                    >
+                      <Phone className="w-4 h-4 text-sky-400 shrink-0" />
+                      Llamar a SIIPOL
+                    </a>
+                    {canOperateField && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileHeaderMenuOpen(false);
+                          setPlanCandadoModal({ open: true, liftingAlert: null });
+                        }}
+                        className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-rose-300 hover:bg-rose-950/50 font-semibold text-left cursor-pointer"
+                      >
+                        <Lock className="w-4 h-4 text-rose-400 shrink-0" />
+                        Activar Plan Candado
+                      </button>
+                    )}
+                    {canViewOperationalOverview && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileHeaderMenuOpen(false);
+                          setSitrepModalOpen(true);
+                        }}
+                        className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-emerald-200 hover:bg-slate-800/80 font-semibold text-left cursor-pointer"
+                      >
+                        <FileText className="w-4 h-4 text-emerald-400 shrink-0" />
+                        Generar Parte Situacional (24h)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileHeaderMenuOpen(false);
+                        void handleToggleViewMode();
+                      }}
+                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-slate-100 hover:bg-slate-800/80 font-semibold text-left cursor-pointer"
+                    >
+                      {isFullscreen ? (
+                        <Minimize2 className="w-4 h-4 text-amber-300 shrink-0" />
+                      ) : (
+                        <Maximize2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      )}
+                      {isFullscreen ? 'Ver en ventana' : 'Pantalla completa'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileHeaderMenuOpen(false);
+                        setSettingsModal({ open: true, initialTab: 'notificaciones' });
+                      }}
+                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-slate-100 hover:bg-slate-800/80 font-semibold text-left cursor-pointer"
+                    >
+                      <Settings className="w-4 h-4 text-emerald-400 shrink-0" />
+                      Perfil y Ajustes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileHeaderMenuOpen(false);
+                        setHelpModalOpen(true);
+                      }}
+                      className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-slate-100 hover:bg-slate-800/80 font-semibold text-left cursor-pointer border-t border-slate-800 mt-1 pt-2.5"
+                    >
+                      <HelpCircle className="w-4 h-4 text-sky-400 shrink-0" />
+                      Ayuda / Manual
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
+        </div>
+
+        {/* Row 2: Dedicated Full-Width Desktop Module Navigation Bar */}
+        <div className="hidden md:flex w-full border-t border-slate-800/80 bg-[#090F17]/95 px-2.5 sm:px-3.5 md:px-5">
+          <nav
+            aria-label="Navegación principal"
+            className="flex items-center gap-1 lg:gap-1.5 w-full min-w-0 text-xs font-medium text-slate-400 overflow-x-auto"
+          >
+            {(
+              [
+                { id: 'mapa', label: 'Mapa', restrictedForOperator: false },
+                { id: 'monitor', label: 'Monitor', restrictedForOperator: true },
+                { id: 'comando', label: 'Comando', restrictedForOperator: true },
+                { id: 'estadisticas', label: 'Estadísticas BI', restrictedForOperator: true },
+                { id: 'unidades', label: 'Monitoreo OSC', restrictedForOperator: false },
+                { id: 'vial', label: 'Control Vial', restrictedForOperator: false },
+                { id: 'osint', label: 'OSINT / Medios', restrictedForOperator: false },
+                { id: 'comisiones', label: 'Comisiones', restrictedForOperator: true },
+                { id: 'verificacion', label: 'Verificación', restrictedForOperator: false },
+                { id: 'criminalidad', label: 'Criminalidad', restrictedForOperator: true },
+                { id: 'inteligencia', label: 'OSC / Intel.', restrictedForOperator: false },
+              ] as const
+            )
+              .filter((navItem) => !(isStrictOperator && navItem.restrictedForOperator))
+              .map((navItem) => (
+                <button
+                  key={navItem.id}
+                  type="button"
+                  onClick={() => setActiveTab(navItem.id)}
+                  className={`h-10 px-2.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
+                    activeTab === navItem.id
+                      ? 'border-emerald-500 text-white bg-emerald-500/10 font-semibold'
+                      : 'border-transparent hover:text-slate-200 hover:bg-slate-800/40'
+                  }`}
+                >
+                  <span>{navItem.label}</span>
+                  {navItem.id === 'vial' && activePlanCandadoAlerts.length > 0 && (
+                    <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                  )}
+                  {navItem.id === 'osint' && unverifiedOsintCount > 0 && (
+                    <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+                  )}
+                </button>
+              ))}
+          </nav>
         </div>
       </header>
 

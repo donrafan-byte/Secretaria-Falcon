@@ -27,6 +27,8 @@ import {
 } from '../data/roadControlData';
 import { clampTrujilloCoords } from '../lib/geo';
 import { GeoCoordInput } from './GeoCoordInput';
+import { useAuth } from '../contexts/AuthContext';
+import { getOscAgencyMeta } from '../data/oscCatalog';
 
 export interface PacCheckpointFormPayload {
   codigo: string;
@@ -65,6 +67,12 @@ export const PacCheckpointFormModal: React.FC<PacCheckpointFormModalProps> = ({
   onClose,
   onSubmit,
 }) => {
+  const { permissions } = useAuth();
+  const lockedAgencyShort = permissions.lockedOrganismo
+    ? getOscAgencyMeta(permissions.lockedOrganismo).shortLabel
+    : null;
+  const isPacOrgRestricted = Boolean(lockedAgencyShort || permissions.allowedOrganismos);
+
   const [codigo, setCodigo] = useState(suggestedCode);
   const [nombre, setNombre] = useState('');
   const [tipo, setTipo] = useState<PacType>('fijo');
@@ -96,7 +104,12 @@ export const PacCheckpointFormModal: React.FC<PacCheckpointFormModalProps> = ({
       setCorredor(existingPac.corredor);
       setMunicipio(existingPac.municipio);
       setSectorKm(existingPac.sectorKm);
-      setOrganismos(existingPac.organismos.length > 0 ? existingPac.organismos : ['Polifalcón']);
+      const baseList = existingPac.organismos.length > 0 ? existingPac.organismos : ['Polifalcón'];
+      setOrganismos(
+        lockedAgencyShort && !baseList.includes(lockedAgencyShort)
+          ? [lockedAgencyShort, ...baseList]
+          : baseList
+      );
       setPieDeFuerza(existingPac.pieDeFuerza);
       setUnidadesAsignadas(existingPac.unidadesAsignadas);
       setEstatusVia(existingPac.estatusVia);
@@ -116,7 +129,13 @@ export const PacCheckpointFormModal: React.FC<PacCheckpointFormModalProps> = ({
       setCorredor(defaultCorredor);
       setMunicipio(corridor?.municipios[0] ?? 'Miranda');
       setSectorKm('');
-      setOrganismos(['GNB', 'Polifalcón']);
+      setOrganismos(
+        lockedAgencyShort
+          ? [lockedAgencyShort]
+          : permissions.isMilitaryArticulation
+            ? ['ZODI', 'GNB']
+            : ['GNB', 'Polifalcón']
+      );
       setPieDeFuerza(12);
       setUnidadesAsignadas(2);
       setEstatusVia('fluido');
@@ -129,7 +148,7 @@ export const PacCheckpointFormModal: React.FC<PacCheckpointFormModalProps> = ({
       setActivo(true);
     }
     setCustomOrganismo('');
-  }, [open, existingPac, defaultCorredor, suggestedCode]);
+  }, [open, existingPac, defaultCorredor, suggestedCode, lockedAgencyShort, permissions.isMilitaryArticulation]);
 
   const corridorAnchors = useMemo(
     () => ROAD_CORRIDOR_MAP[corredor]?.coordinates ?? [],
@@ -139,6 +158,7 @@ export const PacCheckpointFormModal: React.FC<PacCheckpointFormModalProps> = ({
   if (!open) return null;
 
   const toggleAgency = (agency: string) => {
+    if (lockedAgencyShort) return;
     setOrganismos((prev) => {
       if (prev.includes(agency)) {
         if (prev.length === 1) return prev;
@@ -150,6 +170,7 @@ export const PacCheckpointFormModal: React.FC<PacCheckpointFormModalProps> = ({
   };
 
   const handleAddCustomAgency = () => {
+    if (lockedAgencyShort) return;
     const clean = customOrganismo.trim();
     if (clean.length < 2 || organismos.length >= 8) return;
     if (!organismos.includes(clean)) {
@@ -376,28 +397,30 @@ export const PacCheckpointFormModal: React.FC<PacCheckpointFormModalProps> = ({
                 <Shield className="w-3.5 h-3.5 text-amber-400" />
                 <span>Organismo(s) a Cargo ({organismos.length}/8)</span>
               </label>
-              <div className="flex items-center gap-1">
-                <input
-                  type="text"
-                  value={customOrganismo}
-                  onChange={(e) => setCustomOrganismo(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddCustomAgency();
-                    }
-                  }}
-                  placeholder="Agregar otro OSC..."
-                  className="px-2 py-1 rounded bg-[#0B1117] border border-slate-700 text-[11px] text-slate-100 w-32 focus:outline-none focus:border-sky-500"
-                />
-                <button
-                  type="button"
-                  onClick={handleAddCustomAgency}
-                  className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] text-slate-200 cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" />
-                </button>
-              </div>
+              {!isPacOrgRestricted && (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={customOrganismo}
+                    onChange={(e) => setCustomOrganismo(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddCustomAgency();
+                      }
+                    }}
+                    placeholder="Agregar otro OSC..."
+                    className="px-2 py-1 rounded bg-[#0B1117] border border-slate-700 text-[11px] text-slate-100 w-32 focus:outline-none focus:border-sky-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCustomAgency}
+                    className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] text-slate-200 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
             </div>
             <div className="flex flex-wrap gap-1.5">
               {Array.from(new Set([...PAC_AGENCY_OPTIONS, ...organismos])).map((agency) => {
@@ -406,8 +429,11 @@ export const PacCheckpointFormModal: React.FC<PacCheckpointFormModalProps> = ({
                   <button
                     key={agency}
                     type="button"
+                    disabled={Boolean(lockedAgencyShort)}
                     onClick={() => toggleAgency(agency)}
-                    className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold transition-colors ${
+                      lockedAgencyShort ? 'cursor-not-allowed opacity-85' : 'cursor-pointer'
+                    } ${
                       selected
                         ? 'bg-sky-500/20 border-sky-400 text-sky-200'
                         : 'bg-[#0B1117] border-slate-800 text-slate-400 hover:border-slate-600 hover:text-slate-200'
@@ -418,6 +444,11 @@ export const PacCheckpointFormModal: React.FC<PacCheckpointFormModalProps> = ({
                 );
               })}
             </div>
+            {lockedAgencyShort && (
+              <p className="text-[10px] text-amber-300/90 mt-1">
+                Organismo preseleccionado y bloqueado a {lockedAgencyShort} por perfil de rol.
+              </p>
+            )}
           </div>
 
           {/* Semáforo Vial */}

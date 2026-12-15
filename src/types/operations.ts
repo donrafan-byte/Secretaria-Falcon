@@ -70,6 +70,9 @@ export interface ZoneUnit {
   lat: number;
   lng: number;
   notas: string;
+  creadoPor?: string;
+  organismoOrigen?: string;
+  fechaHoraRegistro?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -130,6 +133,9 @@ export interface FleetVehicle {
   municipio: string;
   fechaReporte: string;
   reportadoPor: string;
+  creadoPor?: string;
+  organismoOrigen?: string;
+  fechaHoraRegistro?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -609,6 +615,9 @@ export interface Commission {
   vistoBuenoPor?: string;
   vistoBuenoPorUid?: string;
   vistoBuenoAt?: Timestamp;
+  creadoPor?: string;
+  organismoOrigen?: string;
+  fechaHoraRegistro?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -669,6 +678,9 @@ export interface Incident {
   bienesAfectados?: string;
   fotoDataUrl?: string;
   fotoCoordenadas?: string;
+  creadoPor?: string;
+  organismoOrigen?: string;
+  fechaHoraRegistro?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -719,6 +731,9 @@ export interface PatrolPoint {
   dronRadioCoberturaM?: number;
   mediaCount?: number;
   hasVideo?: boolean;
+  creadoPor?: string;
+  organismoOrigen?: string;
+  fechaHoraRegistro?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -1711,6 +1726,12 @@ export type OfficerPrivilege =
   | 'supervisor'
   | 'administrador';
 
+export type RbacRole =
+  | 'administrador_mando'
+  | 'articulacion_militar'
+  | 'operador_policial'
+  | 'operador_riesgo';
+
 export interface OfficerProfile {
   id: string;
   uid: string;
@@ -1727,6 +1748,8 @@ export interface OfficerProfile {
   perfilCompleto?: boolean;
   accessStatus?: OfficerAccessStatus;
   privilegio?: OfficerPrivilege;
+  rbacRole?: RbacRole;
+  organismoAsignado?: string;
   privilegioActualizadoPor?: string;
   privilegioActualizadoAt?: Timestamp;
   authorizedBy?: string;
@@ -2131,6 +2154,9 @@ export interface PacCheckpoint {
   lat: number;
   lng: number;
   activo: boolean;
+  creadoPor?: string;
+  organismoOrigen?: string;
+  fechaHoraRegistro?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -2173,6 +2199,9 @@ export interface PlanCandadoAlert {
   activadoPor: string;
   levantadoPor?: string;
   motivoLevantamiento?: string;
+  creadoPor?: string;
+  organismoOrigen?: string;
+  fechaHoraRegistro?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
   levantadoAt?: Timestamp;
@@ -2255,6 +2284,9 @@ export interface OsintAlert {
   mencionesEstimadas: number;
   reportadoPor: string;
   verificadoPor?: string;
+  creadoPor?: string;
+  organismoOrigen?: string;
+  fechaHoraRegistro?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

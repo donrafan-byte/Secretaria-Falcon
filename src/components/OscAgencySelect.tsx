@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Plus, Shield } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Lock, Plus, Shield } from 'lucide-react';
 import {
   ADI_FALCON_PRESETS,
   getGroupedOscOptions,
@@ -7,6 +7,7 @@ import {
   isBuiltInOscAgency,
   normalizeOscAgencyId,
 } from '../data/oscCatalog';
+import { useAuth } from '../contexts/AuthContext';
 
 interface OscAgencySelectProps {
   label?: string;
@@ -16,6 +17,10 @@ interface OscAgencySelectProps {
   required?: boolean;
   includeRectorOption?: boolean;
   compact?: boolean;
+  locked?: boolean;
+  lockedReason?: string;
+  allowedAgencies?: string[] | null;
+  bypassRbacLock?: boolean;
   onChange: (nextOrganismo: string, nextAdiDetalle: string) => void;
   onRegisterCustomAgency?: (name: string) => void;
 }
@@ -30,10 +35,59 @@ export const OscAgencySelect: React.FC<OscAgencySelectProps> = ({
   required = true,
   includeRectorOption = true,
   compact = false,
+  locked,
+  lockedReason,
+  allowedAgencies,
+  bypassRbacLock = false,
   onChange,
   onRegisterCustomAgency,
 }) => {
-  const normalizedVal = value ? normalizeOscAgencyId(value) : 'POLIFALCON';
+  const { permissions, activeSession } = useAuth();
+
+  const effectiveLocked =
+    locked !== undefined
+      ? locked
+      : !bypassRbacLock && Boolean(permissions.lockedOrganismo);
+  const effectiveAllowedAgencies =
+    allowedAgencies !== undefined
+      ? allowedAgencies
+      : !bypassRbacLock
+        ? permissions.allowedOrganismos
+        : null;
+
+  const lockedTarget =
+    effectiveLocked && permissions.lockedOrganismo && !bypassRbacLock
+      ? permissions.lockedOrganismo
+      : effectiveLocked && effectiveAllowedAgencies?.length === 1
+        ? effectiveAllowedAgencies[0]
+        : null;
+
+  const normalizedVal = useMemo(() => {
+    if (lockedTarget) return normalizeOscAgencyId(lockedTarget);
+    const base = value ? normalizeOscAgencyId(value) : 'POLIFALCON';
+    if (
+      effectiveAllowedAgencies &&
+      effectiveAllowedAgencies.length > 0 &&
+      !effectiveAllowedAgencies.some((a) => normalizeOscAgencyId(a) === base)
+    ) {
+      return normalizeOscAgencyId(effectiveAllowedAgencies[0]);
+    }
+    return base;
+  }, [lockedTarget, value, effectiveAllowedAgencies]);
+
+  // Synchronize parent form value immediately if RBAC requires a locked or scoped organism
+  useEffect(() => {
+    if (bypassRbacLock) return;
+    const currentNorm = value ? normalizeOscAgencyId(value) : '';
+    if (normalizedVal && currentNorm !== normalizedVal) {
+      const nextAdi =
+        normalizedVal === 'ADI'
+          ? adiDetalle || activeSession?.adiDetalle || ''
+          : '';
+      onChange(normalizedVal, nextAdi);
+    }
+  }, [bypassRbacLock, value, normalizedVal, adiDetalle, activeSession?.adiDetalle, onChange]);
+
   const [creatingCustom, setCreatingCustom] = useState(false);
   const [customDraft, setCustomDraft] = useState('');
 
@@ -45,23 +99,31 @@ export const OscAgencySelect: React.FC<OscAgencySelectProps> = ({
     return list;
   }, [customAgencies, normalizedVal]);
 
-  const grouped = useMemo(
-    () =>
-      getGroupedOscOptions(allCustomAgencies).map((group) => ({
-        ...group,
-        agencies: includeRectorOption
-          ? group.agencies
-          : group.agencies.filter((a) => !a.isRector),
-      })),
-    [allCustomAgencies, includeRectorOption]
-  );
+  const grouped = useMemo(() => {
+    const allowedSet =
+      effectiveAllowedAgencies && effectiveAllowedAgencies.length > 0
+        ? new Set(effectiveAllowedAgencies.map((a) => normalizeOscAgencyId(a)))
+        : null;
+
+    return getGroupedOscOptions(allCustomAgencies).map((group) => ({
+      ...group,
+      agencies: group.agencies.filter((a) => {
+        if (!includeRectorOption && a.isRector) return false;
+        if (allowedSet && !allowedSet.has(normalizeOscAgencyId(a.id))) return false;
+        return true;
+      }),
+    }));
+  }, [allCustomAgencies, includeRectorOption, effectiveAllowedAgencies]);
 
   const selectedMeta = useMemo(
     () => getOscAgencyMeta(normalizedVal),
     [normalizedVal]
   );
 
+  const allowCustomOther = !effectiveLocked && !effectiveAllowedAgencies;
+
   const handleSelectChange = (nextVal: string) => {
+    if (effectiveLocked) return;
     if (nextVal === OTHER_SENTINEL) {
       setCreatingCustom(true);
       setCustomDraft('');
@@ -87,7 +149,11 @@ export const OscAgencySelect: React.FC<OscAgencySelectProps> = ({
       <div>
         <div className="flex items-center justify-between gap-2 mb-1">
           <label className="text-[11px] font-semibold text-sky-300 flex items-center gap-1">
-            <Shield className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            {effectiveLocked ? (
+              <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            ) : (
+              <Shield className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            )}
             {label}
           </label>
           {!creatingCustom && (
@@ -103,14 +169,18 @@ export const OscAgencySelect: React.FC<OscAgencySelectProps> = ({
 
         <select
           required={required && !creatingCustom}
+          disabled={effectiveLocked}
           value={selectValue}
           onChange={(e) => handleSelectChange(e.target.value)}
-          className={`w-full bg-[#0B1117] border border-sky-700/60 rounded-md px-2.5 ${
+          className={`w-full bg-[#0B1117] border ${
+            effectiveLocked ? 'border-amber-500/45 opacity-85 cursor-not-allowed' : 'border-sky-700/60'
+          } rounded-md px-2.5 ${
             compact ? 'py-1.5 text-xs' : 'py-2 text-xs'
           } text-white focus:outline-none focus:border-sky-400`}
         >
           {grouped.map(({ category, agencies }) => {
             if (category.id === 'otros_osc') {
+              if (!allowCustomOther && agencies.length === 0) return null;
               return (
                 <optgroup key={category.id} label={category.label}>
                   {agencies.map((agency) => (
@@ -118,9 +188,11 @@ export const OscAgencySelect: React.FC<OscAgencySelectProps> = ({
                       {agency.shortLabel} — Otro OSC
                     </option>
                   ))}
-                  <option value={OTHER_SENTINEL}>
-                    + Agregar otro organismo (Otros OSC)...
-                  </option>
+                  {allowCustomOther && (
+                    <option value={OTHER_SENTINEL}>
+                      + Agregar otro organismo (Otros OSC)...
+                    </option>
+                  )}
                 </optgroup>
               );
             }
@@ -138,6 +210,18 @@ export const OscAgencySelect: React.FC<OscAgencySelectProps> = ({
             );
           })}
         </select>
+
+        {(effectiveLocked || effectiveAllowedAgencies) && (
+          <p className="text-[10px] text-amber-300/90 mt-1 flex items-center gap-1">
+            <Lock className="w-3 h-3 shrink-0" />
+            <span>
+              {lockedReason ||
+                (effectiveLocked
+                  ? `Organismo bloqueado por compartimentación de rol (${selectedMeta.shortLabel}).`
+                  : `Ámbito restringido a Defensa Integral (${effectiveAllowedAgencies?.join(' / ')}).`)}
+            </span>
+          </p>
+        )}
       </div>
 
       {/* Especificar ADI cuando se selecciona ADI */}
@@ -166,7 +250,7 @@ export const OscAgencySelect: React.FC<OscAgencySelectProps> = ({
       )}
 
       {/* Alta dinámica de "Otros OSC" */}
-      {creatingCustom && (
+      {allowCustomOther && creatingCustom && (
         <div className="bg-violet-950/40 border border-violet-500/50 rounded-md p-2.5 space-y-2">
           <label className="block text-[11px] font-semibold text-violet-200">
             Nombre del Nuevo Organismo / Ente Articulado (Otros OSC) *

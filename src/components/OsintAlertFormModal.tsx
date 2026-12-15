@@ -30,6 +30,7 @@ import {
 import { clampTrujilloCoords, findTrujilloMunicipalityAtCoords } from '../lib/geo';
 import { GeoCoordInput } from './GeoCoordInput';
 import { OscAgencySelect } from './OscAgencySelect';
+import { useAuth } from '../contexts/AuthContext';
 
 export type OsintAlertFormPayload = Omit<
   OsintAlert,
@@ -83,7 +84,10 @@ export const OsintAlertFormModal: React.FC<OsintAlertFormModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const { permissions, activeSession } = useAuth();
   const isEditing = Boolean(existingAlert);
+  const effectiveReporterName =
+    activeSession?.displayName?.trim() || defaultReporterName;
 
   const seedCoords = initialCoords
     ? clampTrujilloCoords(initialCoords.lat, initialCoords.lng)
@@ -135,7 +139,11 @@ export const OsintAlertFormModal: React.FC<OsintAlertFormModalProps> = ({
     existingAlert?.verificacion ?? initialDraft?.verificacion ?? 'sin_verificar'
   );
   const [oscAsignado, setOscAsignado] = useState(
-    existingAlert?.oscAsignado ?? initialDraft?.oscAsignado ?? 'POLIFALCON'
+    existingAlert?.oscAsignado ??
+      initialDraft?.oscAsignado ??
+      permissions.lockedOrganismo ??
+      permissions.allowedOrganismos?.[0] ??
+      'POLIFALCON'
   );
   const [notaVerificacion, setNotaVerificacion] = useState(
     existingAlert?.notaVerificacion ?? initialDraft?.notaVerificacion ?? ''
@@ -254,12 +262,12 @@ export const OsintAlertFormModal: React.FC<OsintAlertFormModalProps> = ({
       notaVerificacion: notaVerificacion.trim().slice(0, 400),
       escalatedIncidentId: existingAlert?.escalatedIncidentId ?? '',
       mencionesEstimadas: Math.max(1, Math.min(100000, Math.round(Number(mencionesEstimadas) || 1))),
-      reportadoPor: (existingAlert?.reportadoPor || defaultReporterName || 'Analista OSINT').slice(
+      reportadoPor: (existingAlert?.reportadoPor || effectiveReporterName || 'Analista OSINT').slice(
         0,
         120
       ),
       ...(verificacion !== 'sin_verificar'
-        ? { verificadoPor: (defaultReporterName || 'Sala Situacional SSC').slice(0, 120) }
+        ? { verificadoPor: (effectiveReporterName || 'Sala Situacional SSC').slice(0, 120) }
         : existingAlert?.verificadoPor
           ? { verificadoPor: existingAlert.verificadoPor }
           : {}),

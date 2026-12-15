@@ -57,6 +57,12 @@ import { FleetReadinessView } from './FleetReadinessView';
 import type { FleetVehicleFormPayload } from './FleetVehicleFormModal';
 import { HydroMeteoRiskPanel } from './HydroMeteoRiskPanel';
 import type { HydroMeteoNodeReading } from '../lib/hydroMeteo';
+import { useAuth } from '../contexts/AuthContext';
+import {
+  canDeleteScopedRecord,
+  canEditScopedRecord,
+  formatTraceabilityLine,
+} from '../lib/rbac';
 
 interface ZoneUnitsViewProps {
   zoneUnits: ZoneUnit[];
@@ -162,6 +168,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
   onFocusHydroNodeOnMap,
   onDeployHydroPreventive,
 }) => {
+  const { activeSession, permissions } = useAuth();
   const [oscSubTab, setOscSubTab] = useState<'despliegue' | 'apresto'>('despliegue');
   const [selectedCategory, setSelectedCategory] = useState<OscCategoryId | 'ALL'>('ALL');
   const [selectedAgency, setSelectedAgency] = useState<string>('ALL');
@@ -459,18 +466,23 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
   }, [selectedAgency, selectedAdiFilter, selectedCategory]);
 
   const canModifyUnit = (u: ZoneUnit) => {
-    if (!canOperate) return false;
+    if (!canOperate || !activeSession) return false;
     if (u.nivel === 'comando_zona') return isCommandAdmin;
-    return canModerate || u.ownerId === currentUserUid;
+    if (isCommandAdmin) return true;
+    return canEditScopedRecord(activeSession, u, {
+      allowSystemRefForAdminOrMilitary: true,
+    });
   };
 
   const canDeleteUnit = (u: ZoneUnit) =>
-    !isRestrictedOperator &&
-    canModerate &&
-    !u.id.startsWith('cz23_ref_') &&
-    !u.id.startsWith('ssc_falcon_ref_') &&
-    u.nivel !== 'comando_zona' &&
-    (isCommandAdmin || u.ownerId === currentUserUid);
+    Boolean(
+      !isRestrictedOperator &&
+      activeSession &&
+      !u.id.startsWith('cz23_ref_') &&
+      !u.id.startsWith('ssc_falcon_ref_') &&
+      u.nivel !== 'comando_zona' &&
+      (isCommandAdmin || canDeleteScopedRecord(activeSession!, u))
+    );
 
   const handleSelectCategory = (cat: OscCategoryId | 'ALL') => {
     setSelectedCategory(cat);
@@ -624,6 +636,13 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
               {unit.notas}
             </p>
           )}
+          <div className="text-[10px] text-slate-400 pt-1 border-t border-slate-800/60">
+            {formatTraceabilityLine({
+              ...unit,
+              organismoOrigen: unit.organismoOrigen || osc.id,
+              creadoPor: unit.creadoPor || unit.comandante,
+            })}
+          </div>
         </div>
 
         {/* Action Bar */}
@@ -646,7 +665,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
               <MapPin className="w-3 h-3 text-sky-400" />
               Mapa
             </button>
-            {canOperate && (
+            {canOperate && permissions.canManageCommissions && (
               <button
                 type="button"
                 onClick={() => onDeployCommissionFromUnit(unit)}
@@ -1184,6 +1203,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
         zoneUnits={zoneUnits}
         friendlyForces={friendlyForces}
         isRiskManagementFocused={
+          permissions.isRiskFocused ||
           selectedCategory === 'gestion_riesgo' ||
           selectedAgency === 'PROTECCION_CIVIL' ||
           selectedAgency === 'BOMBEROS'

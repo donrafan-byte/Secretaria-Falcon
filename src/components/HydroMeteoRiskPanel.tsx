@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Building2,
   ChevronDown,
   ChevronUp,
   Cloud,
@@ -9,6 +10,7 @@ import {
   CloudSun,
   Loader2,
   MapPin,
+  Package,
   Phone,
   RefreshCw,
   ShieldAlert,
@@ -17,10 +19,14 @@ import {
 } from 'lucide-react';
 import type { FriendlyForce, ZoneUnit } from '../types/operations';
 import {
+  FALCON_RISK_FACILITIES,
   HYDRO_RISK_STYLES,
+  RISK_FACILITY_CATEGORY_LABELS,
+  RISK_FACILITY_STATUS_STYLES,
   getWmoConditionKind,
   resolveNearestPcOrBomberosUnit,
   type HydroMeteoNodeReading,
+  type RiskFacilityCategory,
 } from '../lib/hydroMeteo';
 import { sanitizePhoneForTel } from '../lib/geo';
 
@@ -78,6 +84,7 @@ export const HydroMeteoRiskPanel: React.FC<HydroMeteoRiskPanelProps> = ({
   onDeployPreventiveUnit,
 }) => {
   const [expandedBoard, setExpandedBoard] = useState(false);
+  const [facilityFilter, setFacilityFilter] = useState<'all' | RiskFacilityCategory>('all');
 
   const alertedNodes = useMemo(
     () =>
@@ -99,6 +106,14 @@ export const HydroMeteoRiskPanel: React.FC<HydroMeteoRiskPanelProps> = ({
   const yellowCount = useMemo(
     () => nodes.filter((n) => n.riskLevel === 'amarillo').length,
     [nodes]
+  );
+
+  const filteredRiskFacilities = useMemo(
+    () =>
+      FALCON_RISK_FACILITIES.filter(
+        (f) => facilityFilter === 'all' || f.categoria === facilityFilter
+      ),
+    [facilityFilter]
   );
 
   const showFullBoard = isRiskManagementFocused || expandedBoard;
@@ -150,7 +165,7 @@ export const HydroMeteoRiskPanel: React.FC<HydroMeteoRiskPanelProps> = ({
             onClick={() => setExpandedBoard(true)}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-teal-950/80 hover:bg-teal-900/80 border border-teal-600/50 text-[11px] font-semibold text-teal-200 cursor-pointer"
           >
-            Ver 9 nodos climáticos
+            Ver 9 nodos climáticos y refugios
             <ChevronDown className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -217,7 +232,7 @@ export const HydroMeteoRiskPanel: React.FC<HydroMeteoRiskPanelProps> = ({
                   onClick={() => setExpandedBoard((v) => !v)}
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-black/35 hover:bg-black/55 border border-slate-600 text-xs font-semibold text-slate-100 cursor-pointer"
                 >
-                  {expandedBoard ? 'Ocultar tablero' : `Ver ${nodes.length} nodos`}
+                  {expandedBoard ? 'Ocultar tablero' : `Ver ${nodes.length} nodos y refugios`}
                   {expandedBoard ? (
                     <ChevronUp className="w-3.5 h-3.5" />
                   ) : (
@@ -324,9 +339,9 @@ export const HydroMeteoRiskPanel: React.FC<HydroMeteoRiskPanelProps> = ({
         </div>
       )}
 
-      {/* Full 9-Node Subregional Hydro-Meteorological Matrix */}
+      {/* Full 9-Node Subregional Hydro-Meteorological Matrix + Shelters / Supply Centers */}
       {showFullBoard && (
-        <div className="rounded-xl bg-[#0D151D] border border-teal-700/45 p-4 space-y-3">
+        <div className="rounded-xl bg-[#0D151D] border border-teal-700/45 p-4 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -489,8 +504,110 @@ export const HydroMeteoRiskPanel: React.FC<HydroMeteoRiskPanelProps> = ({
               })}
             </div>
           )}
+
+          {/* Refugios Temporales, Centros de Acopio y Zonas Vulnerables */}
+          <div className="pt-3 border-t border-slate-800/90 space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Building2 className="w-4 h-4 text-orange-300 shrink-0" />
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold text-white">
+                    Refugios Temporales, Centros de Acopio y Zonas Vulnerables
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Infraestructura priorizada de Protección Civil y Bomberos para contingencias ambientales
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 bg-[#090F15] border border-slate-800 rounded-md p-0.5 flex-wrap">
+                {(
+                  [
+                    { id: 'all', label: `Todos (${FALCON_RISK_FACILITIES.length})` },
+                    { id: 'refugio_temporal', label: 'Refugios Temporales' },
+                    { id: 'centro_acopio', label: 'Centros de Acopio' },
+                    { id: 'zona_vulnerable', label: 'Zonas Vulnerables' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFacilityFilter(tab.id)}
+                    className={`px-2 py-1 text-[10px] font-semibold rounded cursor-pointer transition-colors ${
+                      facilityFilter === tab.id
+                        ? 'bg-orange-600 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+              {filteredRiskFacilities.map((facility) => {
+                const statusMeta = RISK_FACILITY_STATUS_STYLES[facility.estatus];
+                const catLabel = RISK_FACILITY_CATEGORY_LABELS[facility.categoria];
+                return (
+                  <div
+                    key={facility.id}
+                    className="rounded-lg bg-[#0A1017] border border-slate-800 p-3 flex flex-col justify-between gap-2"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="inline-flex items-center gap-1 font-semibold text-orange-300">
+                          {facility.categoria === 'centro_acopio' ? (
+                            <Package className="w-3 h-3" />
+                          ) : facility.categoria === 'zona_vulnerable' ? (
+                            <AlertTriangle className="w-3 h-3 text-amber-300" />
+                          ) : (
+                            <Building2 className="w-3 h-3 text-teal-300" />
+                          )}
+                          {catLabel}
+                        </span>
+                        <span className={`inline-flex items-center gap-1 font-semibold ${statusMeta.textClass}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
+                          {statusMeta.label}
+                        </span>
+                      </div>
+
+                      <div className="text-xs font-bold text-white leading-snug">
+                        {facility.nombre}
+                      </div>
+
+                      <div className="text-[11px] text-slate-400">
+                        {facility.municipio} · {facility.sector}
+                      </div>
+
+                      <div className="text-[11px] text-slate-200">
+                        <span className="text-slate-400">Capacidad:</span>{' '}
+                        <span className="font-mono-tabular font-semibold">{facility.capacidad}</span>
+                      </div>
+
+                      <p className="text-[10px] text-slate-400 leading-snug">
+                        {facility.observaciones}
+                      </p>
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                      <span className="truncate">
+                        {facility.organismoResponsable === 'BOMBEROS'
+                          ? 'Bomberos Falcón'
+                          : 'Protección Civil'}
+                      </span>
+                      <span className="font-mono-tabular text-slate-300 shrink-0">
+                        {facility.contacto}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
     </section>
   );
 };
+

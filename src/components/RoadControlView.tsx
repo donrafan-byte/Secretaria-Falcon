@@ -41,6 +41,7 @@ import {
   evaluatePlanCandadoScope,
   formatPlanCandadoBroadcastMessage,
 } from '../data/roadControlData';
+import { formatTraceabilityLine } from '../lib/rbac';
 
 interface RoadControlViewProps {
   pacCheckpoints: PacCheckpoint[];
@@ -48,8 +49,10 @@ interface RoadControlViewProps {
   zoneUnits: ZoneUnit[];
   commissions: Commission[];
   canOperate: boolean;
+  canActivatePlanCandado?: boolean;
   canEditPac: (pac: PacCheckpoint) => boolean;
   canDeletePac: (pac: PacCheckpoint) => boolean;
+  canQuickPacStatus?: (pac: PacCheckpoint) => boolean;
   canLiftAlert: (alert: PlanCandadoAlert) => boolean;
   onOpenCreatePac: (defaultCorredor?: RoadCorridorId) => void;
   onEditPac: (pac: PacCheckpoint) => void;
@@ -85,8 +88,10 @@ export const RoadControlView: React.FC<RoadControlViewProps> = ({
   zoneUnits,
   commissions,
   canOperate,
+  canActivatePlanCandado,
   canEditPac,
   canDeletePac,
+  canQuickPacStatus,
   canLiftAlert,
   onOpenCreatePac,
   onEditPac,
@@ -98,6 +103,7 @@ export const RoadControlView: React.FC<RoadControlViewProps> = ({
   onRequestLiftPlanCandado,
   onFocusAlertOnMap,
 }) => {
+  const allowActivateCandado = canActivatePlanCandado ?? canOperate;
   const [selectedCorridor, setSelectedCorridor] = useState<'all' | RoadCorridorId>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | PacType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | RoadTrafficStatus>('all');
@@ -162,7 +168,8 @@ export const RoadControlView: React.FC<RoadControlViewProps> = ({
   }, [pacCheckpoints, selectedCorridor, typeFilter, statusFilter, searchText]);
 
   const handleStatusChange = async (pac: PacCheckpoint, nextStatus: RoadTrafficStatus) => {
-    if (!canOperate || pac.estatusVia === nextStatus) return;
+    const allowed = canQuickPacStatus ? canQuickPacStatus(pac) : canOperate;
+    if (!allowed || pac.estatusVia === nextStatus) return;
     setUpdatingPacId(pac.id);
     try {
       await onQuickPacStatus(pac, nextStatus);
@@ -226,7 +233,7 @@ export const RoadControlView: React.FC<RoadControlViewProps> = ({
                 <span>Registrar PAC</span>
               </button>
             )}
-            {canOperate && (
+            {allowActivateCandado && (
               <button
                 type="button"
                 onClick={onOpenActivatePlanCandado}
@@ -371,6 +378,12 @@ export const RoadControlView: React.FC<RoadControlViewProps> = ({
                           {alert.detallesTacticos}
                         </p>
                       )}
+                      <div className="text-[11px] text-rose-200/80">
+                        {formatTraceabilityLine({
+                          ...alert,
+                          creadoPor: alert.creadoPor || alert.activadoPor,
+                        })}
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -781,11 +794,17 @@ export const RoadControlView: React.FC<RoadControlViewProps> = ({
                           {pac.observacionVia}
                         </div>
                       )}
+                      <div className="text-[10px] text-slate-400">
+                        {formatTraceabilityLine({
+                          ...pac,
+                          creadoPor: pac.creadoPor || pac.comandantePunto,
+                        })}
+                      </div>
                     </div>
 
                     {/* Acciones + Cambio rápido de semáforo vial */}
                     <div className="pt-2.5 border-t border-slate-800 space-y-2">
-                      {canOperate && (
+                      {(canQuickPacStatus ? canQuickPacStatus(pac) : canOperate) && (
                         <div className="grid grid-cols-3 gap-1">
                           {(['fluido', 'restringido', 'cerrado'] as RoadTrafficStatus[]).map(
                             (st) => {

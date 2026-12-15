@@ -41,12 +41,15 @@ import {
   isSafeExternalHttpUrl,
 } from '../data/osintSeedData';
 import { formatOscDisplayBadge } from '../data/oscCatalog';
+import { formatTraceabilityLine } from '../lib/rbac';
 
 interface OsintMonitorViewProps {
   alerts: OsintAlert[];
   canOperate: boolean;
   canEditAlert: (alert: OsintAlert) => boolean;
   canDeleteAlert: (alert: OsintAlert) => boolean;
+  canVerifyOsint?: (alert: OsintAlert) => boolean;
+  canEscalateOsint?: boolean;
   onOpenCreate: () => void;
   onEditAlert: (alert: OsintAlert) => void;
   onDeleteAlert: (alert: OsintAlert) => void;
@@ -85,6 +88,8 @@ export const OsintMonitorView: React.FC<OsintMonitorViewProps> = ({
   canOperate,
   canEditAlert,
   canDeleteAlert,
+  canVerifyOsint,
+  canEscalateOsint,
   onOpenCreate,
   onEditAlert,
   onDeleteAlert,
@@ -213,7 +218,8 @@ export const OsintMonitorView: React.FC<OsintMonitorViewProps> = ({
   ]);
 
   const handleQuickVerify = async (alert: OsintAlert, status: OsintVerificationStatus) => {
-    if (!canOperate || busyAlertId) return;
+    const allowVerify = canVerifyOsint ? canVerifyOsint(alert) : canOperate;
+    if (!allowVerify || busyAlertId) return;
     try {
       setBusyAlertId(alert.id);
       await onUpdateVerification(alert, status);
@@ -661,13 +667,19 @@ export const OsintMonitorView: React.FC<OsintMonitorViewProps> = ({
                         {alert.notaVerificacion}
                       </p>
                     )}
+                    <div className="text-[10px] text-slate-400 pt-0.5">
+                      {formatTraceabilityLine({
+                        ...alert,
+                        organismoOrigen: alert.organismoOrigen || alert.oscAsignado,
+                      })}
+                    </div>
                   </div>
                 </div>
 
                 {/* Actions Footer */}
                 <div className="pt-2.5 border-t border-slate-800/90 flex flex-col gap-2">
                   {/* Quick Verification Status Controls */}
-                  {canOperate && (
+                  {(canVerifyOsint ? canVerifyOsint(alert) : canOperate) && (
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-0.5">
                         Verificación:
@@ -761,7 +773,8 @@ export const OsintMonitorView: React.FC<OsintMonitorViewProps> = ({
                       )}
                     </div>
 
-                    {canOperate && alert.verificacion !== 'falso_descartado' && (
+                    {(canEscalateOsint ?? canOperate) &&
+                      alert.verificacion !== 'falso_descartado' && (
                       <button
                         type="button"
                         onClick={() => onEscalateToIncident(alert)}

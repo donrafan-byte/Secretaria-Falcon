@@ -81,6 +81,7 @@ import {
   getIncidentTimestampMs,
   type HeatmapTimeRange,
 } from './IncidentHeatmapOverlay';
+import { formatTraceabilityLine } from '../lib/rbac';
 
 export type CrimeViewSection =
   | 'novedades'
@@ -230,6 +231,10 @@ interface CrimeMapViewProps {
   onUpdateStatus: (incident: Incident, status: IncidentStatus) => Promise<void>;
   onDeleteIncident: (incident: Incident) => void;
   onDeletePatrolPoint: (point: PatrolPoint) => void;
+  canEditIncidentRecord?: (incident: Incident) => boolean;
+  canDeleteIncidentRecord?: (incident: Incident) => boolean;
+  canEditPatrolRecord?: (point: PatrolPoint) => boolean;
+  canDeletePatrolRecord?: (point: PatrolPoint) => boolean;
   ovsReports?: OvsWeeklyReport[];
   selectedOvsYear?: number;
   selectedOvsReportId?: string;
@@ -279,6 +284,10 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
   onUpdateStatus,
   onDeleteIncident,
   onDeletePatrolPoint,
+  canEditIncidentRecord,
+  canDeleteIncidentRecord,
+  canEditPatrolRecord,
+  canDeletePatrolRecord,
   ovsReports = [],
   selectedOvsYear = new Date().getFullYear(),
   selectedOvsReportId = '',
@@ -1682,8 +1691,8 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                               {matchedCuadrante ? ` · ${CUADRANTE_TYPE_LABELS[matchedCuadrante.tipo]}` : ''}
                             </div>
                           )}
-                          <div className="text-[11px] text-slate-500 mt-0.5">
-                            Rep: {inc.reportadoPor}
+                          <div className="text-[11px] text-slate-400 mt-0.5">
+                            {formatTraceabilityLine(inc)}
                           </div>
                         </td>
                         <td className="py-3 px-4">
@@ -1705,7 +1714,12 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                           {formatCoords(inc.lat, inc.lng)}
                         </td>
                         <td className="py-3 px-4">
-                          {!(isCommandAdmin || (canOperate && inc.estado !== 'cerrada' && (canEditAll || inc.ownerId === currentUserUid))) ? (
+                          {!(canEditIncidentRecord
+                            ? canEditIncidentRecord(inc)
+                            : isCommandAdmin ||
+                              (canOperate &&
+                                inc.estado !== 'cerrada' &&
+                                (canEditAll || inc.ownerId === currentUserUid))) ? (
                             <span className="text-slate-300 font-medium">
                               {INCIDENT_STATUS_LABELS[inc.estado]}
                             </span>
@@ -1737,10 +1751,12 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                                 Telegram
                               </button>
                             )}
-                            {(isCommandAdmin ||
-                              (canOperate &&
-                                inc.estado !== 'cerrada' &&
-                                (canEditAll || inc.ownerId === currentUserUid))) && (
+                            {(canEditIncidentRecord
+                              ? canEditIncidentRecord(inc)
+                              : isCommandAdmin ||
+                                (canOperate &&
+                                  inc.estado !== 'cerrada' &&
+                                  (canEditAll || inc.ownerId === currentUserUid))) && (
                               <>
                                 {onEditIncident && (
                                   <button
@@ -1774,7 +1790,9 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                               <MapPin className="w-3.5 h-3.5" />
                               Mapa
                             </button>
-                            {(isCommandAdmin || (canDelete && inc.ownerId === currentUserUid)) && (
+                            {(canDeleteIncidentRecord
+                              ? canDeleteIncidentRecord(inc)
+                              : isCommandAdmin || (canDelete && inc.ownerId === currentUserUid)) && (
                               <button
                                 type="button"
                                 onClick={() => onDeleteIncident(inc)}
@@ -2213,11 +2231,12 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                     const cat = getIncidentCategory(inc.tipo);
                     const tsMs = getIncidentTimestampMs(inc);
                     const isLive24h = tsMs >= nowTick - LIVE_INCIDENT_WINDOW_MS;
-                    const canModifyRow =
-                      isCommandAdmin ||
-                      (canOperate &&
-                        inc.estado !== 'cerrada' &&
-                        (canEditAll || inc.ownerId === currentUserUid));
+                    const canModifyRow = canEditIncidentRecord
+                      ? canEditIncidentRecord(inc)
+                      : isCommandAdmin ||
+                        (canOperate &&
+                          inc.estado !== 'cerrada' &&
+                          (canEditAll || inc.ownerId === currentUserUid));
                     return (
                       <tr key={inc.id} className="hover:bg-[#161F2C]/70 transition-colors">
                         <td className="py-3 px-4 whitespace-nowrap align-top">
@@ -2289,6 +2308,9 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                               {inc.cuadrantePaz}
                             </div>
                           )}
+                          <div className="text-[10px] text-slate-400 mt-0.5">
+                            {formatTraceabilityLine(inc)}
+                          </div>
                         </td>
                         <td className="py-3 px-4 font-mono-tabular text-[11px] text-slate-300 whitespace-nowrap align-top">
                           {formatCoords(inc.lat, inc.lng)}
@@ -2350,7 +2372,9 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                               <MapPin className="w-3.5 h-3.5" />
                               Ver Mapa
                             </button>
-                            {(isCommandAdmin || (canDelete && inc.ownerId === currentUserUid)) && (
+                            {(canDeleteIncidentRecord
+                              ? canDeleteIncidentRecord(inc)
+                              : isCommandAdmin || (canDelete && inc.ownerId === currentUserUid)) && (
                               <button
                                 type="button"
                                 onClick={() => onDeleteIncident(inc)}
@@ -2857,6 +2881,12 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                           <div className="text-[11px] text-slate-400">
                             {pt.municipio} · {pt.sector} · {isDrone ? 'Piloto / Operador' : 'Patrullado por'}: {pt.patrulladoPor}
                           </div>
+                          <div className="text-[10px] text-slate-500 mt-0.5">
+                            {formatTraceabilityLine({
+                              ...pt,
+                              creadoPor: pt.creadoPor || pt.patrulladoPor,
+                            })}
+                          </div>
                         </div>
                       </div>
 
@@ -2968,9 +2998,11 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                           </button>
                         )}
                         {onEditPatrolPoint &&
-                          (isCommandAdmin ||
-                            canEditAll ||
-                            (canOperate && pt.ownerId === currentUserUid)) && (
+                          (canEditPatrolRecord
+                            ? canEditPatrolRecord(pt)
+                            : isCommandAdmin ||
+                              canEditAll ||
+                              (canOperate && pt.ownerId === currentUserUid)) && (
                             <button
                               type="button"
                               onClick={() => onEditPatrolPoint(pt)}
@@ -2989,7 +3021,9 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                           <MapPin className="w-3.5 h-3.5" />
                           Ver en Mapa
                         </button>
-                        {(isCommandAdmin || (canDelete && pt.ownerId === currentUserUid)) && (
+                        {(canDeletePatrolRecord
+                          ? canDeletePatrolRecord(pt)
+                          : isCommandAdmin || (canDelete && pt.ownerId === currentUserUid)) && (
                           <button
                             type="button"
                             onClick={() => onDeletePatrolPoint(pt)}

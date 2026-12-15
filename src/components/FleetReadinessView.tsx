@@ -36,6 +36,12 @@ import {
   FleetVehicleFormModal,
   type FleetVehicleFormPayload,
 } from './FleetVehicleFormModal';
+import { useAuth } from '../contexts/AuthContext';
+import {
+  canDeleteScopedRecord,
+  canEditScopedRecord,
+  formatTraceabilityLine,
+} from '../lib/rbac';
 
 interface FleetReadinessViewProps {
   fleetVehicles: FleetVehicle[];
@@ -106,6 +112,7 @@ export const FleetReadinessView: React.FC<FleetReadinessViewProps> = ({
   onQuickUpdateStatus,
   onDeleteFleetVehicle,
 }) => {
+  const { activeSession, permissions } = useAuth();
   const [selectedAgency, setSelectedAgency] = useState<string>('ALL');
   const [selectedType, setSelectedType] = useState<FleetVehicleType | 'ALL'>('ALL');
   const [selectedStatus, setSelectedStatus] = useState<FleetReadinessStatus | 'ALL'>('ALL');
@@ -247,19 +254,56 @@ export const FleetReadinessView: React.FC<FleetReadinessViewProps> = ({
           mantenimiento: 1,
           operativa: 2,
         };
+        const aOwn =
+          permissions.lockedOrganismo &&
+          normalizeOscAgencyId(a.organismo) === permissions.lockedOrganismo
+            ? 0
+            : 1;
+        const bOwn =
+          permissions.lockedOrganismo &&
+          normalizeOscAgencyId(b.organismo) === permissions.lockedOrganismo
+            ? 0
+            : 1;
+        const aRisk =
+          permissions.isRiskFocused &&
+          (a.tipo === 'ambulancia' || a.tipo === 'incendios_rescate')
+            ? 0
+            : 1;
+        const bRisk =
+          permissions.isRiskFocused &&
+          (b.tipo === 'ambulancia' || b.tipo === 'incendios_rescate')
+            ? 0
+            : 1;
         return (
+          aOwn - bOwn ||
+          aRisk - bRisk ||
           statusOrder[a.estatus] - statusOrder[b.estatus] ||
           a.organismo.localeCompare(b.organismo, 'es') ||
           a.siglasPlaca.localeCompare(b.siglasPlaca, 'es')
         );
       });
-  }, [territorialVehicles, selectedAgency, selectedType, selectedStatus, search]);
+  }, [
+    territorialVehicles,
+    selectedAgency,
+    selectedType,
+    selectedStatus,
+    search,
+    permissions.lockedOrganismo,
+    permissions.isRiskFocused,
+  ]);
 
   const handleQuickTrafficLightClick = (
     vehicle: FleetVehicle,
     nextStatus: FleetReadinessStatus
   ) => {
-    if (!canOperate) return;
+    if (!canOperate || !activeSession) return;
+    if (
+      !canEditScopedRecord(activeSession, vehicle, {
+        allowSystemRefForAdminOrMilitary: true,
+      })
+    ) {
+      return;
+    }
     if (nextStatus === vehicle.estatus) return;
 
     if (nextStatus === 'operativa') {
@@ -655,14 +699,16 @@ export const FleetReadinessView: React.FC<FleetReadinessViewProps> = ({
               const badgeLabel = formatOscDisplayBadge(v.organismo, v.adiDetalle);
               const canEditThis =
                 canOperate &&
+                Boolean(activeSession) &&
                 (isCommandAdmin ||
-                  canDelete ||
-                  v.ownerId === currentUserUid ||
-                  v.ownerId === 'system_ref');
+                  canEditScopedRecord(activeSession!, v, {
+                    allowSystemRefForAdminOrMilitary: true,
+                  }));
               const canDeleteThis =
                 canDelete &&
+                Boolean(activeSession) &&
                 !v.id.startsWith('seed_fleet_') &&
-                (isCommandAdmin || v.ownerId === currentUserUid);
+                (isCommandAdmin || canDeleteScopedRecord(activeSession!, v));
 
               const statusChipClass =
                 v.estatus === 'operativa'
@@ -750,16 +796,23 @@ export const FleetReadinessView: React.FC<FleetReadinessViewProps> = ({
                   )}
 
                   {/* Footer metadata & quick traffic-light actions */}
-                  <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2 flex-wrap">
-                    <div className="text-[10px] text-slate-400 space-x-2">
-                      <span>{v.municipio}</span>
-                      <span>·</span>
-                      <span>{DESTACAMENTO_META[v.destacamento]?.shortLabel || v.destacamento}</span>
-                      <span>·</span>
-                      <span className="font-mono-tabular">{v.fechaReporte}</span>
+                  <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+                    <div className="text-[10px] text-slate-400">
+                      {formatTraceabilityLine({
+                        ...v,
+                        organismoOrigen: v.organismoOrigen || v.organismo,
+                      })}
                     </div>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="text-[10px] text-slate-400 space-x-2">
+                        <span>{v.municipio}</span>
+                        <span>·</span>
+                        <span>{DESTACAMENTO_META[v.destacamento]?.shortLabel || v.destacamento}</span>
+                        <span>·</span>
+                        <span className="font-mono-tabular">{v.fechaReporte}</span>
+                      </div>
 
-                    {canEditThis && (
+                      {canEditThis && (
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
@@ -824,6 +877,7 @@ export const FleetReadinessView: React.FC<FleetReadinessViewProps> = ({
                         )}
                       </div>
                     )}
+                    </div>
                   </div>
                 </div>
               );
@@ -837,7 +891,13 @@ export const FleetReadinessView: React.FC<FleetReadinessViewProps> = ({
         open={modalState.open}
         existingVehicle={modalState.editing}
         presetStatus={modalState.presetStatus}
-        defaultOrganismo={selectedAgency !== 'ALL' ? selectedAgency : 'POLIFALCON'}
+        defaultOrganismo={
+          permissions.lockedOrganismo
+            ? permissions.lockedOrganismo
+            : selectedAgency !== 'ALL'
+              ? selectedAgency
+              : 'POLIFALCON'
+        }
         defaultDestacamento={
           selectedDestacamento === 'ALL' ? 'REG-CENTRAL' : selectedDestacamento
         }

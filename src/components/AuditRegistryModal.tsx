@@ -38,10 +38,17 @@ import {
   type OfficerAccessStatus,
   type OfficerPrivilege,
   type OfficerProfile,
+  type RbacRole,
 } from '../types/operations';
 import { sanitizePhoneForTel } from '../lib/geo';
 import { generateRandomSecretCode, normalizeSecretCode } from '../lib/accessCrypto';
 import type { OfficerRegistrationPayload } from './OfficerRegistrationModal';
+import {
+  RBAC_ROLE_META,
+  RBAC_ROLE_ORDER,
+  resolveRbacRoleFromOfficer,
+} from '../lib/rbac';
+import { BUILT_IN_OSC_AGENCIES } from '../data/oscCatalog';
 
 export type AuditModalTab = 'control_acceso' | 'bitacora' | 'usuarios' | 'mi_registro';
 
@@ -59,6 +66,11 @@ interface AuditRegistryModalProps {
   onUpdateMyProfile: (payload: OfficerRegistrationPayload) => Promise<void>;
   onApproveOfficer: (officer: OfficerProfile, privilegio?: OfficerPrivilege) => Promise<void>;
   onChangeOfficerPrivilege: (officer: OfficerProfile, privilegio: OfficerPrivilege) => Promise<void>;
+  onChangeOfficerRbac?: (
+    officer: OfficerProfile,
+    rbacRole: RbacRole,
+    organismoAsignado: string
+  ) => Promise<void>;
   onExpelOfficer: (officer: OfficerProfile, motivo: string) => Promise<void>;
   onRehabilitateOfficer: (officer: OfficerProfile) => Promise<void>;
   onCreateAccessCode: (payload: {
@@ -173,6 +185,7 @@ export const AuditRegistryModal: React.FC<AuditRegistryModalProps> = ({
   onUpdateMyProfile,
   onApproveOfficer,
   onChangeOfficerPrivilege,
+  onChangeOfficerRbac,
   onExpelOfficer,
   onRehabilitateOfficer,
   onCreateAccessCode,
@@ -754,6 +767,20 @@ export const AuditRegistryModal: React.FC<AuditRegistryModalProps> = ({
     setBusyOfficerUid(officer.uid);
     try {
       await onChangeOfficerPrivilege(officer, nextPrivilege);
+    } finally {
+      setBusyOfficerUid(null);
+    }
+  };
+
+  const handleRbacChange = async (
+    officer: OfficerProfile,
+    nextRole: RbacRole,
+    nextOrganismo: string
+  ) => {
+    if (!onChangeOfficerRbac) return;
+    setBusyOfficerUid(officer.uid);
+    try {
+      await onChangeOfficerRbac(officer, nextRole, nextOrganismo);
     } finally {
       setBusyOfficerUid(null);
     }
@@ -1978,7 +2005,7 @@ export const AuditRegistryModal: React.FC<AuditRegistryModalProps> = ({
                             </span>
                           </div>
                         ) : canManage ? (
-                          <div className="bg-[#0B1117] border border-slate-800 rounded-md p-2.5 space-y-1.5">
+                          <div className="bg-[#0B1117] border border-slate-800 rounded-md p-2.5 space-y-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <label
                                 htmlFor={`priv-select-${off.uid}`}
@@ -2009,6 +2036,70 @@ export const AuditRegistryModal: React.FC<AuditRegistryModalProps> = ({
                             <p className="text-[10px] text-slate-400 leading-snug">
                               {OFFICER_PRIVILEGE_DESCRIPTIONS[currentPrivilege]}
                             </p>
+
+                            {onChangeOfficerRbac && (() => {
+                              const resolvedRbac = resolveRbacRoleFromOfficer(off, false);
+                              return (
+                                <div className="pt-2 border-t border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <div>
+                                    <label
+                                      htmlFor={`rbac-role-${off.uid}`}
+                                      className="block text-[10px] font-semibold text-slate-400 mb-1"
+                                    >
+                                      Perfil Operativo RBAC:
+                                    </label>
+                                    <select
+                                      id={`rbac-role-${off.uid}`}
+                                      value={resolvedRbac.role}
+                                      disabled={isBusy}
+                                      onChange={(e) =>
+                                        void handleRbacChange(
+                                          off,
+                                          e.target.value as RbacRole,
+                                          resolvedRbac.organismo
+                                        )
+                                      }
+                                      className="w-full bg-[#111822] border border-slate-700 rounded px-2 py-1 text-[11px] font-semibold text-sky-200 focus:outline-none focus:border-sky-400 cursor-pointer disabled:opacity-50"
+                                    >
+                                      {RBAC_ROLE_ORDER.filter(
+                                        (r) => isPrimaryAdmin || r !== 'administrador_mando'
+                                      ).map((r) => (
+                                        <option key={r} value={r}>
+                                          {RBAC_ROLE_META[r].shortLabel}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <label
+                                      htmlFor={`rbac-org-${off.uid}`}
+                                      className="block text-[10px] font-semibold text-slate-400 mb-1"
+                                    >
+                                      Organismo Asignado (Compartimentado):
+                                    </label>
+                                    <select
+                                      id={`rbac-org-${off.uid}`}
+                                      value={resolvedRbac.organismo}
+                                      disabled={isBusy}
+                                      onChange={(e) =>
+                                        void handleRbacChange(
+                                          off,
+                                          resolvedRbac.role,
+                                          e.target.value
+                                        )
+                                      }
+                                      className="w-full bg-[#111822] border border-slate-700 rounded px-2 py-1 text-[11px] font-semibold text-emerald-200 focus:outline-none focus:border-emerald-400 cursor-pointer disabled:opacity-50"
+                                    >
+                                      {BUILT_IN_OSC_AGENCIES.map((ag) => (
+                                        <option key={ag.id} value={ag.id}>
+                                          {ag.shortLabel}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                </div>
+                              );
+                            })()}
                           </div>
                         ) : null}
 

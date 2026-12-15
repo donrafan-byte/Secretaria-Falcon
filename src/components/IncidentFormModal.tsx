@@ -72,6 +72,7 @@ import {
 import { GeoCoordInput } from './GeoCoordInput';
 import { GeoPhotoPicker } from './GeoPhotoPicker';
 import { OscAgencySelect } from './OscAgencySelect';
+import { useAuth } from '../contexts/AuthContext';
 
 export type IncidentFormPayload = Omit<
   Incident,
@@ -194,6 +195,7 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const { permissions, activeSession } = useAuth();
   const isEditing = Boolean(existingIncident);
   const effectiveInitialCoords = existingIncident
     ? { lat: existingIncident.lat, lng: existingIncident.lng }
@@ -219,7 +221,11 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
   const [tipo, setTipo] = useState<IncidentType>(
     existingIncident?.tipo ??
       defaultTipo ??
-      (inferredMode === 'lacustre' ? 'pirateria_lacustre' : 'robo')
+      (permissions.isRiskFocused
+        ? 'falla_servicio_critico'
+        : inferredMode === 'lacustre'
+          ? 'pirateria_lacustre'
+          : 'robo')
   );
   const [severidad, setSeveridad] = useState<IncidentSeverity>(
     existingIncident?.severidad ??
@@ -253,6 +259,8 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
   );
   const [organismo, setOrganismo] = useState<string>(
     existingIncident?.organismo ??
+      permissions.lockedOrganismo ??
+      permissions.allowedOrganismos?.[0] ??
       defaultOrganismo ??
       commissions.find((c) => c.id === defaultCommissionId)?.organismo ??
       'POLIFALCON'
@@ -265,6 +273,7 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
   const [reportadoPor, setReportadoPor] = useState(
     existingIncident?.reportadoPor ??
       (commissions.find((c) => c.id === defaultCommissionId)?.jefeNombre ||
+        activeSession?.displayName ||
         (osintSourceMeta
           ? `Sala Situacional OSINT (${osintSourceMeta.medioFuente})`
           : 'Sala Situacional SSC Falcón'))

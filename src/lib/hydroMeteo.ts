@@ -768,3 +768,203 @@ export function buildPreventiveIncidentDefaultsFromHydro(
     defaultSector: `${station.nombre} — ${station.subregion}`,
   };
 }
+
+export type RiskFacilityCategory = 'refugio_temporal' | 'centro_acopio' | 'zona_vulnerable';
+export type RiskFacilityStatus = 'habilitado' | 'alerta_preventiva' | 'saturado';
+
+export interface FalconRiskFacility {
+  id: string;
+  nombre: string;
+  categoria: RiskFacilityCategory;
+  municipio: string;
+  subregion: string;
+  sector: string;
+  capacidad: string;
+  estatus: RiskFacilityStatus;
+  organismoResponsable: 'PROTECCION_CIVIL' | 'BOMBEROS';
+  contacto: string;
+  observaciones: string;
+  lat: number;
+  lng: number;
+}
+
+export const RISK_FACILITY_CATEGORY_LABELS: Record<RiskFacilityCategory, string> = {
+  refugio_temporal: 'Refugio Temporal',
+  centro_acopio: 'Centro de Acopio',
+  zona_vulnerable: 'Zona Vulnerable',
+};
+
+export const RISK_FACILITY_STATUS_STYLES: Record<
+  RiskFacilityStatus,
+  { label: string; dotClass: string; textClass: string }
+> = {
+  habilitado: {
+    label: 'Habilitado / Listo',
+    dotClass: 'bg-emerald-400',
+    textClass: 'text-emerald-300',
+  },
+  alerta_preventiva: {
+    label: 'Vigilancia Activa',
+    dotClass: 'bg-amber-400',
+    textClass: 'text-amber-300',
+  },
+  saturado: {
+    label: 'Capacidad Crítica',
+    dotClass: 'bg-red-400',
+    textClass: 'text-red-300',
+  },
+};
+
+export const FALCON_RISK_FACILITIES: FalconRiskFacility[] = [
+  {
+    id: 'rf_ref_coro_fenelon',
+    nombre: 'Gimnasio Cubierto Fenelón Díaz (Refugio Central)',
+    categoria: 'refugio_temporal',
+    municipio: 'Miranda',
+    subregion: 'Centro (Miranda / Colina / Zamora)',
+    sector: 'Av. Independencia, Coro',
+    capacidad: '350 personas · 85 familias',
+    estatus: 'habilitado',
+    organismoResponsable: 'PROTECCION_CIVIL',
+    contacto: 'ZOEDAN PC Coro · 0268-2528114',
+    observaciones: 'Planta eléctrica auxiliar, agua potable y punto médico de triaje PC.',
+    lat: 11.4045,
+    lng: -69.6712,
+  },
+  {
+    id: 'rf_ref_punto_fijo',
+    nombre: 'Domo Polideportivo Punto Fijo',
+    categoria: 'refugio_temporal',
+    municipio: 'Carirubana',
+    subregion: 'Paraguaná',
+    sector: 'Av. Jacinto Lara, Punto Fijo',
+    capacidad: '280 personas · 70 familias',
+    estatus: 'habilitado',
+    organismoResponsable: 'PROTECCION_CIVIL',
+    contacto: 'PC Carirubana · 0269-2474811',
+    observaciones: 'Resguardo ante vendavales, marejadas y contingencias industriales.',
+    lat: 11.6948,
+    lng: -70.1935,
+  },
+  {
+    id: 'rf_ref_tucacas',
+    nombre: 'U.E. Bolivariana Silva (Refugio Costa Oriental)',
+    categoria: 'refugio_temporal',
+    municipio: 'Silva',
+    subregion: 'Costa Oriental',
+    sector: 'Sector Centro, Tucacas',
+    capacidad: '190 personas · 45 familias',
+    estatus: 'habilitado',
+    organismoResponsable: 'PROTECCION_CIVIL',
+    contacto: 'PC Silva / Bomberos Tucacas · 0259-8122411',
+    observaciones: 'Cota elevada fuera de zona anegadiza del río Aroa.',
+    lat: 10.7931,
+    lng: -68.3274,
+  },
+  {
+    id: 'rf_ref_churuguara',
+    nombre: 'Centro Cívico Sierra de San Luis',
+    categoria: 'refugio_temporal',
+    municipio: 'Federación',
+    subregion: 'Sierra de Falcón',
+    sector: 'Churuguara Centro',
+    capacidad: '140 personas · 35 familias',
+    estatus: 'habilitado',
+    organismoResponsable: 'BOMBEROS',
+    contacto: 'Bomberos Federación · 0268-9211411',
+    observaciones: 'Albergue preventivo ante deslizamientos y cortes en Troncal 004.',
+    lat: 10.8165,
+    lng: -69.5382,
+  },
+  {
+    id: 'rf_aco_coro',
+    nombre: 'Centro de Acopio Estadal ZOEDAN — Coro',
+    categoria: 'centro_acopio',
+    municipio: 'Miranda',
+    subregion: 'Centro (Miranda / Colina / Zamora)',
+    sector: 'Zona Industrial Sabana Larga, Coro',
+    capacidad: '45 toneladas insumos / agua / colchonetas',
+    estatus: 'habilitado',
+    organismoResponsable: 'PROTECCION_CIVIL',
+    contacto: 'Logística ZOEDAN · 0268-2528114',
+    observaciones: 'Stock de kits de higiene, agua potable, motobombas y carpas.',
+    lat: 11.3912,
+    lng: -69.6541,
+  },
+  {
+    id: 'rf_aco_paraguana',
+    nombre: 'Centro de Acopio Paraguaná — Estación Bomberos Carirubana',
+    categoria: 'centro_acopio',
+    municipio: 'Carirubana',
+    subregion: 'Paraguaná',
+    sector: 'Comunidad Cardón / Punto Fijo',
+    capacidad: '24 toneladas insumos y equipos rescate',
+    estatus: 'habilitado',
+    organismoResponsable: 'BOMBEROS',
+    contacto: 'Bomberos Carirubana · 0269-2481911',
+    observaciones: 'Equipamiento de rescate vehicular, espumas AFFF e insumos médicos.',
+    lat: 11.6584,
+    lng: -70.2128,
+  },
+  {
+    id: 'rf_aco_dabajuro',
+    nombre: 'Centro de Acopio Occidente — Dabajuro',
+    categoria: 'centro_acopio',
+    municipio: 'Dabajuro',
+    subregion: 'Eje Occidente',
+    sector: 'Troncal 003, Entrada Dabajuro',
+    capacidad: '18 toneladas insumos de emergencia',
+    estatus: 'habilitado',
+    organismoResponsable: 'PROTECCION_CIVIL',
+    contacto: 'PC Occidente · 0268-8911211',
+    observaciones: 'Reserva estratégica para crecientes del río Mitare y eje Troncal 003.',
+    lat: 11.0246,
+    lng: -70.6775,
+  },
+  {
+    id: 'rf_vul_boca_aroa',
+    nombre: 'Desembocadura Río Aroa / Boca de Aroa',
+    categoria: 'zona_vulnerable',
+    municipio: 'Silva',
+    subregion: 'Costa Oriental',
+    sector: 'Eje Morón-Tucacas (Km 18)',
+    capacidad: '380 viviendas en cota baja de inundación',
+    estatus: 'alerta_preventiva',
+    organismoResponsable: 'PROTECCION_CIVIL',
+    contacto: 'Puesto Avanzado PC Boca de Aroa',
+    observaciones: 'Monitoreo permanente de cota de crecida y obstrucción de drenajes costeros.',
+    lat: 10.6904,
+    lng: -68.2942,
+  },
+  {
+    id: 'rf_vul_sierra_curimagua',
+    nombre: 'Taludes Carretera Coro–Churuguara (Curimagua / La Negrita)',
+    categoria: 'zona_vulnerable',
+    municipio: 'Petit',
+    subregion: 'Sierra de Falcón',
+    sector: 'Troncal 004, tramo Curimagua–Cabure',
+    capacidad: 'Corredor crítico de deslizamientos de masa',
+    estatus: 'alerta_preventiva',
+    organismoResponsable: 'BOMBEROS',
+    contacto: 'Estación Bomberos Sierra · Canal VHF 154.350',
+    observaciones: 'Saturación de suelos en temporada de lluvias; requiere evaluación tras >15 mm/h.',
+    lat: 11.1682,
+    lng: -69.5914,
+  },
+  {
+    id: 'rf_vul_quebrada_coro',
+    nombre: 'Cauce Quebrada La Candelaria / Pantano Abajo',
+    categoria: 'zona_vulnerable',
+    municipio: 'Miranda',
+    subregion: 'Centro (Miranda / Colina / Zamora)',
+    sector: 'Coro Sur / Pantano Abajo',
+    capacidad: '210 familias en área de anegamiento rápido',
+    estatus: 'alerta_preventiva',
+    organismoResponsable: 'PROTECCION_CIVIL',
+    contacto: 'ZOEDAN Miranda · 0268-2528114',
+    observaciones: 'Drenaje pluvial urbano; vigilancia con lluvia intensa >20 mm/h.',
+    lat: 11.3965,
+    lng: -69.6854,
+  },
+];
+

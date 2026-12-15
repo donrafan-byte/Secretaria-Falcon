@@ -23,6 +23,7 @@ import {
   type FleetVehicleType,
 } from '../types/operations';
 import { OscAgencySelect } from './OscAgencySelect';
+import { useAuth } from '../contexts/AuthContext';
 
 export interface FleetVehicleFormPayload {
   organismo: string;
@@ -80,7 +81,13 @@ export const FleetVehicleFormModal: React.FC<FleetVehicleFormModalProps> = ({
   onClose,
   onSubmit,
 }) => {
-  const [organismo, setOrganismo] = useState(defaultOrganismo);
+  const { permissions } = useAuth();
+  const effectiveDefaultOrg =
+    permissions.lockedOrganismo ||
+    (permissions.allowedOrganismos?.[0] ?? defaultOrganismo) ||
+    'POLIFALCON';
+
+  const [organismo, setOrganismo] = useState(effectiveDefaultOrg);
   const [adiDetalle, setAdiDetalle] = useState('');
   const [siglasPlaca, setSiglasPlaca] = useState('');
   const [marcaModelo, setMarcaModelo] = useState('');
@@ -97,7 +104,7 @@ export const FleetVehicleFormModal: React.FC<FleetVehicleFormModalProps> = ({
     if (!open) return;
     setErrorMsg(null);
     if (existingVehicle) {
-      setOrganismo(existingVehicle.organismo || 'POLIFALCON');
+      setOrganismo(existingVehicle.organismo || effectiveDefaultOrg);
       setAdiDetalle(existingVehicle.adiDetalle || '');
       setSiglasPlaca(existingVehicle.siglasPlaca || '');
       setMarcaModelo(existingVehicle.marcaModelo || '');
@@ -108,18 +115,25 @@ export const FleetVehicleFormModal: React.FC<FleetVehicleFormModalProps> = ({
       setMunicipio(existingVehicle.municipio || 'Miranda');
       setFechaReporte(existingVehicle.fechaReporte || getTodayIso());
     } else {
-      setOrganismo(defaultOrganismo || 'POLIFALCON');
+      const nextOrg = effectiveDefaultOrg;
+      setOrganismo(nextOrg);
       setAdiDetalle('');
       setSiglasPlaca('');
       setMarcaModelo('');
-      setTipo('radio_patrulla');
+      setTipo(
+        permissions.isRiskFocused
+          ? nextOrg === 'BOMBEROS'
+            ? 'incendios_rescate'
+            : 'ambulancia'
+          : 'radio_patrulla'
+      );
       setEstatus(presetStatus ?? 'operativa');
       setObservacionFalla('');
       setDestacamento(defaultDestacamento || 'REG-CENTRAL');
       setMunicipio(DESTACAMENTO_META[defaultDestacamento]?.municipioSede || 'Miranda');
       setFechaReporte(getTodayIso());
     }
-  }, [open, existingVehicle, presetStatus, defaultOrganismo, defaultDestacamento]);
+  }, [open, existingVehicle, presetStatus, effectiveDefaultOrg, defaultDestacamento, permissions.isRiskFocused]);
 
   if (!open) return null;
 

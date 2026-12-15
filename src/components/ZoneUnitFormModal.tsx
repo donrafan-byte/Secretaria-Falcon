@@ -31,6 +31,7 @@ import {
 import { findTrujilloMunicipalityAtCoords, formatCoords } from '../lib/geo';
 import { GeoCoordInput } from './GeoCoordInput';
 import { OscAgencySelect } from './OscAgencySelect';
+import { useAuth } from '../contexts/AuthContext';
 
 export interface ZoneUnitFormValues {
   codigo: string;
@@ -98,6 +99,7 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
   onRequestDelete,
   onSubmit,
 }) => {
+  const { permissions } = useAuth();
   const isEditing = Boolean(existingUnit);
   const initialDest: DestacamentoId =
     existingUnit?.destacamento ?? defaultDestacamento;
@@ -105,7 +107,10 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
 
   const initialOsc = existingUnit
     ? resolveZoneUnitOsc(existingUnit).id
-    : defaultOrganismo || 'POLIFALCON';
+    : permissions.lockedOrganismo ||
+      permissions.allowedOrganismos?.[0] ||
+      defaultOrganismo ||
+      'POLIFALCON';
 
   const initialCoords = existingUnit
     ? { lat: existingUnit.lat, lng: existingUnit.lng }

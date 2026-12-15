@@ -312,6 +312,7 @@ import {
   sanitizePhoneForTel,
   type CommissionDeviationInfo,
 } from '../lib/geo';
+import { formatTraceabilityLine } from '../lib/rbac';
 
 type TacticalBaseMapStyle = 'roadmap' | 'terrain' | 'hybrid';
 
@@ -434,6 +435,7 @@ interface TacticalMapProps {
   canConfigureStructure?: boolean;
   isCommandAdmin?: boolean;
   isRestrictedOperator?: boolean;
+  allowSituationalIncidents?: boolean;
   showLeftPanel?: boolean;
   showRightPanel?: boolean;
   onToggleLeftPanel?: () => void;
@@ -472,6 +474,16 @@ interface TacticalMapProps {
   hydroMeteoUpdatedAtMs?: number | null;
   onRefreshHydroMeteo?: () => void;
   onDeployHydroPreventive?: (reading: HydroMeteoNodeReading) => void;
+  canEditIncidentRecord?: (incident: Incident) => boolean;
+  canEditPatrolRecord?: (point: PatrolPoint) => boolean;
+  canEditZoneUnitRecord?: (unit: ZoneUnit) => boolean;
+  canDeleteZoneUnitRecord?: (unit: ZoneUnit) => boolean;
+  canEditPacRecord?: (pac: PacCheckpoint) => boolean;
+  canQuickPacStatusRecord?: (pac: PacCheckpoint) => boolean;
+  canEditOsintRecord?: (alert: OsintAlert) => boolean;
+  canVerifyOsintRecord?: (alert: OsintAlert) => boolean;
+  canEscalateOsint?: boolean;
+  canLiftPlanCandadoRecord?: (alert: PlanCandadoAlert) => boolean;
 }
 
 const DEFAULT_CENTER = { lat: 11.24, lng: -69.72 };
@@ -1185,6 +1197,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   canConfigureStructure = true,
   isCommandAdmin = false,
   isRestrictedOperator = false,
+  allowSituationalIncidents = false,
   showLeftPanel = true,
   showRightPanel = true,
   onToggleLeftPanel,
@@ -1220,6 +1233,16 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   hydroMeteoUpdatedAtMs = null,
   onRefreshHydroMeteo,
   onDeployHydroPreventive,
+  canEditIncidentRecord,
+  canEditPatrolRecord,
+  canEditZoneUnitRecord,
+  canDeleteZoneUnitRecord,
+  canEditPacRecord,
+  canQuickPacStatusRecord,
+  canEditOsintRecord,
+  canVerifyOsintRecord,
+  canEscalateOsint,
+  canLiftPlanCandadoRecord,
 }) => {
   const [mapTypeId, setMapTypeId] = useState<TacticalBaseMapStyle>('roadmap');
   const [activePopup, setActivePopup] = useState<ActivePopup>(null);
@@ -1336,6 +1359,14 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   }, [activeOvsReport, effectiveOvsMetric]);
 
   const canManageMapEntities = canOperate && !isRestrictedOperator;
+  const canSeeSituationalIncidents = !isRestrictedOperator || allowSituationalIncidents;
+  const isLayerHiddenForRole = useCallback(
+    (key: keyof MapLayerVisibility) =>
+      isRestrictedOperator &&
+      OPERATOR_HIDDEN_LAYERS.has(key) &&
+      !(allowSituationalIncidents && (key === 'incidents' || key === 'heatmap')),
+    [isRestrictedOperator, allowSituationalIncidents]
+  );
   const ovsChoroplethActive = !isRestrictedOperator && Boolean(layers.ovsChoropleth && activeOvsReport);
 
   const isRelocatingAnyLabel = mapMode.startsWith('relocate_');
@@ -1748,7 +1779,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         return;
       }
 
-      if (mapMode === 'relocate_incident' && !isRestrictedOperator && onMapClickForRelocateIncident) {
+      if (mapMode === 'relocate_incident' && canSeeSituationalIncidents && onMapClickForRelocateIncident) {
         onMapClickForRelocateIncident({
           lat: Number(latLng.lat.toFixed(6)),
           lng: Number(latLng.lng.toFixed(6)),
@@ -1825,6 +1856,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     [
       mapMode,
       isRestrictedOperator,
+      canSeeSituationalIncidents,
       relocatingMuni,
       handleSaveMuniLabelCoords,
       onMapModeChange,
@@ -1858,7 +1890,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     [liveLocations, isRestrictedOperator, currentUserUid]
   );
   const activeLayerCount = (Object.keys(layers) as (keyof MapLayerVisibility)[]).filter(
-    (k) => layers[k] && (!isRestrictedOperator || !OPERATOR_HIDDEN_LAYERS.has(k))
+    (k) => layers[k] && !isLayerHiddenForRole(k)
   ).length;
   const isOnlyStateBoundaryActive = activeLayerCount === 1 && layers.boundaries;
 
@@ -2160,7 +2192,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 { key: 'fanbForces', label: 'FANB' },
               ] as const
             )
-              .filter((item) => !isRestrictedOperator || !OPERATOR_HIDDEN_LAYERS.has(item.key))
+              .filter((item) => !isLayerHiddenForRole(item.key))
               .map((item) => (
               <button
                 key={item.key}
@@ -2449,7 +2481,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
       )}
 
       {/* Heatmap Analytical Filter Strip (Categoría, Franja Horaria y Hotspots) */}
-      {!isRestrictedOperator && layers.heatmap && (
+      {canSeeSituationalIncidents && layers.heatmap && (
         <div className="shrink-0 px-2.5 md:px-3 py-2 bg-[#101824] border-b border-orange-500/35 flex flex-col gap-1.5 z-10">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
@@ -2762,14 +2794,14 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             })}
 
           <IncidentHeatmapOverlay
-            incidents={isRestrictedOperator ? [] : heatmapIncidents}
-            visible={!isRestrictedOperator && layers.heatmap}
+            incidents={canSeeSituationalIncidents ? heatmapIncidents : []}
+            visible={canSeeSituationalIncidents && layers.heatmap}
             radiusScale={heatmapRadiusScale}
-            recentBurst={isRestrictedOperator ? null : recentHeatmapBurst}
+            recentBurst={canSeeSituationalIncidents ? recentHeatmapBurst : null}
           />
 
           <TacticalCirclesOverlay
-            incidents={isRestrictedOperator ? [] : incidents}
+            incidents={canSeeSituationalIncidents ? incidents : []}
             gangZones={gangZones}
             liveLocations={activeLiveLocations}
             deviations={isRestrictedOperator ? [] : commissionDeviations}
@@ -3356,7 +3388,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             })}
 
           {/* Crime Map Incident Markers */}
-          {!isRestrictedOperator && layers.incidents &&
+          {canSeeSituationalIncidents && layers.incidents &&
             incidents.map((inc) => {
               const isCrit = inc.severidad === 'critica' || inc.severidad === 'alta';
               const isEnv = isEnvironmentalIncidentType(inc.tipo);
@@ -3368,10 +3400,12 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 .split(' / ')[0];
               const canRelocateInc =
                 Boolean(onMapClickForRelocateIncident) &&
-                (isCommandAdmin ||
-                  (canOperate &&
-                    inc.estado !== 'cerrada' &&
-                    (canModerateIntelligence || inc.ownerId === currentUserUid)));
+                (canEditIncidentRecord
+                  ? canEditIncidentRecord(inc)
+                  : isCommandAdmin ||
+                    (canOperate &&
+                      inc.estado !== 'cerrada' &&
+                      (canModerateIntelligence || inc.ownerId === currentUserUid)));
               const isRelocatingThis =
                 mapMode === 'relocate_incident' && relocatingIncident?.id === inc.id;
               const isSpecificRelocate =
@@ -3766,7 +3800,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           {/* Interactive Popup for Selected Map Entity */}
           {activePopup &&
             (!isRestrictedOperator ||
-              (activePopup.kind !== 'commission' && activePopup.kind !== 'incident')) &&
+              (activePopup.kind !== 'commission' &&
+                (activePopup.kind !== 'incident' || canSeeSituationalIncidents))) &&
             Number.isFinite(activePopup.item.lat) &&
             Number.isFinite(activePopup.item.lng) && (
             <SafeLeafletPopup
@@ -3801,6 +3836,14 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       </div>
                       <div className="font-mono text-[11px] text-slate-600">
                         {formatCoords(activePopup.item.lat, activePopup.item.lng)}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        {formatTraceabilityLine({
+                          ...activePopup.item,
+                          creadoPor:
+                            activePopup.item.creadoPor ||
+                            `${activePopup.item.jefeGrado} ${activePopup.item.jefeNombre}`.trim(),
+                        })}
                       </div>
                       {dev && dev.isDeviated && (
                         <div className="p-2 bg-orange-100 border border-orange-300 text-orange-950 rounded space-y-1">
@@ -3958,6 +4001,13 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         {u.frecuenciaRadio && <span className="font-mono">{u.frecuenciaRadio}</span>}
                       </div>
                       {u.notas && <div className="text-[11px] text-slate-600">{u.notas}</div>}
+                      <div className="text-[10px] text-slate-500">
+                        {formatTraceabilityLine({
+                          ...u,
+                          organismoOrigen: u.organismoOrigen || osc.id,
+                          creadoPor: u.creadoPor || u.comandante,
+                        })}
+                      </div>
                       <div className="pt-1.5 flex items-center gap-1.5 flex-wrap">
                         {u.telefono && (
                           <a
@@ -3999,11 +4049,14 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                             Desplegar Aquí
                           </button>
                         )}
-                        {canManageMapEntities &&
+                        {canOperate &&
                           onStartRelocateZoneUnit &&
-                          (isCommandAdmin ||
-                            canModerateIntelligence ||
-                            u.ownerId === currentUserUid) && (
+                          (canEditZoneUnitRecord
+                            ? canEditZoneUnitRecord(u)
+                            : canManageMapEntities &&
+                              (isCommandAdmin ||
+                                canModerateIntelligence ||
+                                u.ownerId === currentUserUid)) && (
                             <button
                               type="button"
                               onClick={() => {
@@ -4018,11 +4071,14 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                               Reubicar
                             </button>
                           )}
-                        {canManageMapEntities &&
+                        {canOperate &&
                           onEditZoneUnit &&
-                          (isCommandAdmin ||
-                            canModerateIntelligence ||
-                            u.ownerId === currentUserUid) && (
+                          (canEditZoneUnitRecord
+                            ? canEditZoneUnitRecord(u)
+                            : canManageMapEntities &&
+                              (isCommandAdmin ||
+                                canModerateIntelligence ||
+                                u.ownerId === currentUserUid)) && (
                             <button
                               type="button"
                               onClick={() => {
@@ -4042,8 +4098,10 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           !u.id.startsWith('cz23_ref_') &&
                           !u.id.startsWith('ssc_falcon_ref_') &&
                           u.nivel !== 'comando_zona' &&
-                          (canConfigureStructure ||
-                            (canModerateIntelligence && u.ownerId === currentUserUid)) && (
+                          (canDeleteZoneUnitRecord
+                            ? canDeleteZoneUnitRecord(u)
+                            : canConfigureStructure ||
+                              (canModerateIntelligence && u.ownerId === currentUserUid)) && (
                             <button
                               type="button"
                               onClick={() => {
@@ -4152,6 +4210,10 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           <>
                             <span>·</span>
                             <span className="text-emerald-700">{assignedComms.length} comisiones</span>
+                          </>
+                        )}
+                        {canSeeSituationalIncidents && (
+                          <>
                             <span>·</span>
                             <span className="text-amber-700">{incidentsCount} novedades</span>
                           </>
@@ -4270,10 +4332,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   const isDronePt = pt.modalidad === 'aereo_dron';
                   const hasMediaAttachments =
                     (pt.mediaCount ?? 0) > 0 || Boolean(pt.hasVideo) || Boolean(pt.fotoDataUrl);
-                  const canEditThisPatrol =
-                    isCommandAdmin ||
-                    canModerateIntelligence ||
-                    (canOperate && pt.ownerId === currentUserUid);
+                  const canEditThisPatrol = canEditPatrolRecord
+                    ? canEditPatrolRecord(pt)
+                    : isCommandAdmin ||
+                      canModerateIntelligence ||
+                      (canOperate && pt.ownerId === currentUserUid);
                   return (
                     <>
                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -4331,6 +4394,12 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       </div>
                       <div className="font-mono text-[10px] text-slate-600">
                         {formatCoords(pt.lat, pt.lng)}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        {formatTraceabilityLine({
+                          ...pt,
+                          creadoPor: pt.creadoPor || pt.patrulladoPor,
+                        })}
                       </div>
                       <div className="pt-1 flex items-center gap-1.5 flex-wrap">
                         {hasMediaAttachments && onOpenPatrolMedia && (
@@ -4428,11 +4497,12 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   const isEnv = isEnvironmentalIncidentType(inc.tipo);
                   const isPublicOrder = isPublicOrderIncidentType(inc.tipo);
                   const qObj = getCuadranteByCode(inc.cuadrantePaz, cuadrantes);
-                  const canEditThisIncident =
-                    isCommandAdmin ||
-                    (canOperate &&
-                      inc.estado !== 'cerrada' &&
-                      (canModerateIntelligence || inc.ownerId === currentUserUid));
+                  const canEditThisIncident = canEditIncidentRecord
+                    ? canEditIncidentRecord(inc)
+                    : isCommandAdmin ||
+                      (canOperate &&
+                        inc.estado !== 'cerrada' &&
+                        (canModerateIntelligence || inc.ownerId === currentUserUid));
                   return (
                     <>
                       <div className="font-bold text-sm text-slate-950">{inc.titulo}</div>
@@ -4590,6 +4660,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       </div>
                       <div className="font-mono text-[10px] text-slate-600">
                         {formatCoords(inc.lat, inc.lng)}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        {formatTraceabilityLine(inc)}
                       </div>
                       {canEditThisIncident && (onEditIncident || onStartRelocateIncident) && (
                         <div className="pt-1 flex flex-wrap items-center gap-1.5">
@@ -4849,7 +4922,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       </div>
                       <div
                         className={`grid gap-1.5 pt-1 text-center ${
-                          isRestrictedOperator ? 'grid-cols-1' : 'grid-cols-3'
+                          !isRestrictedOperator
+                            ? 'grid-cols-3'
+                            : canSeeSituationalIncidents
+                              ? 'grid-cols-2'
+                              : 'grid-cols-1'
                         }`}
                       >
                         <div className="bg-slate-100 rounded px-1.5 py-1">
@@ -4859,20 +4936,20 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           <div className="text-[9px] text-slate-600">Unid. Pol.</div>
                         </div>
                         {!isRestrictedOperator && (
-                          <>
-                            <div className="bg-slate-100 rounded px-1.5 py-1">
-                              <div className="font-mono font-bold text-emerald-700">
-                                {muniComms.length}
-                              </div>
-                              <div className="text-[9px] text-slate-600">Comis. Reg.</div>
+                          <div className="bg-slate-100 rounded px-1.5 py-1">
+                            <div className="font-mono font-bold text-emerald-700">
+                              {muniComms.length}
                             </div>
-                            <div className="bg-slate-100 rounded px-1.5 py-1">
-                              <div className="font-mono font-bold text-amber-700">
-                                {muniIncidents.length}
-                              </div>
-                              <div className="text-[9px] text-slate-600">Novedades</div>
+                            <div className="text-[9px] text-slate-600">Comis. Reg.</div>
+                          </div>
+                        )}
+                        {canSeeSituationalIncidents && (
+                          <div className="bg-slate-100 rounded px-1.5 py-1">
+                            <div className="font-mono font-bold text-amber-700">
+                              {muniIncidents.length}
                             </div>
-                          </>
+                            <div className="text-[9px] text-slate-600">Novedades</div>
+                          </div>
                         )}
                       </div>
                       {!isRestrictedOperator && activeOvsReport && (() => {
@@ -5010,7 +5087,14 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           {ROAD_TRAFFIC_STATUS_LABELS[pac.estatusVia]}
                         </span>
                       </div>
-                      {canOperate && onQuickPacRoadStatus && (
+                      <div className="text-[10px] text-slate-500">
+                        {formatTraceabilityLine({
+                          ...pac,
+                          creadoPor: pac.creadoPor || pac.comandantePunto,
+                        })}
+                      </div>
+                      {(canQuickPacStatusRecord ? canQuickPacStatusRecord(pac) : canOperate) &&
+                        onQuickPacRoadStatus && (
                         <div className="grid grid-cols-3 gap-1 pt-1">
                           {(['fluido', 'restringido', 'cerrado'] as RoadTrafficStatus[]).map(
                             (st) => (
@@ -5037,7 +5121,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           )}
                         </div>
                       )}
-                      {canOperate && onEditPacCheckpoint && (
+                      {(canEditPacRecord ? canEditPacRecord(pac) : canOperate) &&
+                        onEditPacCheckpoint && (
                         <div className="pt-1">
                           <button
                             type="button"
@@ -5087,8 +5172,15 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           <strong>Cierre Perimetral:</strong> Radio {alert.radioKm} km +{' '}
                           {ROAD_CORRIDOR_LABELS[alert.corredor]}
                         </div>
+                        <div className="text-[10px] text-slate-500 pt-0.5">
+                          {formatTraceabilityLine({
+                            ...alert,
+                            creadoPor: alert.creadoPor || alert.activadoPor,
+                          })}
+                        </div>
                       </div>
-                      {onLiftPlanCandado && (
+                      {onLiftPlanCandado &&
+                        (canLiftPlanCandadoRecord ? canLiftPlanCandadoRecord(alert) : true) && (
                         <div className="pt-1">
                           <button
                             type="button"
@@ -5191,6 +5283,13 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         )}
                       </div>
 
+                      <div className="text-[10px] text-slate-500">
+                        {formatTraceabilityLine({
+                          ...osint,
+                          organismoOrigen: osint.organismoOrigen || osint.oscAsignado,
+                        })}
+                      </div>
+
                       {safeUrl && (
                         <a
                           href={osint.urlFuente.trim()}
@@ -5203,7 +5302,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         </a>
                       )}
 
-                      {canOperate && onEscalateOsintAlert && osint.verificacion !== 'falso_descartado' && (
+                      {(canEscalateOsint ?? canOperate) &&
+                        onEscalateOsintAlert &&
+                        osint.verificacion !== 'falso_descartado' && (
                         <button
                           type="button"
                           onClick={() => {
@@ -5218,7 +5319,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       )}
 
                       <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                        {canOperate && onUpdateOsintVerification && (
+                        {(canVerifyOsintRecord ? canVerifyOsintRecord(osint) : canOperate) &&
+                          onUpdateOsintVerification && (
                           <>
                             {osint.verificacion !== 'confirmado_osc' && (
                               <button
@@ -5246,7 +5348,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                             )}
                           </>
                         )}
-                        {canOperate && onEditOsintAlert && (
+                        {(canEditOsintRecord ? canEditOsintRecord(osint) : canOperate) &&
+                          onEditOsintAlert && (
                           <button
                             type="button"
                             onClick={() => {
@@ -5539,11 +5642,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         </div>
 
         {/* Live 24h Incidents Window Indicator (hidden on mobile to avoid top-bar clutter; available in layers sheet) */}
-        {!isRestrictedOperator &&
+        {canSeeSituationalIncidents &&
           liveIncidentsWindowHours &&
           layers.incidents &&
           !searchPanelOpen &&
-          !(layers.sectorGeofence && deviatedCommissions.length > 0) && (
+          !(!isRestrictedOperator && layers.sectorGeofence && deviatedCommissions.length > 0) && (
             <div className="hidden md:flex absolute top-3 left-3 z-[445] max-w-md bg-[#0B1117]/92 backdrop-blur-md border border-amber-500/45 rounded-xl px-3 py-1.5 text-[11px] text-slate-200 shadow-lg pointer-events-auto flex-wrap items-center gap-x-2 gap-y-1">
               <span className="inline-flex items-center gap-1.5 font-semibold text-amber-200">
                 <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -5719,6 +5822,18 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     <span className="w-2.5 h-2.5 rounded-sm bg-red-600 inline-block" />
                     GEDO / Bandas
                   </span>
+                  {canSeeSituationalIncidents && (
+                    <>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500/80 inline-block" />
+                        Novedades 24h
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-full bg-lime-400 inline-block" />
+                        Ambiental
+                      </span>
+                    </>
+                  )}
                 </>
               ) : (
                 <>
@@ -5911,7 +6026,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 </span>
               </div>
             )}
-            {!isRestrictedOperator && layers.heatmap && (
+            {canSeeSituationalIncidents && layers.heatmap && (
               <div className="pt-1 border-t border-slate-800 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-300">
                 <span className="text-orange-300 font-semibold">Mapa de Calor (Densidad):</span>
                 <span className="inline-flex items-center gap-1.5">
@@ -6014,7 +6129,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         )}
 
         {/* Compact Floating Thermal Scale & Time Range Control */}
-        {!isRestrictedOperator && layers.heatmap && (
+        {canSeeSituationalIncidents && layers.heatmap && (
           <div className="absolute bottom-3 right-3 z-20 bg-[#0B1117]/94 backdrop-blur-sm border border-orange-500/45 rounded-md px-3 py-2 text-[11px] text-slate-200 space-y-1.5 pointer-events-auto shadow-xl max-w-[92%]">
             <div className="flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-1.5 font-semibold text-orange-300">
@@ -6413,7 +6528,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 ] as const
               ).map((section) => {
                 const visibleItems = section.items.filter(
-                  (item) => !isRestrictedOperator || !OPERATOR_HIDDEN_LAYERS.has(item.key)
+                  (item) => !isLayerHiddenForRole(item.key)
                 );
                 if (visibleItems.length === 0) return null;
                 return (

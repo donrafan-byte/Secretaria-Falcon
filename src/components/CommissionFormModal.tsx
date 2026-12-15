@@ -30,6 +30,7 @@ import { GeoCoordInput } from './GeoCoordInput';
 import { DroneIcon } from './DroneIcon';
 import { OscAgencySelect } from './OscAgencySelect';
 import { resolveZoneUnitOsc } from '../data/oscCatalog';
+import { useAuth } from '../contexts/AuthContext';
 
 export type CommissionFormPayload = Omit<
   Commission,
@@ -75,6 +76,7 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const { permissions, activeSession } = useAuth();
   const initialDest: DestacamentoId =
     initial?.destacamento ?? prefillUnit?.destacamento ?? defaultDestacamento;
   const initialModalidad: OperationMode =
@@ -82,6 +84,8 @@ export const CommissionFormModal: React.FC<CommissionFormModalProps> = ({
     (prefillUnit?.modalidad === 'lacustre' ? 'lacustre' : 'terrestre');
   const initialOrganismo: string =
     initial?.organismo ??
+    permissions.lockedOrganismo ??
+    permissions.allowedOrganismos?.[0] ??
     (prefillUnit ? resolveZoneUnitOsc(prefillUnit).id : 'POLIFALCON');
 
   const [organismo, setOrganismo] = useState<string>(initialOrganismo);

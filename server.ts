@@ -11,7 +11,18 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const PORT = Number(process.env.PORT || 3000);
+
+function resolvePort(): number {
+  const idx = process.argv.indexOf('--port');
+  if (idx !== -1 && process.argv[idx + 1]) {
+    const cliPort = Number(process.argv[idx + 1]);
+    if (Number.isFinite(cliPort) && cliPort > 0) return cliPort;
+  }
+  const envPort = Number(process.env.PORT);
+  return Number.isFinite(envPort) && envPort > 0 ? envPort : 3000;
+}
+
+const PORT = resolvePort();
 const isProduction = process.env.NODE_ENV === 'production';
 
 interface AuthenticatedRequest extends Request {
@@ -63,25 +74,33 @@ app.post(
   }
 );
 
-async function startServer() {
-  if (!isProduction) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
+if (!isProduction) {
+  const disableHmr = process.env.DISABLE_HMR === 'true';
+  const vitePromise = import('vite').then(({ createServer: createViteServer }) =>
+    createViteServer({
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        hmr: disableHmr ? false : undefined,
+        watch: disableHmr ? null : undefined,
+      },
       appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir, { index: false }));
-    app.get('/{*splat}', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
-  }
+    })
+  );
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`SSC Falcón server listening on http://0.0.0.0:${PORT}`);
+  app.use((req, res, next) => {
+    vitePromise
+      .then((vite) => vite.middlewares(req, res, next))
+      .catch(next);
+  });
+} else {
+  const distDir = path.resolve(__dirname, 'dist');
+  app.use(express.static(distDir, { index: false }));
+  app.get('/{*splat}', (_req, res) => {
+    res.sendFile(path.join(distDir, 'index.html'));
   });
 }
 
-void startServer();
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`SSC Falcón server listening on http://0.0.0.0:${PORT}`);
+});

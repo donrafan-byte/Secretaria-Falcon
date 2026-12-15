@@ -6945,7 +6945,7 @@ export default function App() {
         </div>
 
         {activeTab !== 'mapa' && (
-          <div className="h-full overflow-y-auto pb-16 md:pb-0">
+          <div className="w-full h-full overflow-y-auto pb-16 md:pb-0">
             {activeTab === 'monitor' && canViewOperationalOverview && (
               <FalconMonitorView
                 incidents={incidents}

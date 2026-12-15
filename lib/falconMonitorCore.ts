@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { GoogleGenAI } from '@google/genai';
 
 function loadFirebaseWebApiKey(): string {
   const fromEnv = (
@@ -19,9 +18,10 @@ function loadFirebaseWebApiKey(): string {
 
 const FIREBASE_WEB_API_KEY = loadFirebaseWebApiKey();
 
-function getGeminiClient(): GoogleGenAI | null {
+async function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
+  const { GoogleGenAI } = await import('@google/genai');
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
@@ -975,7 +975,7 @@ export async function getFalconFeedPayload(
 export async function getFalconAnalystPayload(
   body: Record<string, unknown>
 ): Promise<{ status: number; body: Record<string, unknown> }> {
-  const ai = getGeminiClient();
+  const ai = await getGeminiClient();
   if (!ai) {
     return {
       status: 503,

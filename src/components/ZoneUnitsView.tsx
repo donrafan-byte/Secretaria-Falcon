@@ -35,6 +35,7 @@ import {
   type DestacamentoId,
   type FleetReadinessStatus,
   type FleetVehicle,
+  type FriendlyForce,
   type Incident,
   type OscCategoryId,
   type ZoneUnit,
@@ -54,6 +55,8 @@ import {
 import { formatCoords, sanitizePhoneForTel } from '../lib/geo';
 import { FleetReadinessView } from './FleetReadinessView';
 import type { FleetVehicleFormPayload } from './FleetVehicleFormModal';
+import { HydroMeteoRiskPanel } from './HydroMeteoRiskPanel';
+import type { HydroMeteoNodeReading } from '../lib/hydroMeteo';
 
 interface ZoneUnitsViewProps {
   zoneUnits: ZoneUnit[];
@@ -96,6 +99,15 @@ interface ZoneUnitsViewProps {
     observacionFalla?: string
   ) => Promise<void>;
   onDeleteFleetVehicle?: (vehicle: FleetVehicle) => Promise<void>;
+  friendlyForces?: FriendlyForce[];
+  hydroMeteoNodes?: HydroMeteoNodeReading[];
+  hydroMeteoLoading?: boolean;
+  hydroMeteoError?: string | null;
+  hydroMeteoUpdatedAtMs?: number | null;
+  hydroMeteoFromCache?: boolean;
+  onRefreshHydroMeteo?: () => void;
+  onFocusHydroNodeOnMap?: (reading: HydroMeteoNodeReading) => void;
+  onDeployHydroPreventive?: (reading: HydroMeteoNodeReading) => void;
 }
 
 const STATUS_STYLE: Record<ZoneUnitStatus, string> = {
@@ -140,6 +152,15 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
   onSaveFleetVehicle,
   onQuickFleetStatus,
   onDeleteFleetVehicle,
+  friendlyForces = [],
+  hydroMeteoNodes = [],
+  hydroMeteoLoading = false,
+  hydroMeteoError = null,
+  hydroMeteoUpdatedAtMs = null,
+  hydroMeteoFromCache = false,
+  onRefreshHydroMeteo,
+  onFocusHydroNodeOnMap,
+  onDeployHydroPreventive,
 }) => {
   const [oscSubTab, setOscSubTab] = useState<'despliegue' | 'apresto'>('despliegue');
   const [selectedCategory, setSelectedCategory] = useState<OscCategoryId | 'ALL'>('ALL');
@@ -1152,6 +1173,28 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* 2B. Monitor Hidrometeorológico y Alertas Preventivas PC / Bomberos */}
+      {(hydroMeteoNodes.length > 0 || hydroMeteoLoading || hydroMeteoError) && (
+        <HydroMeteoRiskPanel
+          nodes={hydroMeteoNodes}
+          loading={hydroMeteoLoading}
+          error={hydroMeteoError}
+          updatedAtMs={hydroMeteoUpdatedAtMs}
+          fromCache={hydroMeteoFromCache}
+          zoneUnits={zoneUnits}
+          friendlyForces={friendlyForces}
+          isRiskManagementFocused={
+            selectedCategory === 'gestion_riesgo' ||
+            selectedAgency === 'PROTECCION_CIVIL' ||
+            selectedAgency === 'BOMBEROS'
+          }
+          canOperate={canOperate}
+          onRefresh={onRefreshHydroMeteo ?? (() => {})}
+          onFocusMapWeatherNode={onFocusHydroNodeOnMap ?? (() => {})}
+          onDeployPreventiveUnit={onDeployHydroPreventive ?? (() => {})}
+        />
+      )}
 
       {/* 3. KPI Summary Cards (Consolidated or Filtered by Selected OSC/Component) */}
       <div className="space-y-2">

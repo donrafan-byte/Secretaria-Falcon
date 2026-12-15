@@ -156,7 +156,12 @@ import {
   Check,
   ClipboardCheck,
   Clock,
+  Cloud,
+  CloudLightning,
+  CloudRain,
+  CloudSun,
   Crosshair,
+  Droplets,
   Edit3,
   ExternalLink,
   Flame,
@@ -178,6 +183,7 @@ import {
   Phone,
   Plus,
   Radio,
+  RefreshCw,
   RotateCcw,
   Route as RouteIcon,
   Search,
@@ -188,11 +194,13 @@ import {
   Star,
   Sun,
   Tag,
+  Thermometer,
   TrafficCone,
   Trash2,
   Truck,
   Unlock,
   Video,
+  Wind,
   X,
 } from 'lucide-react';
 import { DroneIcon } from './DroneIcon';
@@ -267,6 +275,12 @@ import {
   isSafeExternalHttpUrl,
   osintAlertToHeatmapIncident,
 } from '../data/osintSeedData';
+import {
+  HYDRO_RISK_STYLES,
+  getWmoConditionKind,
+  resolveNearestPcOrBomberosUnit,
+  type HydroMeteoNodeReading,
+} from '../lib/hydroMeteo';
 import {
   IncidentHeatmapOverlay,
   HEATMAP_ANALYTICAL_CATEGORY_LABELS,
@@ -354,6 +368,7 @@ export interface MapLayerVisibility {
   fanbForces: boolean;
   roadControl: boolean;
   osintAlerts: boolean;
+  weatherRisk: boolean;
 }
 
 interface TacticalMapProps {
@@ -453,6 +468,11 @@ interface TacticalMapProps {
     nextStatus: OsintVerificationStatus
   ) => Promise<void>;
   onEditOsintAlert?: (alert: OsintAlert) => void;
+  hydroMeteoNodes?: HydroMeteoNodeReading[];
+  hydroMeteoLoading?: boolean;
+  hydroMeteoUpdatedAtMs?: number | null;
+  onRefreshHydroMeteo?: () => void;
+  onDeployHydroPreventive?: (reading: HydroMeteoNodeReading) => void;
 }
 
 const DEFAULT_CENTER = { lat: 11.24, lng: -69.72 };
@@ -481,6 +501,10 @@ type ActivePopup =
   | { kind: 'pac'; item: PacCheckpoint }
   | { kind: 'plan_candado'; item: PlanCandadoAlert }
   | { kind: 'osint'; item: OsintAlert }
+  | {
+      kind: 'weather_node';
+      item: { reading: HydroMeteoNodeReading; lat: number; lng: number };
+    }
   | { kind: 'search_place'; item: MapPlacePoint }
   | null;
 
@@ -488,6 +512,8 @@ function getActivePopupKey(popup: Exclude<ActivePopup, null>): string {
   switch (popup.kind) {
     case 'cuadrante':
       return `cuadrante:${popup.item.codigo}`;
+    case 'weather_node':
+      return `weather:${popup.item.reading.station.id}`;
     case 'search_place':
       return `search_place:${popup.item.label}:${popup.item.lat}:${popup.item.lng}`;
     default:
@@ -1189,6 +1215,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   onEscalateOsintAlert,
   onUpdateOsintVerification,
   onEditOsintAlert,
+  hydroMeteoNodes = [],
+  hydroMeteoLoading = false,
+  hydroMeteoUpdatedAtMs = null,
+  onRefreshHydroMeteo,
+  onDeployHydroPreventive,
 }) => {
   const [mapTypeId, setMapTypeId] = useState<TacticalBaseMapStyle>('roadmap');
   const [activePopup, setActivePopup] = useState<ActivePopup>(null);
@@ -1419,6 +1450,35 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         return <Shield className={className} />;
     }
   };
+
+  const renderWeatherConditionIcon = (
+    weatherCode: number,
+    windGustsKmh: number,
+    className: string
+  ) => {
+    const kind = getWmoConditionKind(weatherCode, windGustsKmh);
+    switch (kind) {
+      case 'storm':
+        return <CloudLightning className={className} />;
+      case 'rain':
+        return <CloudRain className={className} />;
+      case 'wind':
+        return <Wind className={className} />;
+      case 'cloudy':
+        return weatherCode === 2 ? (
+          <CloudSun className={className} />
+        ) : (
+          <Cloud className={className} />
+        );
+      default:
+        return <Sun className={className} />;
+    }
+  };
+
+  const hydroAlertCount = useMemo(
+    () => hydroMeteoNodes.filter((n) => n.riskLevel !== 'verde').length,
+    [hydroMeteoNodes]
+  );
 
   const [heatmapAnalyticalCategory, setHeatmapAnalyticalCategory] =
     useState<HeatmapAnalyticalCategory>('all');
@@ -2075,6 +2135,13 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       ? `Capa OSINT / Medios (${osintAlerts.length})`
                       : 'Capa OSINT / Medios',
                 },
+                {
+                  key: 'weatherRisk',
+                  label:
+                    hydroAlertCount > 0
+                      ? `Capa Meteorológica / Riesgo PC (${hydroAlertCount})`
+                      : 'Capa Meteorológica / Riesgo PC',
+                },
                 { key: 'cuadrantesPaz', label: 'Cuadrantes' },
                 { key: 'sectorGeofence', label: 'Geocerca' },
                 { key: 'liveUsers', label: isRestrictedOperator ? 'Mi GPS' : 'GPS Vivo' },
@@ -2103,7 +2170,13 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   layers[item.key]
                     ? item.key === 'sectorGeofence' && deviatedCommissions.length > 0
                       ? 'bg-orange-900/80 text-orange-100'
-                      : item.key === 'osintAlerts'
+                      : item.key === 'weatherRisk'
+                        ? hydroMeteoNodes.some((n) => n.riskLevel === 'rojo')
+                          ? 'bg-red-700 text-white'
+                          : hydroAlertCount > 0
+                            ? 'bg-amber-600 text-white'
+                            : 'bg-teal-700 text-white'
+                        : item.key === 'osintAlerts'
                         ? 'bg-gradient-to-r from-cyan-600 to-purple-600 text-white'
                         : item.key === 'roadControl'
                           ? 'bg-sky-700/90 text-white'
@@ -3555,6 +3628,68 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         </div>
                       </div>
                     )}
+                  </div>
+                </LeafletMarker>
+              );
+            })}
+
+          {/* Interactive Hydro-Meteorological & Civil Protection Risk Layer (Open-Meteo) */}
+          {layers.weatherRisk &&
+            hydroMeteoNodes.map((reading) => {
+              const riskStyle = HYDRO_RISK_STYLES[reading.riskLevel];
+              const isHighRisk = reading.riskLevel !== 'verde';
+              return (
+                <LeafletMarker
+                  key={`weather_${reading.station.id}`}
+                  position={{ lat: reading.station.lat, lng: reading.station.lng }}
+                  zIndex={reading.riskLevel === 'rojo' ? 78 : reading.riskLevel === 'amarillo' ? 75 : 70}
+                  onClick={() =>
+                    setActivePopup({
+                      kind: 'weather_node',
+                      item: {
+                        reading,
+                        lat: reading.station.lat,
+                        lng: reading.station.lng,
+                      },
+                    })
+                  }
+                  title={`${reading.station.nombre}: ${reading.temperatureC}°C · ${reading.precipitationMm} mm · Ráf. ${reading.windGustsKmh} km/h (${riskStyle.shortLabel})`}
+                >
+                  <div className="flex flex-col items-center group cursor-pointer">
+                    <div
+                      className={`rounded-lg border-2 px-2 py-1 shadow-xl backdrop-blur-sm transition-transform group-hover:scale-105 ${riskStyle.markerClass}`}
+                    >
+                      <div className="flex items-center gap-1.5 whitespace-nowrap">
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${riskStyle.dotClass}`} />
+                        {renderWeatherConditionIcon(
+                          reading.weatherCode,
+                          reading.windGustsKmh,
+                          `w-3.5 h-3.5 shrink-0 ${
+                            reading.riskLevel === 'rojo'
+                              ? 'text-red-300'
+                              : reading.riskLevel === 'amarillo'
+                                ? 'text-amber-300'
+                                : 'text-cyan-300'
+                          }`
+                        )}
+                        <span className="font-mono-tabular text-[11px] font-extrabold">
+                          {reading.temperatureC}°C
+                        </span>
+                        <span className="text-[10px] opacity-80 font-semibold max-w-[82px] truncate">
+                          {reading.station.nombre.split('(')[0].trim()}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-2 text-[9px] font-mono-tabular opacity-95 whitespace-nowrap">
+                        <span>{reading.precipitationMm} mm</span>
+                        <span>·</span>
+                        <span>{reading.windGustsKmh} km/h</span>
+                        {isHighRisk && (
+                          <span className="font-bold uppercase text-[8px] px-1 rounded bg-black/35">
+                            {riskStyle.shortLabel}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </LeafletMarker>
               );
@@ -5129,6 +5264,137 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   );
                 })()}
 
+                {activePopup.kind === 'weather_node' && (() => {
+                  const reading = activePopup.item.reading;
+                  const riskStyle = HYDRO_RISK_STYLES[reading.riskLevel];
+                  const nearestUnit = resolveNearestPcOrBomberosUnit(
+                    reading.station,
+                    zoneUnits,
+                    friendlyForces
+                  );
+                  const cleanTel = sanitizePhoneForTel(nearestUnit.telefono);
+                  const forecastRows = reading.hourlyForecast.slice(0, 6);
+
+                  return (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-900 text-cyan-200 font-bold text-[10px]">
+                          {renderWeatherConditionIcon(
+                            reading.weatherCode,
+                            reading.windGustsKmh,
+                            'w-3 h-3 text-cyan-300'
+                          )}
+                          Open-Meteo · PC / Bomberos
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded border font-bold text-[10px] ${riskStyle.popupTone}`}
+                        >
+                          {riskStyle.shortLabel}
+                        </span>
+                      </div>
+
+                      <div>
+                        <div className="font-bold text-xs text-slate-950 leading-snug">
+                          {reading.station.nombre}
+                        </div>
+                        <div className="text-[10px] text-slate-600">
+                          {reading.station.subregion} · Mun. {reading.station.municipio}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded bg-slate-100 border border-slate-200 text-center">
+                        <div>
+                          <div className="text-[9px] text-slate-500 font-semibold">Temp.</div>
+                          <div className="font-mono text-xs font-bold text-slate-900">
+                            {reading.temperatureC}°C
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[9px] text-slate-500 font-semibold">Lluvia</div>
+                          <div className="font-mono text-xs font-bold text-sky-800">
+                            {reading.precipitationMm} mm
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[9px] text-slate-500 font-semibold">Ráfagas</div>
+                          <div className="font-mono text-xs font-bold text-amber-800">
+                            {reading.windGustsKmh} km/h
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="text-[10px] text-slate-700 leading-snug">
+                        <span className="font-semibold">Estado:</span> {reading.weatherLabel} · Hum.{' '}
+                        {reading.humidityPct}% · Acum. 24h: {reading.accumulated24hMm} mm
+                        <div className="mt-0.5 text-slate-800 font-medium">{reading.riskReason}</div>
+                      </div>
+
+                      {forecastRows.length > 0 && (
+                        <div className="space-y-1">
+                          <div className="text-[10px] font-bold text-slate-700">
+                            Pronóstico de lluvia próximas {forecastRows.length}h:
+                          </div>
+                          <div className="grid grid-cols-3 gap-1 text-[9px] font-mono">
+                            {forecastRows.map((h) => (
+                              <div
+                                key={h.timeIso || h.hourLabel}
+                                className={`px-1.5 py-1 rounded border text-center ${
+                                  h.precipitationMm > 15
+                                    ? 'bg-red-50 border-red-300 text-red-900 font-bold'
+                                    : h.precipitationMm > 5 || h.windGustsKmh > 45
+                                      ? 'bg-amber-50 border-amber-300 text-amber-900 font-semibold'
+                                      : 'bg-white border-slate-200 text-slate-700'
+                                }`}
+                              >
+                                <div className="font-bold">{h.hourLabel}</div>
+                                <div>
+                                  {h.precipitationMm}mm · {h.probabilityPct}%
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="p-2 rounded bg-orange-50 border border-orange-200 space-y-0.5">
+                        <div className="flex items-center justify-between gap-1 text-[10px] font-bold text-orange-950">
+                          <span>Unidad PC / Bomberos más cercana</span>
+                          <span className="font-mono text-orange-800">{nearestUnit.distanceKm} km</span>
+                        </div>
+                        <div className="text-[11px] font-semibold text-slate-900 leading-snug">
+                          {nearestUnit.nombre}
+                        </div>
+                        <div className="text-[10px] text-slate-700 flex items-center justify-between gap-2 flex-wrap">
+                          <span>{nearestUnit.frecuenciaRadio}</span>
+                          {cleanTel && (
+                            <a
+                              href={`tel:${cleanTel}`}
+                              className="inline-flex items-center gap-0.5 font-bold text-emerald-800 hover:underline"
+                            >
+                              <Phone className="w-2.5 h-2.5" />
+                              {nearestUnit.telefono}
+                            </a>
+                          )}
+                        </div>
+                      </div>
+
+                      {canOperate && onDeployHydroPreventive && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivePopup(null);
+                            onDeployHydroPreventive(reading);
+                          }}
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded bg-orange-600 hover:bg-orange-700 text-white font-bold text-[11px] cursor-pointer"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          Convertir en Novedad / Desplegar Unidad PC-Bomberos
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 {(activePopup.kind === 'incident' || activePopup.kind === 'patrol' || activePopup.kind === 'gang') && (
                   <div className="pt-1.5 border-t border-slate-200">
                     <button
@@ -5661,6 +5927,39 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 </span>
               </div>
             )}
+            {layers.weatherRisk && (
+              <div className="pt-1 border-t border-slate-800 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-300">
+                <span className="text-teal-300 font-semibold">Riesgo Meteorológico PC:</span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-full inline-block bg-emerald-400" />
+                  Normal
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-full inline-block bg-amber-400" />
+                  Precaución (&gt;5 mm/h o &gt;45 km/h)
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-full inline-block bg-red-500" />
+                  Alerta Roja (&gt;15 mm/h)
+                </span>
+                {hydroMeteoUpdatedAtMs && (
+                  <span className="font-mono-tabular text-slate-400">
+                    · Open-Meteo {new Date(hydroMeteoUpdatedAtMs).toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                )}
+                {onRefreshHydroMeteo && (
+                  <button
+                    type="button"
+                    onClick={onRefreshHydroMeteo}
+                    disabled={hydroMeteoLoading}
+                    className="inline-flex items-center gap-1 text-teal-300 hover:text-teal-200 font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${hydroMeteoLoading ? 'animate-spin' : ''}`} />
+                    Actualizar
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -6033,6 +6332,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       { key: 'commissions', label: 'Comisiones', accent: 'bg-emerald-400' },
                       { key: 'zoneUnits', label: 'Unidades OSC', accent: 'bg-emerald-300' },
                       { key: 'roadControl', label: 'Control Vial / PAC', accent: 'bg-sky-400' },
+                      { key: 'weatherRisk', label: 'Capa Meteorológica / Riesgo PC', accent: 'bg-teal-400' },
                       { key: 'osintAlerts', label: 'Capa OSINT / Medios', accent: 'bg-purple-400' },
                       { key: 'cuadrantesPaz', label: 'Cuadrantes de Paz', accent: 'bg-teal-400' },
                       { key: 'patrolPoints', label: 'Puntos Patrullados', accent: 'bg-cyan-400' },

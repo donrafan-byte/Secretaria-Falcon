@@ -171,6 +171,14 @@ import {
   type PushNotificationPrefs,
   type PushPermissionState,
 } from './lib/pushNotifications';
+import {
+  buildPreventiveIncidentDefaultsFromHydro,
+  fetchFalconHydroMeteo,
+  readHydroMeteoCache,
+  resolveNearestPcOrBomberosUnit,
+  type HydroMeteoDataset,
+  type HydroMeteoNodeReading,
+} from './lib/hydroMeteo';
 import { AuthGate } from './components/AuthGate';
 import { EmergencyBanner } from './components/EmergencyBanner';
 import { PublicOrderAlertBanner } from './components/PublicOrderAlertBanner';
@@ -564,6 +572,7 @@ export default function App() {
       fanbForces: false,
       roadControl: false,
       osintAlerts: false,
+      weatherRisk: false,
     }),
     []
   );
@@ -1068,6 +1077,75 @@ export default function App() {
       }));
     return [...falconForces, ...refInstitutions];
   }, [friendlyForces, renameLegacyEjeTerms]);
+
+  // Monitor Hidrometeorológico Open-Meteo (caché localStorage/memoria 20 min)
+  const [hydroDataset, setHydroDataset] = useState<HydroMeteoDataset | null>(() =>
+    readHydroMeteoCache(false)
+  );
+  const [hydroLoading, setHydroLoading] = useState(false);
+  const [hydroError, setHydroError] = useState<string | null>(null);
+
+  const loadHydroMeteo = useCallback(async (force = false) => {
+    setHydroLoading(true);
+    setHydroError(null);
+    try {
+      const ds = await fetchFalconHydroMeteo(force);
+      setHydroDataset(ds);
+    } catch (err) {
+      setHydroError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo consultar la API meteorológica Open-Meteo.'
+      );
+    } finally {
+      setHydroLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    void loadHydroMeteo(false);
+    const timer = window.setInterval(() => {
+      void loadHydroMeteo(false);
+    }, 20 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [user, loadHydroMeteo]);
+
+  const handleDeployHydroPreventive = useCallback(
+    (reading: HydroMeteoNodeReading) => {
+      if (!canOperateField) {
+        showNotice('No tienes permisos para registrar novedades o despliegues preventivos.');
+        return;
+      }
+      const nearest = resolveNearestPcOrBomberosUnit(
+        reading.station,
+        effectiveZoneUnits,
+        effectiveFriendlyForces
+      );
+      const defaults = buildPreventiveIncidentDefaultsFromHydro(reading, nearest);
+      setIncidentModal({
+        open: true,
+        coords: defaults.coords,
+        commissionId: canViewOperationalOverview ? selectedCommissionId ?? '' : '',
+        editing: null,
+        defaultTipo: defaults.defaultTipo,
+        defaultSeveridad: defaults.defaultSeveridad,
+        defaultOrganismo: defaults.defaultOrganismo,
+        defaultTitulo: defaults.defaultTitulo,
+        defaultDescripcion: defaults.defaultDescripcion,
+        defaultMunicipio: defaults.defaultMunicipio,
+        defaultSector: defaults.defaultSector,
+      });
+    },
+    [
+      canOperateField,
+      canViewOperationalOverview,
+      effectiveZoneUnits,
+      effectiveFriendlyForces,
+      selectedCommissionId,
+      showNotice,
+    ]
+  );
 
   const effectiveCuadrantes = useMemo<CuadrantePaz[]>(() => {
     const merged = new Map<string, CuadrantePaz>();
@@ -7936,6 +8014,11 @@ export default function App() {
                         })
                     : undefined
                 }
+                hydroMeteoNodes={hydroDataset?.nodes ?? []}
+                hydroMeteoLoading={hydroLoading}
+                hydroMeteoUpdatedAtMs={hydroDataset?.fetchedAtMs ?? null}
+                onRefreshHydroMeteo={() => void loadHydroMeteo(true)}
+                onDeployHydroPreventive={canOperateField ? handleDeployHydroPreventive : undefined}
               />
             </section>
 
@@ -8118,6 +8201,18 @@ export default function App() {
                 onSaveFleetVehicle={handleSaveFleetVehicle}
                 onQuickFleetStatus={handleQuickFleetStatus}
                 onDeleteFleetVehicle={handleDeleteFleetVehicle}
+                friendlyForces={effectiveFriendlyForces}
+                hydroMeteoNodes={hydroDataset?.nodes ?? []}
+                hydroMeteoLoading={hydroLoading}
+                hydroMeteoError={hydroError}
+                hydroMeteoUpdatedAtMs={hydroDataset?.fetchedAtMs ?? null}
+                hydroMeteoFromCache={hydroDataset?.fromCache ?? false}
+                onRefreshHydroMeteo={() => void loadHydroMeteo(true)}
+                onFocusHydroNodeOnMap={(reading) => {
+                  setLayers((prev) => ({ ...prev, weatherRisk: true }));
+                  focusOnCoords(reading.station.lat, reading.station.lng, 11);
+                }}
+                onDeployHydroPreventive={handleDeployHydroPreventive}
               />
             )}
 

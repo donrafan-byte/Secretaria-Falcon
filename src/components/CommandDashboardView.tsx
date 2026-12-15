@@ -88,6 +88,7 @@ interface CommandDashboardViewProps {
   canOperate: boolean;
   isCommandAdmin: boolean;
   onOpenDailyReport: () => void;
+  onOpenSitrep?: () => void;
   onCreateShiftHandover: (payload: ShiftHandoverCreatePayload) => Promise<void>;
   onReceiveShiftHandover: (handover: ShiftHandover) => Promise<void>;
   onExportFullBackup?: () => void;
@@ -139,6 +140,7 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
   canOperate,
   isCommandAdmin,
   onOpenDailyReport,
+  onOpenSitrep,
   onCreateShiftHandover,
   onReceiveShiftHandover,
   onExportFullBackup,
@@ -464,13 +466,25 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
             ))}
           </div>
 
+          {onOpenSitrep && (
+            <button
+              type="button"
+              onClick={onOpenSitrep}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold bg-emerald-600 hover:bg-emerald-500 border border-emerald-400/60 text-white rounded-md shadow-md cursor-pointer transition-colors"
+              title="Generar Parte Situacional Automatizado (SITREP) con desglose por organismo OSC, KPIs y exportación a PDF/WhatsApp/Telegram"
+            >
+              <FileBarChart2 className="w-4 h-4" />
+              Generar Parte Situacional (24h)
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenDailyReport}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white rounded-md cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-[#192332] hover:bg-[#233248] border border-slate-700 text-slate-200 rounded-md cursor-pointer"
           >
-            <FileBarChart2 className="w-3.5 h-3.5" />
-            Parte 24h
+            <FileBarChart2 className="w-3.5 h-3.5 text-emerald-400" />
+            Parte Comisiones
           </button>
 
           <button

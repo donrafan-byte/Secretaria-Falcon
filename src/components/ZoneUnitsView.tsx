@@ -8,7 +8,9 @@ import {
   ClipboardCheck,
   Crosshair,
   Edit3,
+  FileText,
   Filter,
+  Gauge,
   Layers,
   MapPin,
   Navigation,
@@ -31,6 +33,8 @@ import {
   getDestacamentoMeta,
   type Commission,
   type DestacamentoId,
+  type FleetReadinessStatus,
+  type FleetVehicle,
   type Incident,
   type OscCategoryId,
   type ZoneUnit,
@@ -48,6 +52,8 @@ import {
   type OscAgencyMeta,
 } from '../data/oscCatalog';
 import { formatCoords, sanitizePhoneForTel } from '../lib/geo';
+import { FleetReadinessView } from './FleetReadinessView';
+import type { FleetVehicleFormPayload } from './FleetVehicleFormModal';
 
 interface ZoneUnitsViewProps {
   zoneUnits: ZoneUnit[];
@@ -76,6 +82,20 @@ interface ZoneUnitsViewProps {
   onEditZoneUnit: (unit: ZoneUnit) => void;
   onChangeUnitStatus: (unit: ZoneUnit, nextStatus: ZoneUnitStatus) => void;
   onDeleteZoneUnit: (unit: ZoneUnit) => void;
+  onOpenSitrep?: () => void;
+  fleetVehicles?: FleetVehicle[];
+  canOperateFleet?: boolean;
+  canDeleteFleet?: boolean;
+  onSaveFleetVehicle?: (
+    payload: FleetVehicleFormPayload,
+    editing?: FleetVehicle | null
+  ) => Promise<void>;
+  onQuickFleetStatus?: (
+    vehicle: FleetVehicle,
+    nextStatus: FleetReadinessStatus,
+    observacionFalla?: string
+  ) => Promise<void>;
+  onDeleteFleetVehicle?: (vehicle: FleetVehicle) => Promise<void>;
 }
 
 const STATUS_STYLE: Record<ZoneUnitStatus, string> = {
@@ -113,7 +133,15 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
   onEditZoneUnit,
   onChangeUnitStatus,
   onDeleteZoneUnit,
+  onOpenSitrep,
+  fleetVehicles = [],
+  canOperateFleet = false,
+  canDeleteFleet = false,
+  onSaveFleetVehicle,
+  onQuickFleetStatus,
+  onDeleteFleetVehicle,
 }) => {
+  const [oscSubTab, setOscSubTab] = useState<'despliegue' | 'apresto'>('despliegue');
   const [selectedCategory, setSelectedCategory] = useState<OscCategoryId | 'ALL'>('ALL');
   const [selectedAgency, setSelectedAgency] = useState<string>('ALL');
   const [selectedAdiFilter, setSelectedAdiFilter] = useState<string>('ALL');
@@ -122,6 +150,12 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
   const [groupMode, setGroupMode] = useState<'organismo' | 'eje'>('organismo');
   const [showCustomOscForm, setShowCustomOscForm] = useState(false);
   const [newCustomOscName, setNewCustomOscName] = useState('');
+
+  const fleetReadinessPct = useMemo(() => {
+    if (fleetVehicles.length === 0) return 0;
+    const ops = fleetVehicles.filter((v) => v.estatus === 'operativa').length;
+    return Math.round((ops / fleetVehicles.length) * 100);
+  }, [fleetVehicles]);
 
   // Enrich every unit with resolved OSC metadata (backward compatible with legacy Polifalcón units)
   const enrichedUnits = useMemo(
@@ -691,6 +725,17 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap shrink-0">
+            {onOpenSitrep && (
+              <button
+                type="button"
+                onClick={onOpenSitrep}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0F295C] hover:bg-[#173A7D] border border-sky-400/70 text-sky-50 text-xs font-bold shadow-md cursor-pointer transition-colors"
+                title="Abrir Generador de Parte Situacional Automatizado (SITREP)"
+              >
+                <FileText className="w-3.5 h-3.5 text-amber-300" />
+                Generar Parte Situacional (24h)
+              </button>
+            )}
             {canOperate && (
               <>
                 <button
@@ -804,8 +849,77 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
             )}
           </div>
         )}
+        {/* Sub-module Switcher: Despliegue OSC vs Apresto Operacional */}
+        <div className="mt-4 pt-3 border-t border-slate-700/60 flex items-center justify-between gap-3 flex-wrap">
+          <div className="inline-flex items-center bg-[#0B1117] border border-slate-800 rounded-lg p-1 gap-1">
+            <button
+              type="button"
+              onClick={() => setOscSubTab('despliegue')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                oscSubTab === 'despliegue'
+                  ? 'bg-[#103D88] text-white shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+              }`}
+            >
+              <Shield className="w-3.5 h-3.5" />
+              Despliegue OSC ({zoneUnits.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setOscSubTab('apresto')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                oscSubTab === 'apresto'
+                  ? 'bg-emerald-700 text-white shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+              }`}
+            >
+              <Gauge className="w-3.5 h-3.5" />
+              Apresto Operacional
+              <span
+                className={`ml-0.5 px-1.5 py-0.5 rounded font-mono-tabular text-[10px] ${
+                  oscSubTab === 'apresto'
+                    ? 'bg-black/30 text-emerald-100'
+                    : fleetReadinessPct >= 75
+                      ? 'bg-emerald-950 text-emerald-300'
+                      : fleetReadinessPct >= 50
+                        ? 'bg-amber-950 text-amber-300'
+                        : 'bg-red-950 text-red-300'
+                }`}
+              >
+                {fleetReadinessPct}%
+              </span>
+            </button>
+          </div>
+          <span className="text-[11px] text-slate-400">
+            {oscSubTab === 'apresto'
+              ? 'Parque Automotor, Semáforo de Flota y Disponibilidad por Organismo'
+              : 'Unidades Orgánicas, Efectivos Desplegados y Cuadrantes Articulados'}
+          </span>
+        </div>
       </div>
 
+      {oscSubTab === 'apresto' ? (
+        <FleetReadinessView
+          fleetVehicles={fleetVehicles}
+          currentUserUid={currentUserUid}
+          canOperate={canOperateFleet}
+          canDelete={canDeleteFleet}
+          isCommandAdmin={isCommandAdmin}
+          selectedDestacamento={selectedDestacamento}
+          customOscAgencies={allCustomAgencies}
+          onRegisterCustomOsc={onRegisterCustomOsc}
+          onSaveFleetVehicle={
+            onSaveFleetVehicle ?? (async () => {})
+          }
+          onQuickUpdateStatus={
+            onQuickFleetStatus ?? (async () => {})
+          }
+          onDeleteFleetVehicle={
+            onDeleteFleetVehicle ?? (async () => {})
+          }
+        />
+      ) : (
+        <>
       {/* 2. Multi-Agency Category Tabs & Individual Organism Filter */}
       <div className="rounded-xl bg-[#101824] border border-slate-800/90 p-3.5 sm:p-4 space-y-3.5">
         {/* Category Selector Tabs */}
@@ -1370,6 +1484,8 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
             );
           })}
         </div>
+      )}
+        </>
       )}
     </div>
   );

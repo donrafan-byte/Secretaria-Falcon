@@ -74,6 +74,66 @@ export interface ZoneUnit {
   updatedAt?: Timestamp;
 }
 
+export type FleetVehicleType =
+  | 'radio_patrulla'
+  | 'moto'
+  | 'ambulancia'
+  | 'incendios_rescate'
+  | 'unidad_tactica';
+
+export type FleetReadinessStatus = 'operativa' | 'mantenimiento' | 'inoperativa';
+
+export const FLEET_VEHICLE_TYPE_LABELS: Record<FleetVehicleType, string> = {
+  radio_patrulla: 'Radio-Patrulla',
+  moto: 'Moto',
+  ambulancia: 'Ambulancia',
+  incendios_rescate: 'Supresión de Incendios / Rescate',
+  unidad_tactica: 'Unidad Táctica',
+};
+
+export const FLEET_VEHICLE_TYPE_SHORT_LABELS: Record<FleetVehicleType, string> = {
+  radio_patrulla: 'Radio-Patrullas',
+  moto: 'Motos',
+  ambulancia: 'Ambulancias',
+  incendios_rescate: 'Incendios / Rescate',
+  unidad_tactica: 'Unidades Tácticas',
+};
+
+export const FLEET_STATUS_LABELS: Record<FleetReadinessStatus, string> = {
+  operativa: 'Operativa',
+  mantenimiento: 'En Mantenimiento / Falla Leve',
+  inoperativa: 'Inoperativa',
+};
+
+export const FLEET_INOPERATIVE_CAUSE_PRESETS: string[] = [
+  'Cauchos desgastados / sin repuesto',
+  'Batería descargada / falla de arranque',
+  'Falla de motor / recalentamiento',
+  'Alternador / sistema eléctrico',
+  'Frenos / tren delantero',
+  'Transmisión / caja de velocidades',
+  'Bomba de combustible / inyectores',
+  'Pendiente mantenimiento preventivo / aceite',
+];
+
+export interface FleetVehicle {
+  id: string;
+  ownerId: string;
+  organismo: string;
+  adiDetalle?: string;
+  siglasPlaca: string;
+  marcaModelo: string;
+  tipo: FleetVehicleType;
+  estatus: FleetReadinessStatus;
+  observacionFalla: string;
+  destacamento: DestacamentoId;
+  municipio: string;
+  fechaReporte: string;
+  reportadoPor: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
 export interface DestacamentoMeta {
   id: DestacamentoId;
   shortLabel: string;
@@ -1725,6 +1785,7 @@ export type AuditEntity =
   | 'gangZone'
   | 'friendlyForce'
   | 'zoneUnit'
+  | 'fleetVehicle'
   | 'wantedRecord'
   | 'verificationLog'
   | 'shiftHandover'
@@ -1824,7 +1885,8 @@ export const AUDIT_ENTITY_LABELS: Record<AuditEntity, string> = {
   patrolPoint: 'Punto Patrullado',
   gangZone: 'Zona de Amenaza',
   friendlyForce: 'OSC / Organismo',
-  zoneUnit: 'Unidad / CCP Polifalcón',
+  zoneUnit: 'Unidad / CCP OSC',
+  fleetVehicle: 'Parque Automotor (Apresto)',
   wantedRecord: 'Orden de Solicitado',
   verificationLog: 'Verificación',
   shiftHandover: 'Entrega de Guardia',

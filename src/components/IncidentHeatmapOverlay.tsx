@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
   getIncidentCategory,
+  isTrafficIncidentType,
   type Incident,
   type IncidentCategoryGroup,
+  type IncidentType,
 } from '../types/operations';
 import { useMap as useLeafletMap } from 'react-leaflet';
 
@@ -16,6 +18,80 @@ export const HEATMAP_TIME_RANGE_LABELS: Record<HeatmapTimeRange, string> = {
   '90d': '90 días',
   all: 'Todo el historial',
 };
+
+export type HeatmapAnalyticalCategory =
+  | 'all'
+  | 'propiedad'
+  | 'violencia'
+  | 'vial'
+  | 'emergencias';
+
+export const HEATMAP_ANALYTICAL_CATEGORY_LABELS: Record<HeatmapAnalyticalCategory, string> = {
+  all: 'Todas las Categorías',
+  propiedad: 'Delitos contra la Propiedad (Hurto / Robo)',
+  violencia: 'Violencia y Personas',
+  vial: 'Accidentes Viales',
+  emergencias: 'Emergencias Médicas / Riesgos (PC / Bomberos)',
+};
+
+export const HEATMAP_ANALYTICAL_CATEGORY_SHORT_LABELS: Record<HeatmapAnalyticalCategory, string> = {
+  all: 'Todas',
+  propiedad: 'Propiedad (Hurto/Robo)',
+  violencia: 'Violencia',
+  vial: 'Accidentes Viales',
+  emergencias: 'Emergencias / Riesgos',
+};
+
+export type HeatmapTimeSlot = 'all' | 'madrugada' | 'manana' | 'tarde' | 'noche';
+
+export const HEATMAP_TIME_SLOT_LABELS: Record<HeatmapTimeSlot, string> = {
+  all: 'Todo el día (00:00 - 24:00)',
+  madrugada: 'Madrugada (00:00 - 06:00)',
+  manana: 'Mañana (06:00 - 12:00)',
+  tarde: 'Tarde (12:00 - 18:00)',
+  noche: 'Noche (18:00 - 24:00)',
+};
+
+export const HEATMAP_TIME_SLOT_SHORT_LABELS: Record<HeatmapTimeSlot, string> = {
+  all: 'Todo el día',
+  madrugada: 'Madrugada (00-06)',
+  manana: 'Mañana (06-12)',
+  tarde: 'Tarde (12-18)',
+  noche: 'Noche (18-24)',
+};
+
+const PROPERTY_INCIDENT_TYPES: ReadonlySet<IncidentType> = new Set([
+  'robo',
+  'hurto_generico',
+  'hurto_vehiculo',
+  'hurto_material_estrategico',
+  'abigeato',
+  'extorsion',
+  'estafa_delito_informatico',
+  'contrabando_combustible',
+  'trafico',
+  'pirateria_lacustre',
+]);
+
+const VIOLENCE_INCIDENT_TYPES: ReadonlySet<IncidentType> = new Set([
+  'homicidio',
+  'femicidio',
+  'lesiones_graves',
+  'enfrentamiento',
+  'secuestro',
+  'violencia_genero',
+  'lesiones_personales',
+  'resistencia_autoridad',
+  'manifestacion_violenta',
+]);
+
+const EMERGENCY_RISK_INCIDENT_TYPES: ReadonlySet<IncidentType> = new Set([
+  'incendio_forestal',
+  'contaminacion_hidrica',
+  'desechos_toxicos',
+  'falla_servicio_critico',
+  'cierre_via_servicios',
+]);
 
 const TIME_RANGE_MS: Record<Exclude<HeatmapTimeRange, 'all'>, number> = {
   '24h': 24 * 60 * 60 * 1000,
@@ -39,11 +115,73 @@ export function getIncidentTimestampMs(inc: Incident): number {
   return Date.now();
 }
 
+export function getIncidentVetHour(inc: Incident): number {
+  const ms = getIncidentTimestampMs(inc);
+  try {
+    const formatted = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Caracas',
+      hour: '2-digit',
+      hour12: false,
+    }).format(new Date(ms));
+    const parsed = Number.parseInt(formatted, 10);
+    if (Number.isFinite(parsed)) {
+      return ((parsed % 24) + 24) % 24;
+    }
+  } catch {
+    // Fallback to local clock hour if timezone data is unavailable
+  }
+  return new Date(ms).getHours();
+}
+
+export function matchesHeatmapAnalyticalCategory(
+  inc: Incident,
+  category: HeatmapAnalyticalCategory
+): boolean {
+  if (category === 'all') return true;
+  if (category === 'propiedad') {
+    return PROPERTY_INCIDENT_TYPES.has(inc.tipo);
+  }
+  if (category === 'violencia') {
+    return VIOLENCE_INCIDENT_TYPES.has(inc.tipo);
+  }
+  if (category === 'vial') {
+    return isTrafficIncidentType(inc.tipo);
+  }
+  if (category === 'emergencias') {
+    if (EMERGENCY_RISK_INCIDENT_TYPES.has(inc.tipo)) return true;
+    if (
+      inc.organismo === 'BOMBEROS' ||
+      inc.organismo === 'PROTECCION_CIVIL' ||
+      inc.organismo === 'HOSPITAL' ||
+      inc.organismo === 'CENTRO_SALUD'
+    ) {
+      return true;
+    }
+    const text = `${inc.titulo || ''} ${inc.descripcion || ''}`;
+    return /emergencia|médic|medic|rescate|prehospital|ambulancia|incendio|inundaci|deslizamiento|derrumbe|socorro/i.test(
+      text
+    );
+  }
+  return true;
+}
+
+export function matchesHeatmapTimeSlot(inc: Incident, slot: HeatmapTimeSlot): boolean {
+  if (slot === 'all') return true;
+  const hour = getIncidentVetHour(inc);
+  if (slot === 'madrugada') return hour >= 0 && hour < 6;
+  if (slot === 'manana') return hour >= 6 && hour < 12;
+  if (slot === 'tarde') return hour >= 12 && hour < 18;
+  if (slot === 'noche') return hour >= 18 && hour < 24;
+  return true;
+}
+
 export function filterIncidentsForHeatmap(
   incidents: Incident[],
   timeRange: HeatmapTimeRange,
   categoryFilter: 'all' | IncidentCategoryGroup = 'all',
-  timelineCutoffMs?: number | null
+  timelineCutoffMs?: number | null,
+  analyticalCategory: HeatmapAnalyticalCategory = 'all',
+  timeSlot: HeatmapTimeSlot = 'all'
 ): Incident[] {
   const now = Date.now();
   const minMs = timeRange === 'all' ? 0 : now - TIME_RANGE_MS[timeRange];
@@ -51,6 +189,12 @@ export function filterIncidentsForHeatmap(
   return incidents.filter((inc) => {
     if (!Number.isFinite(inc.lat) || !Number.isFinite(inc.lng)) return false;
     if (categoryFilter !== 'all' && getIncidentCategory(inc.tipo) !== categoryFilter) {
+      return false;
+    }
+    if (analyticalCategory !== 'all' && !matchesHeatmapAnalyticalCategory(inc, analyticalCategory)) {
+      return false;
+    }
+    if (timeSlot !== 'all' && !matchesHeatmapTimeSlot(inc, timeSlot)) {
       return false;
     }
     const tsMs = getIncidentTimestampMs(inc);

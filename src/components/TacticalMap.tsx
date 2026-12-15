@@ -243,11 +243,18 @@ import {
 } from '../types/operations';
 import {
   IncidentHeatmapOverlay,
+  HEATMAP_ANALYTICAL_CATEGORY_LABELS,
+  HEATMAP_ANALYTICAL_CATEGORY_SHORT_LABELS,
   HEATMAP_TIME_RANGE_LABELS,
+  HEATMAP_TIME_SLOT_LABELS,
+  HEATMAP_TIME_SLOT_SHORT_LABELS,
   filterIncidentsForHeatmap,
+  type HeatmapAnalyticalCategory,
   type HeatmapTimeRange,
+  type HeatmapTimeSlot,
   type IncidentWaveBurst,
 } from './IncidentHeatmapOverlay';
+import { BASELINE_HEATMAP_INCIDENTS } from '../data/fleetSeed';
 import {
   CUADRANTE_TYPE_LABELS,
   CUADRANTE_TYPE_STYLES,
@@ -1245,6 +1252,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     }
   };
 
+  const [heatmapAnalyticalCategory, setHeatmapAnalyticalCategory] =
+    useState<HeatmapAnalyticalCategory>('all');
+  const [heatmapTimeSlot, setHeatmapTimeSlot] = useState<HeatmapTimeSlot>('all');
+  const [heatmapIncludeBaseline, setHeatmapIncludeBaseline] = useState<boolean>(true);
+
   const activeHeatmapRange = heatmapTimeRange ?? localHeatmapRange;
   const handleSetHeatmapRange = useCallback(
     (next: HeatmapTimeRange) => {
@@ -1257,22 +1269,78 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     [onChangeHeatmapTimeRange]
   );
 
+  const sourceHeatmapPool = useMemo(() => {
+    const liveList = allIncidentsForHeatmap ?? incidents;
+    if (!heatmapIncludeBaseline) return liveList;
+    const seen = new Set(liveList.map((i) => i.id));
+    const merged = [...liveList];
+    for (const refInc of BASELINE_HEATMAP_INCIDENTS) {
+      if (!seen.has(refInc.id)) {
+        merged.push(refInc);
+      }
+    }
+    return merged;
+  }, [allIncidentsForHeatmap, incidents, heatmapIncludeBaseline]);
+
   const heatmapIncidents = useMemo(
     () =>
       filterIncidentsForHeatmap(
-        allIncidentsForHeatmap ?? incidents,
+        sourceHeatmapPool,
         activeHeatmapRange,
         heatmapCategoryFilter,
-        heatmapTimelineCutoffMs
+        heatmapTimelineCutoffMs,
+        heatmapAnalyticalCategory,
+        heatmapTimeSlot
       ),
     [
-      allIncidentsForHeatmap,
-      incidents,
+      sourceHeatmapPool,
       activeHeatmapRange,
       heatmapCategoryFilter,
       heatmapTimelineCutoffMs,
+      heatmapAnalyticalCategory,
+      heatmapTimeSlot,
     ]
   );
+
+  const heatmapHotspotMunicipalities = useMemo(() => {
+    const map = new Map<
+      string,
+      { municipio: string; count: number; critical: number; latSum: number; lngSum: number }
+    >();
+    for (const inc of heatmapIncidents) {
+      const key = (inc.municipio || 'Estado Falcón').trim() || 'Estado Falcón';
+      const entry = map.get(key) ?? {
+        municipio: key,
+        count: 0,
+        critical: 0,
+        latSum: 0,
+        lngSum: 0,
+      };
+      entry.count += 1;
+      if (inc.severidad === 'critica' || inc.severidad === 'alta') {
+        entry.critical += 1;
+      }
+      entry.latSum += inc.lat;
+      entry.lngSum += inc.lng;
+      map.set(key, entry);
+    }
+
+    return Array.from(map.values())
+      .map((entry) => {
+        const boundary = TRUJILLO_MUNICIPALITY_BOUNDARIES.find(
+          (b) => b.nombre.toLowerCase() === entry.municipio.toLowerCase()
+        );
+        return {
+          municipio: entry.municipio,
+          count: entry.count,
+          critical: entry.critical,
+          lat: boundary ? boundary.center.lat : entry.latSum / entry.count,
+          lng: boundary ? boundary.center.lng : entry.lngSum / entry.count,
+        };
+      })
+      .sort((a, b) => b.count - a.count || b.critical - a.critical)
+      .slice(0, 6);
+  }, [heatmapIncidents]);
 
   const commissionDeviations = useMemo(() => {
     const list: CommissionDeviationInfo[] = [];
@@ -1822,7 +1890,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     ? `Novedades ${liveIncidentsWindowHours}h (${incidents.length})`
                     : 'Novedades',
                 },
-                { key: 'heatmap', label: 'Mapa de Calor' },
+                { key: 'heatmap', label: 'Mapa de Calor (Heatmap)' },
                 { key: 'crimeZones', label: 'Criminalidad' },
                 { key: 'gangZones', label: 'Bandas' },
                 { key: 'friendlyForces', label: 'OSC' },
@@ -2104,6 +2172,133 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               </button>
             );
           })}
+        </div>
+      )}
+
+      {/* Heatmap Analytical Filter Strip (Categoría, Franja Horaria y Hotspots) */}
+      {!isRestrictedOperator && layers.heatmap && (
+        <div className="shrink-0 px-2.5 md:px-3 py-2 bg-[#101824] border-b border-orange-500/35 flex flex-col gap-1.5 z-10">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-orange-300 whitespace-nowrap shrink-0 mr-0.5">
+                <Flame className="w-3.5 h-3.5 text-orange-400" />
+                Categoría Heatmap:
+              </span>
+              {(
+                ['all', 'propiedad', 'violencia', 'vial', 'emergencias'] as const
+              ).map((cat) => {
+                const active = heatmapAnalyticalCategory === cat;
+                const activeStyle =
+                  cat === 'all'
+                    ? 'bg-orange-600/90 border-orange-400/80 text-white'
+                    : cat === 'propiedad'
+                      ? 'bg-amber-600/90 border-amber-300/80 text-white'
+                      : cat === 'violencia'
+                        ? 'bg-red-700/90 border-red-400/80 text-white'
+                        : cat === 'vial'
+                          ? 'bg-yellow-600/90 border-yellow-300/80 text-white'
+                          : 'bg-cyan-700/90 border-cyan-300/80 text-white';
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setHeatmapAnalyticalCategory(cat)}
+                    title={HEATMAP_ANALYTICAL_CATEGORY_LABELS[cat]}
+                    className={`px-2 py-0.5 text-[11px] font-semibold rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? activeStyle
+                        : 'bg-[#0B1117] border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {HEATMAP_ANALYTICAL_CATEGORY_SHORT_LABELS[cat]}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="px-2 py-0.5 rounded bg-orange-950/60 border border-orange-500/35 text-[10px] font-mono-tabular font-semibold text-orange-200">
+                {heatmapIncidents.length} foco{heatmapIncidents.length === 1 ? '' : 's'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setHeatmapIncludeBaseline((v) => !v)}
+                className={`px-2 py-0.5 text-[10px] font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
+                  heatmapIncludeBaseline
+                    ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-200'
+                    : 'bg-[#0B1117] border-slate-700 text-slate-400 hover:text-slate-200'
+                }`}
+                title="Alternar entre puntos en vivo + histórico referencial de Falcón o solo novedades en vivo"
+              >
+                {heatmapIncludeBaseline ? 'Falcón + En Vivo' : 'Solo En Vivo'}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 whitespace-nowrap shrink-0 mr-0.5">
+                <Clock className="w-3 h-3 text-slate-400" />
+                Franja Horaria:
+              </span>
+              {(
+                ['all', 'madrugada', 'manana', 'tarde', 'noche'] as const
+              ).map((slot) => {
+                const active = heatmapTimeSlot === slot;
+                return (
+                  <button
+                    key={slot}
+                    type="button"
+                    onClick={() => setHeatmapTimeSlot(slot)}
+                    title={HEATMAP_TIME_SLOT_LABELS[slot]}
+                    className={`px-2 py-0.5 text-[11px] font-semibold rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-sky-700/90 border-sky-400/80 text-white'
+                        : 'bg-[#0B1117] border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {HEATMAP_TIME_SLOT_SHORT_LABELS[slot]}
+                  </button>
+                );
+              })}
+            </div>
+
+            {heatmapHotspotMunicipalities.length > 0 && (
+              <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-300/90 whitespace-nowrap shrink-0 mr-0.5">
+                  Hotspots:
+                </span>
+                {heatmapHotspotMunicipalities.map((hs) => (
+                  <button
+                    key={hs.municipio}
+                    type="button"
+                    onClick={() =>
+                      setSectorJumpTarget({
+                        lat: hs.lat,
+                        lng: hs.lng,
+                        zoom: 12,
+                        seq: Date.now(),
+                      })
+                    }
+                    title={`Centrar patrullaje en ${hs.municipio} (${hs.count} eventos, ${hs.critical} críticos/altos)`}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#0B1117] hover:bg-orange-950/60 border border-slate-700/90 hover:border-orange-400/60 text-slate-200 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        hs.critical >= 2
+                          ? 'bg-red-500'
+                          : hs.count >= 3
+                            ? 'bg-orange-400'
+                            : 'bg-amber-300'
+                      }`}
+                    />
+                    <span>{hs.municipio}</span>
+                    <span className="font-mono-tabular text-orange-300">{hs.count}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -4855,12 +5050,26 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             <div className="flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-1.5 font-semibold text-orange-300">
                 <Flame className="w-3.5 h-3.5 text-orange-400" />
-                Mapa de Calor · Ondas ({heatmapIncidents.length})
+                Mapa de Calor ({heatmapIncidents.length})
               </span>
               <span className="text-[10px] text-slate-400 font-mono-tabular">
                 {HEATMAP_TIME_RANGE_LABELS[activeHeatmapRange]}
               </span>
             </div>
+            {(heatmapAnalyticalCategory !== 'all' || heatmapTimeSlot !== 'all') && (
+              <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                {heatmapAnalyticalCategory !== 'all' && (
+                  <span className="px-1.5 py-0.5 rounded bg-orange-950/70 border border-orange-500/40 text-orange-200">
+                    {HEATMAP_ANALYTICAL_CATEGORY_SHORT_LABELS[heatmapAnalyticalCategory]}
+                  </span>
+                )}
+                {heatmapTimeSlot !== 'all' && (
+                  <span className="px-1.5 py-0.5 rounded bg-sky-950/70 border border-sky-500/40 text-sky-200">
+                    {HEATMAP_TIME_SLOT_SHORT_LABELS[heatmapTimeSlot]}
+                  </span>
+                )}
+              </div>
+            )}
             <div className="flex items-center gap-2 text-[10px] text-slate-400">
               <span>Baja</span>
               <div
@@ -5194,7 +5403,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     items: [
                       { key: 'boundaries', label: 'Delimitación Estado', accent: 'bg-indigo-400' },
                       { key: 'ovsChoropleth', label: 'OVS Municipal', accent: 'bg-rose-400' },
-                      { key: 'heatmap', label: 'Mapa de Calor', accent: 'bg-orange-400' },
+                      { key: 'heatmap', label: 'Mapa de Calor (Heatmap)', accent: 'bg-orange-400' },
                       { key: 'crimeZones', label: 'Zonas Criminalidad', accent: 'bg-amber-400' },
                     ],
                   },

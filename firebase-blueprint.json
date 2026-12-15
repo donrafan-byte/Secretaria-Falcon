@@ -493,6 +493,42 @@
         "updatedAt"
       ]
     },
+    "FleetVehicle": {
+      "title": "FleetVehicle",
+      "description": "Daily operational readiness record of vehicle fleet units across Falcón OSC and articulated agencies.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organismo": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "adiDetalle": { "type": "string", "maxLength": 100 },
+        "siglasPlaca": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "marcaModelo": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "tipo": { "type": "string", "enum": ["radio_patrulla", "moto", "ambulancia", "incendios_rescate", "unidad_tactica"] },
+        "estatus": { "type": "string", "enum": ["operativa", "mantenimiento", "inoperativa"] },
+        "observacionFalla": { "type": "string", "maxLength": 400 },
+        "destacamento": { "type": "string", "enum": ["SSC-FALCON", "REG-CENTRAL", "REG-PARAGUANA", "REG-COSTA", "REG-SIERRA", "REG-OCCIDENTE", "VIAL-FALCON", "CZGNB-23", "D-231", "DCR-23-1", "DESUR-23", "UESV-23"] },
+        "municipio": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "fechaReporte": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "reportadoPor": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "organismo",
+        "siglasPlaca",
+        "marcaModelo",
+        "tipo",
+        "estatus",
+        "observacionFalla",
+        "destacamento",
+        "municipio",
+        "fechaReporte",
+        "reportadoPor",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "WantedRecord": {
       "title": "WantedRecord",
       "description": "Judicial wanted person or stolen/wanted vehicle record for checkpoint verification.",
@@ -614,6 +650,7 @@
             "gangZone",
             "friendlyForce",
             "zoneUnit",
+            "fleetVehicle",
             "wantedRecord",
             "verificationLog",
             "shiftHandover",
@@ -895,6 +932,10 @@
     "/cuadrantesPaz/{cuadranteId}": {
       "schema": { "$ref": "#/entities/CuadrantePaz" },
       "description": "Dynamic catalog of Cuadrantes de Paz across Estado Falcón editable by Command Admin and Supervisors."
+    },
+    "/fleetVehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/FleetVehicle" },
+      "description": "Daily vehicle fleet operational readiness records across Falcón OSC and articulated military-police units."
     }
   }
 }

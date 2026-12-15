@@ -65,6 +65,7 @@ import {
   INITIAL_ZONE_UNITS,
   UESV_DESTACAMENTO_UNIT,
 } from './data/czgnb23Structure';
+import { INITIAL_FLEET_VEHICLES } from './data/fleetSeed';
 import { INITIAL_TRUJILLO_INSTITUTIONS } from './data/trujilloInstitutions';
 import { sanitizeOvsReportPayload } from './lib/ovsPdfParser';
 import {
@@ -72,6 +73,7 @@ import {
   COMMISSION_OUTCOME_LABELS,
   COMMISSION_STATUS_LABELS,
   EMERGENCY_CALL_CONTACTS,
+  FLEET_STATUS_LABELS,
   INCIDENT_SEVERITY_LABELS,
   INCIDENT_TYPE_LABELS,
   OFFICER_PRIVILEGE_LABELS,
@@ -96,6 +98,8 @@ import {
   type AuditSeverity,
   type Commission,
   type DestacamentoId,
+  type FleetReadinessStatus,
+  type FleetVehicle,
   type FriendlyForce,
   type GangZone,
   type Incident,
@@ -186,6 +190,7 @@ import { CommissionsView } from './components/CommissionsView';
 import { CrimeMapView, type CrimeViewSection } from './components/CrimeMapView';
 import { IntelligenceView } from './components/IntelligenceView';
 import { ZoneUnitsView } from './components/ZoneUnitsView';
+import type { FleetVehicleFormPayload } from './components/FleetVehicleFormModal';
 import {
   ZoneUnitFormModal,
   type ZoneUnitFormValues,
@@ -236,6 +241,7 @@ import {
   type UserSettingsTab,
 } from './components/UserSettingsModal';
 import { DailyCommandReportModal } from './components/DailyCommandReportModal';
+import { SitrepGeneratorModal } from './components/SitrepGeneratorModal';
 import { OvsUploadModal } from './components/OvsUploadModal';
 import {
   CommandDashboardView,
@@ -350,6 +356,7 @@ export default function App() {
   const [gangZones, setGangZones] = useState<GangZone[]>([]);
   const [friendlyForces, setFriendlyForces] = useState<FriendlyForce[]>([]);
   const [zoneUnits, setZoneUnits] = useState<ZoneUnit[]>([]);
+  const [fleetVehicles, setFleetVehicles] = useState<FleetVehicle[]>([]);
   const [cuadrantesDocs, setCuadrantesDocs] = useState<CuadrantePaz[]>([]);
   const [wantedRecords, setWantedRecords] = useState<WantedRecord[]>([]);
   const [verificationLogs, setVerificationLogs] = useState<VerificationLog[]>([]);
@@ -528,7 +535,7 @@ export default function App() {
       setLayers({ ...DEFAULT_MAP_LAYERS });
     }
   }, [user?.uid, DEFAULT_MAP_LAYERS]);
-  const [mainHeatmapRange, setMainHeatmapRange] = useState<HeatmapTimeRange>('24h');
+  const [mainHeatmapRange, setMainHeatmapRange] = useState<HeatmapTimeRange>('7d');
   const [recentHeatmapBurst, setRecentHeatmapBurst] = useState<IncidentWaveBurst | null>(null);
   const [crimeSectionRequest, setCrimeSectionRequest] = useState<{
     section: CrimeViewSection;
@@ -633,6 +640,7 @@ export default function App() {
     phase: PublicOrderReportPhase;
   } | null>(null);
   const [dailyReportOpen, setDailyReportOpen] = useState(false);
+  const [sitrepModalOpen, setSitrepModalOpen] = useState(false);
   const [gangModal, setGangModal] = useState<{
     open: boolean;
     editing: GangZone | null;
@@ -911,6 +919,20 @@ export default function App() {
 
     return Array.from(byCode.values());
   }, [zoneUnits, renameLegacyEjeTerms]);
+
+  const effectiveFleetVehicles = useMemo<FleetVehicle[]>(() => {
+    const byId = new Map<string, FleetVehicle>();
+    INITIAL_FLEET_VEHICLES.forEach((v) => {
+      byId.set(v.id, {
+        ...v,
+        ownerId: 'system_ref',
+      });
+    });
+    fleetVehicles.forEach((v) => {
+      byId.set(v.id, v);
+    });
+    return Array.from(byId.values());
+  }, [fleetVehicles]);
 
   const filteredMapZoneUnits = useMemo<ZoneUnit[]>(() => {
     if (selectedDestacamento === 'ALL') return effectiveZoneUnits;
@@ -1209,6 +1231,7 @@ export default function App() {
       setGangZones([]);
       setFriendlyForces([]);
       setZoneUnits([]);
+      setFleetVehicles([]);
       setCuadrantesDocs([]);
       setWantedRecords([]);
       setVerificationLogs([]);
@@ -1353,6 +1376,7 @@ export default function App() {
         setGangZones([]);
         setFriendlyForces([]);
         setZoneUnits([]);
+        setFleetVehicles([]);
         setCuadrantesDocs([]);
         setWantedRecords([]);
         setVerificationLogs([]);
@@ -1518,6 +1542,28 @@ export default function App() {
             }
           } catch (err) {
             logStepDiagnostic(OperationType.WRITE, 'friendlyForces', err);
+          }
+
+          // 2b2. Estado Falcón OSC Fleet Readiness Baseline (Apresto Operacional)
+          try {
+            const fleetSeedSnap = await getServerDocSafe(
+              doc(db, 'fleetVehicles', 'seed_fleet_zodi_01')
+            );
+            if (fleetSeedSnap && !fleetSeedSnap.exists() && adminUser && !cancelled) {
+              const fleetBatch = writeBatch(db);
+              INITIAL_FLEET_VEHICLES.forEach((veh) => {
+                const { id, ...fields } = veh;
+                fleetBatch.set(doc(db, 'fleetVehicles', id), {
+                  ...fields,
+                  ownerId: user.uid,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              });
+              await fleetBatch.commit();
+            }
+          } catch (err) {
+            logStepDiagnostic(OperationType.WRITE, 'fleetVehicles', err);
           }
 
           // 2c. Clean up any legacy auto-seeded synthetic OVS report (2026_SEM_47 / TRUJILLO) so deleted weeks never reappear on refresh
@@ -1799,6 +1845,26 @@ export default function App() {
       }
     );
 
+    const unsubFleetVehicles = onSnapshot(
+      collection(db, 'fleetVehicles'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => {
+            const raw = d.data() as Omit<FleetVehicle, 'id'>;
+            return {
+              id: d.id,
+              ...raw,
+              destacamento: normalizeDestacamentoId(raw.destacamento, 'SSC-FALCON'),
+            };
+          })
+          .sort((a, b) => (a.siglasPlaca || '').localeCompare(b.siglasPlaca || ''));
+        setFleetVehicles(list);
+      },
+      (err) => {
+        console.error('Snapshot fleetVehicles error:', err);
+      }
+    );
+
     const unsubCuadrantes = onSnapshot(
       collection(db, 'cuadrantesPaz'),
       (snap) => {
@@ -1994,6 +2060,7 @@ export default function App() {
       unsubGang();
       unsubForces();
       unsubZoneUnits();
+      unsubFleetVehicles();
       unsubCuadrantes();
       unsubPatrols();
       unsubLiveUsers();
@@ -4850,6 +4917,181 @@ export default function App() {
     [canManageCommissions]
   );
 
+  // Fleet Operational Readiness (Apresto Operacional) CRUD
+  const handleSaveFleetVehicle = async (
+    payload: FleetVehicleFormPayload,
+    editing?: FleetVehicle | null
+  ) => {
+    if (!user || !canOperateField) {
+      throw new Error('No tienes permisos para registrar o editar unidades vehiculares.');
+    }
+    const rawReporter = (myOfficerDisplayLabel || user.email || 'SSC Falcón').trim();
+    const reporterLabel = (rawReporter.length >= 2 ? rawReporter : 'SSC Falcón').slice(0, 100);
+    const fecha = /^\d{4}-\d{2}-\d{2}$/.test(payload.fechaReporte)
+      ? payload.fechaReporte
+      : new Date().toISOString().slice(0, 10);
+    const obsClean =
+      payload.estatus === 'operativa'
+        ? payload.observacionFalla.trim().slice(0, 400)
+        : payload.observacionFalla.trim().slice(0, 400);
+    if (payload.estatus === 'inoperativa' && obsClean.length < 3) {
+      throw new Error('Debes indicar la causa de inoperatividad (mínimo 3 caracteres).');
+    }
+
+    const cleanFields = {
+      organismo: normalizeOscAgencyId(payload.organismo).slice(0, 80),
+      adiDetalle: (payload.adiDetalle || '').trim().slice(0, 100),
+      siglasPlaca: payload.siglasPlaca.trim().toUpperCase().slice(0, 40),
+      marcaModelo: payload.marcaModelo.trim().slice(0, 120),
+      tipo: payload.tipo,
+      estatus: payload.estatus,
+      observacionFalla: obsClean,
+      destacamento: payload.destacamento,
+      municipio: payload.municipio.trim().slice(0, 80),
+      fechaReporte: fecha,
+      reportadoPor: reporterLabel,
+    };
+
+    const editingId = editing?.id;
+    const existsInFirestore = Boolean(
+      editingId && fleetVehicles.some((f) => f.id === editingId)
+    );
+
+    if (existsInFirestore && editingId) {
+      const existingDoc = fleetVehicles.find((f) => f.id === editingId);
+      if (existingDoc && !canEditCatalogs && existingDoc.ownerId !== user.uid) {
+        throw new Error('Solo el creador o un Supervisor/Administrador puede modificar esta unidad vehicular.');
+      }
+      try {
+        await updateDoc(doc(db, 'fleetVehicles', editingId), {
+          ...cleanFields,
+          updatedAt: serverTimestamp(),
+        });
+        void writeAuditLog({
+          accion: 'editar',
+          entidad: 'fleetVehicle',
+          entidadId: editingId,
+          resumen: `Actualizó unidad vehicular ${cleanFields.siglasPlaca} (${cleanFields.organismo}) · Estatus: ${FLEET_STATUS_LABELS[cleanFields.estatus]}.`,
+          severidad: cleanFields.estatus === 'inoperativa' ? 'sensible' : 'normal',
+        });
+        showNotice(`Unidad vehicular ${cleanFields.siglasPlaca} actualizada.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `fleetVehicles/${editingId}`);
+        throw err;
+      }
+      return;
+    }
+
+    const targetId = editingId || makeSafeId('flota');
+    try {
+      await setDoc(doc(db, 'fleetVehicles', targetId), {
+        ...cleanFields,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'crear',
+        entidad: 'fleetVehicle',
+        entidadId: targetId,
+        resumen: `Registró unidad vehicular ${cleanFields.siglasPlaca} (${cleanFields.organismo}) · ${cleanFields.municipio} · ${FLEET_STATUS_LABELS[cleanFields.estatus]}.`,
+        severidad: cleanFields.estatus === 'inoperativa' ? 'sensible' : 'normal',
+      });
+      showNotice(`Unidad vehicular ${cleanFields.siglasPlaca} registrada en Apresto Operacional.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `fleetVehicles/${targetId}`);
+      throw err;
+    }
+  };
+
+  const handleQuickFleetStatus = async (
+    vehicle: FleetVehicle,
+    nextStatus: FleetReadinessStatus,
+    observacionFalla = ''
+  ) => {
+    if (!user || !canOperateField) return;
+    const rawReporter = (myOfficerDisplayLabel || user.email || 'SSC Falcón').trim();
+    const reporterLabel = (rawReporter.length >= 2 ? rawReporter : 'SSC Falcón').slice(0, 100);
+    const fecha = new Date().toISOString().slice(0, 10);
+    const cleanObs =
+      nextStatus === 'operativa'
+        ? ''
+        : (observacionFalla || vehicle.observacionFalla || '').trim().slice(0, 400);
+    if (nextStatus === 'inoperativa' && cleanObs.length < 3) {
+      showNotice('Indica la causa de inoperatividad.');
+      return;
+    }
+
+    const existsInFirestore = fleetVehicles.some((f) => f.id === vehicle.id);
+    try {
+      if (existsInFirestore) {
+        if (!canEditCatalogs && vehicle.ownerId !== user.uid) {
+          showNotice('Solo el creador o un Supervisor/Administrador puede actualizar esta unidad.');
+          return;
+        }
+        await updateDoc(doc(db, 'fleetVehicles', vehicle.id), {
+          estatus: nextStatus,
+          observacionFalla: cleanObs,
+          fechaReporte: fecha,
+          reportadoPor: reporterLabel,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'fleetVehicles', vehicle.id), {
+          ownerId: user.uid,
+          organismo: normalizeOscAgencyId(vehicle.organismo).slice(0, 80),
+          adiDetalle: (vehicle.adiDetalle || '').trim().slice(0, 100),
+          siglasPlaca: vehicle.siglasPlaca.trim().slice(0, 40),
+          marcaModelo: vehicle.marcaModelo.trim().slice(0, 120),
+          tipo: vehicle.tipo,
+          estatus: nextStatus,
+          observacionFalla: cleanObs,
+          destacamento: vehicle.destacamento,
+          municipio: vehicle.municipio.trim().slice(0, 80),
+          fechaReporte: fecha,
+          reportadoPor: reporterLabel,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      void writeAuditLog({
+        accion: 'cambio_estado',
+        entidad: 'fleetVehicle',
+        entidadId: vehicle.id,
+        resumen: `Cambió apresto de ${vehicle.siglasPlaca} (${vehicle.organismo}) a "${FLEET_STATUS_LABELS[nextStatus]}"${cleanObs ? ` · ${cleanObs.slice(0, 80)}` : ''}.`,
+        severidad: nextStatus === 'inoperativa' ? 'sensible' : 'normal',
+      });
+      showNotice(`${vehicle.siglasPlaca} marcada como ${FLEET_STATUS_LABELS[nextStatus]}.`);
+    } catch (err) {
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `fleetVehicles/${vehicle.id}`));
+    }
+  };
+
+  const handleDeleteFleetVehicle = async (vehicle: FleetVehicle) => {
+    if (!user || !canDeleteRecords) return;
+    if (vehicle.id.startsWith('seed_fleet_')) {
+      showNotice('Las unidades base del parque automotor no se eliminan; actualiza su estatus.');
+      return;
+    }
+    if (!isCommandAdmin && vehicle.ownerId !== user.uid) {
+      showNotice('Solo el Administrador o el Supervisor creador puede eliminar esta unidad.');
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, 'fleetVehicles', vehicle.id));
+      void writeAuditLog({
+        accion: 'eliminar',
+        entidad: 'fleetVehicle',
+        entidadId: vehicle.id,
+        resumen: `Eliminó unidad vehicular ${vehicle.siglasPlaca} (${vehicle.organismo}) del registro de apresto.`,
+        severidad: 'alerta_mal_uso',
+      });
+      showNotice(`Unidad ${vehicle.siglasPlaca} eliminada.`);
+    } catch (err) {
+      showNotice(logFirestoreError(err, OperationType.DELETE, `fleetVehicles/${vehicle.id}`));
+    }
+  };
+
   const handleCreateShiftHandover = async (payload: ShiftHandoverCreatePayload) => {
     if (!user || !canEditCatalogs) return;
     const id = makeSafeId('relevo');
@@ -5566,13 +5808,14 @@ export default function App() {
           {canViewOperationalOverview && (
             <button
               type="button"
-              onClick={() => setDailyReportOpen(true)}
-              className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-emerald-100 hover:text-white bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-500/40 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              title="Generar Parte Operativo Consolidado 24h (WhatsApp, Telegram, PNG o TXT)"
-              aria-label="Abrir Parte Operativo Consolidado 24h"
+              onClick={() => setSitrepModalOpen(true)}
+              className="hidden md:inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-bold text-emerald-50 hover:text-white bg-emerald-700/90 hover:bg-emerald-600 border border-emerald-400/60 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+              title="Generar Parte Situacional Automatizado (SITREP 24h, Turno Diurno/Nocturno, PDF y Mensajería)"
+              aria-label="Generar Parte Situacional (24h)"
             >
-              <FileText className="w-4 h-4 text-emerald-400" />
-              <span className="hidden xl:inline">Parte 24h</span>
+              <FileText className="w-4 h-4 text-emerald-100" />
+              <span className="hidden xl:inline">Generar Parte Situacional (24h)</span>
+              <span className="xl:hidden">SITREP 24h</span>
             </button>
           )}
           <button
@@ -6303,6 +6546,18 @@ export default function App() {
                   </a>
                 </div>
 
+                {canViewOperationalOverview && (
+                  <button
+                    type="button"
+                    onClick={() => setSitrepModalOpen(true)}
+                    className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-md bg-gradient-to-r from-emerald-700 to-[#0F295C] hover:from-emerald-600 hover:to-[#173A7D] border border-emerald-400/55 text-[11px] font-bold text-white shadow cursor-pointer transition-colors"
+                    title="Abrir Generador de Parte Situacional Automatizado (SITREP)"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span>Generar Parte Situacional (24h)</span>
+                  </button>
+                )}
+
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
@@ -7030,6 +7285,7 @@ export default function App() {
                 canOperate={canOperateField}
                 isCommandAdmin={isCommandAdmin}
                 onOpenDailyReport={() => setDailyReportOpen(true)}
+                onOpenSitrep={() => setSitrepModalOpen(true)}
                 onCreateShiftHandover={handleCreateShiftHandover}
                 onReceiveShiftHandover={handleReceiveShiftHandover}
                 onExportFullBackup={isCommandAdmin ? handleExportFullBackup : undefined}
@@ -7091,6 +7347,15 @@ export default function App() {
                 }}
                 onChangeUnitStatus={handleChangeZoneUnitStatus}
                 onDeleteZoneUnit={handleRequestDeleteZoneUnit}
+                onOpenSitrep={
+                  canViewOperationalOverview ? () => setSitrepModalOpen(true) : undefined
+                }
+                fleetVehicles={effectiveFleetVehicles}
+                canOperateFleet={canOperateField}
+                canDeleteFleet={canDeleteRecords}
+                onSaveFleetVehicle={handleSaveFleetVehicle}
+                onQuickFleetStatus={handleQuickFleetStatus}
+                onDeleteFleetVehicle={handleDeleteFleetVehicle}
               />
             )}
 
@@ -7587,12 +7852,12 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setMobileMoreSheetOpen(false);
-                        setDailyReportOpen(true);
+                        setSitrepModalOpen(true);
                       }}
-                      className="min-h-[46px] px-3 py-2 rounded-xl bg-[#0B1117] border border-slate-800 text-slate-200 text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.97] transition-transform cursor-pointer"
+                      className="min-h-[46px] px-3 py-2 rounded-xl bg-emerald-950/60 border border-emerald-500/45 text-emerald-100 text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.97] transition-transform cursor-pointer"
                     >
                       <FileText className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span className="truncate">Parte 24h</span>
+                      <span className="truncate">Parte Situacional (24h)</span>
                     </button>
                   )}
 
@@ -8041,6 +8306,20 @@ export default function App() {
           initialDestacamento={selectedDestacamento}
           officerLabel={myOfficerDisplayLabel}
           onClose={() => setDailyReportOpen(false)}
+        />
+      )}
+
+      {canViewOperationalOverview && sitrepModalOpen && isAccessAuthorized && (
+        <SitrepGeneratorModal
+          incidents={incidents}
+          commissions={commissions}
+          zoneUnits={effectiveZoneUnits}
+          patrolPoints={patrolPoints}
+          verificationLogs={verificationLogs}
+          initialDestacamento={selectedDestacamento}
+          customOscAgencies={customOscAgencies}
+          officerLabel={myOfficerDisplayLabel}
+          onClose={() => setSitrepModalOpen(false)}
         />
       )}
 

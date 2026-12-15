@@ -12,6 +12,7 @@ import {
 import { formatCoords } from './geo';
 import { computeTrailDistanceKm } from '../hooks/useCommissionInactivity';
 import type { DailyCommandSummary } from './dailyCommandReport';
+import type { SitrepReportData } from './sitrepReport';
 
 function escapeHtml(raw: unknown): string {
   return String(raw ?? '')
@@ -754,4 +755,168 @@ export function printShiftHandoverActaOfficial(handover: ShiftHandover): boolean
   `;
 
   return printHtmlDocument(`Acta Entrega de Guardia — ${handover.destacamento}`, body);
+}
+
+function formatSitrepDrugPrint(grams: number): string {
+  if (grams <= 0) return '0 g';
+  if (grams >= 1000) {
+    const kg = grams / 1000;
+    return `${kg.toFixed(kg >= 10 ? 1 : 2)} kg`;
+  }
+  return `${Math.round(grams * 10) / 10} g`;
+}
+
+export function printSitrepOfficialPdf(
+  sitrep: SitrepReportData,
+  officerLabel?: string
+): boolean {
+  const orgRows =
+    sitrep.organismos.length === 0
+      ? '<tr><td colspan="8" style="text-align:center;color:#64748b;">Sin organismos registrados para este filtro.</td></tr>'
+      : sitrep.organismos
+          .map(
+            (org) => `<tr>
+              <td>
+                <strong>${escapeHtml(org.shortLabel)}</strong><br/>
+                <span style="font-size:8.5px;color:#475569;">${escapeHtml(org.categoryLabel)}</span>
+              </td>
+              <td class="mono">${org.unidadesActivas} unid.<br/>${org.efectivosDesplegados} eff.</td>
+              <td class="mono"><strong>${org.procedimientos}</strong><br/><span style="font-size:8.5px;color:#475569;">${org.novedadesCount} nov · ${org.comisionesCount} com</span></td>
+              <td class="mono">${org.detenidos}</td>
+              <td class="mono">${org.vehiculosMotos}</td>
+              <td class="mono">${org.armas} / ${org.municiones}</td>
+              <td class="mono">${escapeHtml(formatSitrepDrugPrint(org.drogaGramos))}</td>
+              <td>${escapeHtml(org.resumenCualitativo)}</td>
+            </tr>`
+          )
+          .join('');
+
+  const eventRows =
+    sitrep.novedadesRelevantes.length === 0
+      ? '<tr><td colspan="5" style="text-align:center;color:#64748b;">Sin novedades críticas o relevantes reportadas en el período evaluado.</td></tr>'
+      : sitrep.novedadesRelevantes
+          .map(
+            (ev, idx) => `<tr>
+              <td class="mono"><strong>${idx + 1}.</strong> ${escapeHtml(ev.horaFechaLabel)}</td>
+              <td><strong>${escapeHtml(ev.municipio)}</strong><br/><span style="font-size:8.5px;color:#475569;">${escapeHtml(ev.sector)}</span></td>
+              <td><strong>${escapeHtml(ev.organismoBadge)}</strong><br/><span style="font-size:8.5px;color:#475569;">${escapeHtml(ev.severidadLabel.toUpperCase())}</span></td>
+              <td><strong>${escapeHtml(ev.titulo)}</strong><br/><span style="font-size:9px;color:#334155;">${escapeHtml(ev.descripcion.slice(0, 170))}${ev.descripcion.length > 170 ? '…' : ''}</span></td>
+              <td>${
+                ev.impactoItems.length > 0
+                  ? escapeHtml(ev.impactoItems.join(' · '))
+                  : escapeHtml(ev.estado.replace('_', ' '))
+              }</td>
+            </tr>`
+          )
+          .join('');
+
+  const body = `
+    <div class="doc-title-bar">
+      <div>
+        <h1>Parte Situacional Automatizado (SITREP)</h1>
+        <div style="font-size:10px;color:#334155;margin-top:2px;">
+          <strong>${escapeHtml(sitrep.range.label)}</strong> · ${escapeHtml(sitrep.alcanceLabel)}
+        </div>
+      </div>
+      <div class="meta">
+        <span style="display:inline-block;background:#7a142b;color:#fff;padding:1px 6px;border-radius:3px;font-weight:800;margin-bottom:3px;">
+          CLASIFICACIÓN: ${escapeHtml(sitrep.clasificacion)}
+        </span><br/>
+        CORTE: ${escapeHtml(sitrep.fechaCorteLabel)}<br/>
+        REF: ${escapeHtml(sitrep.codigoSitrep)}
+      </div>
+    </div>
+
+    <h2>1. Resumen Estadístico Consolidado (KPIs Operativos)</h2>
+    <div class="kpi-grid">
+      <div class="kpi-box">
+        <div class="kpi-label">Total Procedimientos</div>
+        <div class="kpi-value">${sitrep.kpis.totalProcedimientos}</div>
+        <div class="kpi-sub">${sitrep.kpis.novedadesRegistradas} nov. · ${sitrep.kpis.comisionesFinalizadas} cierres</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">Ciudadanos Detenidos</div>
+        <div class="kpi-value">${sitrep.kpis.ciudadanosDetenidos}</div>
+        <div class="kpi-sub">${sitrep.kpis.verificacionesRealizadas} chequeos SIIPOL</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">Vehículos / Motos Recup.</div>
+        <div class="kpi-value">${sitrep.kpis.totalVehiculosMotosRecuperados}</div>
+        <div class="kpi-sub">${sitrep.kpis.vehiculosRecuperados} veh. · ${sitrep.kpis.motosRecuperadas} motos</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">Armas / Municiones</div>
+        <div class="kpi-value">${sitrep.kpis.armasIncautadas} / ${sitrep.kpis.municionesIncautadas}</div>
+        <div class="kpi-sub">Armas / cartuchos incautados</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">Droga Incautada</div>
+        <div class="kpi-value">${escapeHtml(sitrep.kpis.drogaIncautadaLabel)}</div>
+        <div class="kpi-sub">${sitrep.kpis.drogaProcedimientos} procedimiento(s)</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">Asistencia / Emergencias</div>
+        <div class="kpi-value">${sitrep.kpis.serviciosAsistencialesEmergencias}</div>
+        <div class="kpi-sub">${sitrep.kpis.fallecidos} fall. · ${sitrep.kpis.lesionados} les.</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">Efectivos Desplegados</div>
+        <div class="kpi-value">${sitrep.kpis.efectivosDesplegados}</div>
+        <div class="kpi-sub">${sitrep.kpis.comisionesActivas} comisiones activas</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">Patrullaje Preventivo</div>
+        <div class="kpi-value">${sitrep.kpis.patrullajesRegistrados}</div>
+        <div class="kpi-sub">Puntos georreferenciados</div>
+      </div>
+    </div>
+
+    <h2>2. Desglose Operativo Cuantitativo y Cualitativo por Organismo (OSC + ZODI/ADI)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:17%">Organismo Actuante</th>
+          <th style="width:9%">Fuerza</th>
+          <th style="width:10%">Proced.</th>
+          <th style="width:6%">Det.</th>
+          <th style="width:7%">Veh/Mot</th>
+          <th style="width:9%">Arm/Mun</th>
+          <th style="width:8%">Droga</th>
+          <th>Síntesis Cualitativa y Cobertura Territorial</th>
+        </tr>
+      </thead>
+      <tbody>${orgRows}</tbody>
+    </table>
+
+    <h2>3. Novedades de Mayor Relevancia por Municipio (Orden Cronológico)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:13%">Fecha / Hora</th>
+          <th style="width:18%">Municipio / Sector</th>
+          <th style="width:13%">OSC / Nivel</th>
+          <th>Hecho / Novedad Situacional</th>
+          <th style="width:18%">Impacto / Balance</th>
+        </tr>
+      </thead>
+      <tbody>${eventRows}</tbody>
+    </table>
+
+    <div class="signatures">
+      <div class="sig-col">
+        <div class="sig-line">${escapeHtml(officerLabel || 'Oficial de Guardia C2')}</div>
+        <div class="sig-role">Elaborado por — Sala Situacional SSC Falcón</div>
+      </div>
+      <div class="sig-col">
+        <div class="sig-line">Comando Conj. ZODI-12 / Dirección Operativa</div>
+        <div class="sig-role">Articulación Cívico-Militar-Policial</div>
+      </div>
+      <div class="sig-col">
+        <div class="sig-line">Secretario de Seguridad Ciudadana</div>
+        <div class="sig-role">Visto Bueno — Ente Rector Estado Falcón</div>
+      </div>
+    </div>
+  `;
+
+  return printHtmlDocument(`${sitrep.codigoSitrep} — Parte Situacional SSC Falcón`, body);
 }

@@ -25,6 +25,7 @@ import {
 
 export type HelpNavTab =
   | 'mapa'
+  | 'monitor'
   | 'comando'
   | 'unidades'
   | 'comisiones'
@@ -110,6 +111,54 @@ const MAP_SYMBOL_LEGEND: Array<{
 ];
 
 const HELP_SECTIONS: HelpSection[] = [
+  {
+    id: 'doctrina_roles',
+    title: 'Reglas Doctrinales: Mando Superior (Sala Situacional) vs Ejecución (Operadores)',
+    shortTitle: 'Mando vs Operadores',
+    summary:
+      'Diferenciación estricta de responsabilidades operativas: los Supervisores y el Administrador en la Sala Situacional operan desde sede fija sin requerir GPS y registran incidencias directas sin GPS con un clic en el mapa; los Operadores de campo manejan GPS automático y despliegue de comisiones.',
+    icon: Shield,
+    accentClass: 'text-indigo-400 bg-indigo-950/60 border-indigo-500/40',
+    steps: [
+      'Modo Sala Situacional / Administrador: Opera desde sede fija (Coro o sedes de mando). No solicita GPS del dispositivo y no despliega comisiones (esta atribución recae exclusivamente en los operadores de cada OSC).',
+      'Ingreso Directo en Sala: Permite registrar incidencias recibidas por teléfono o radio en la sala mediante un modal limpio, fijando la ubicación haciendo clic sobre el mapa o seleccionando Municipio y Cuadrante de Paz.',
+      'Modo Operador en Campo: Consola ultrarrápida móvil con GPS automático activo y despacho de comisiones desde el lugar de los hechos.',
+      'Limpieza absoluta de accesos no operativos: Se eliminaron por completo los botones de "Llamar al 911" y "SIIPOL" en toda la interfaz.',
+    ],
+    tip: 'El Administrador y Supervisores gestionan la Sala Situacional, el Visto Bueno, la auditoría de datos y el parte SITREP 24h.',
+    keywords: ['doctrina', 'sala situacional', 'mando', 'supervisor', 'operador', 'gps', 'sede fija', 'ingreso directo', '911', 'siipol'],
+  },
+  {
+    id: 'hidrometeo',
+    title: 'Monitor Hidrometeorológico Open-Meteo y Alerta Preventiva',
+    shortTitle: 'Monitor Climático',
+    summary:
+      'Integración Open-Meteo en tiempo real para monitoreo hidrográfico, precipitaciones, vientos y riesgo climáticos en los 25 municipios del Estado Falcón.',
+    icon: Sun,
+    accentClass: 'text-amber-400 bg-amber-950/60 border-amber-500/40',
+    navTab: 'monitor',
+    navLabel: 'Ir al Monitor Climático',
+    steps: [
+      'Abre la pestaña "Monitor HidroMeteo" para supervisar las estaciones automáticas de Coro, Punto Fijo, Churuguara, Tucacas, Dabajuro y zonas vulnerables.',
+      'Consulta el nivel de riesgo de precipitaciones y vientos en tiempo real.',
+      'Lanza despliegues preventivos automáticos asignando comisiones de Protección Civil o Bomberos ante alertas meteorológicas.',
+    ],
+    keywords: ['hidrometeo', 'clima', 'lluvias', 'vientos', 'temperatura', 'open-meteo', 'proteccion civil', 'bomberos', 'riesgo'],
+  },
+  {
+    id: 'offline_queue',
+    title: 'Modo Sin Conexión y Cola de Sincronización Automática (Rural Falcón)',
+    shortTitle: 'Sincronización Offline',
+    summary:
+      'Persistencia local e IndexedDB para garantizar operaciones continuas en zonas rurales o costeras de la Sierra, Occidente o Paraguaná sin señal.',
+    icon: Smartphone,
+    accentClass: 'text-emerald-400 bg-emerald-950/60 border-emerald-500/40',
+    steps: [
+      'Almacenamiento local automático: la plataforma guarda los reportes en la cola offline ("cola_reportes_offline") si la conexión se interrumpe.',
+      'Sincronización automática: tan pronto como el dispositivo recupera señal (evento online), los reportes pendientes se envían a la Sala Situacional notificando al operador.',
+    ],
+    keywords: ['offline', 'sin conexion', 'cola', 'sincronizacion', 'rural', 'sierra', 'paraguana', 'indexeddb'],
+  },
   {
     id: 'unidades',
     title: 'Órganos de Seguridad Ciudadana (OSC) — Articulación Cívico-Militar-Policial',

@@ -182,6 +182,8 @@ import {
   type HydroMeteoNodeReading,
 } from './lib/hydroMeteo';
 import { AuthGate } from './components/AuthGate';
+import { MobileFieldReportModal } from './components/MobileFieldReportModal';
+import { syncOfflineReportQueue } from './lib/offlineQueue';
 import { EmergencyBanner } from './components/EmergencyBanner';
 import { PublicOrderAlertBanner } from './components/PublicOrderAlertBanner';
 import { PublicOrderReportModal } from './components/PublicOrderReportModal';
@@ -468,6 +470,7 @@ export default function App() {
   const [showLeftPanel, setShowLeftPanel] = useState(true);
   const [showRightPanel, setShowRightPanel] = useState(true);
   const [directIncidentModalOpen, setDirectIncidentModalOpen] = useState(false);
+  const [mobileFieldReportOpen, setMobileFieldReportOpen] = useState(false);
 
   useEffect(() => {
     const readNativeFs = (): boolean => {
@@ -607,6 +610,8 @@ export default function App() {
     }, 60_000);
     return () => window.clearInterval(timer);
   }, []);
+
+
 
   // Only incidents from the last 24 hours are reflected on the live tactical map
   const liveIncidents24h = useMemo(() => {
@@ -1043,6 +1048,26 @@ export default function App() {
     () => planCandadoAlerts.filter((a) => a.estado === 'activo'),
     [planCandadoAlerts]
   );
+
+  useEffect(() => {
+    const handleOnline = () => {
+      void syncOfflineReportQueue((count) => {
+        showNotice(`Sincronización automática: ${count} reporte(s) offline enviado(s) a Sala Situacional.`);
+      });
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [showNotice]);
+
+  useEffect(() => {
+    if (activePlanCandadoAlerts.length > 0) {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate([300, 150, 300]);
+        } catch {}
+      }
+    }
+  }, [activePlanCandadoAlerts.length]);
 
   const effectiveOsintAlerts = useMemo<OsintAlert[]>(() => {
     const byId = new Map<string, OsintAlert>();
@@ -6516,7 +6541,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Right: Active Role Selector / Badge + SITREP Button */}
+        {/* Right: Active Role Selector / Badge + Notifications + Users + SITREP Button */}
         <div className="flex items-center gap-2 shrink-0">
           <div className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold ${
             isCommandAdmin
@@ -6534,6 +6559,39 @@ export default function App() {
                   : 'Modo Operador OSC'}
             </span>
           </div>
+
+          <NotificationBellMenu
+            permission={pushPermission}
+            prefs={pushPrefs}
+            alerts={alertHistory}
+            onRequestPermission={handleRequestPushPermission}
+            onUpdatePrefs={handleUpdatePushPrefs}
+            onSendTestAlert={handleSendTestPushAlert}
+            onLocateAlert={focusAlertOnMap}
+            onOpenAccessControl={() => openAuditModal('control_acceso')}
+            onOpenSettings={() => setSettingsModal({ open: true, initialTab: 'notificaciones' })}
+            onMarkAllRead={() => {
+              setAlertHistory((prev) => prev.map((a) => ({ ...a, read: true })));
+            }}
+            onClearAlerts={() => setAlertHistory([])}
+          />
+
+          {canEditCatalogs && (
+            <button
+              type="button"
+              onClick={() => openAuditModal('usuarios')}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#16202E] hover:bg-[#1E2C3E] border border-slate-700 text-xs font-semibold text-slate-200 cursor-pointer shadow-sm"
+              title="Administrar Usuarios y Control de Acceso"
+            >
+              <Users className="w-3.5 h-3.5 text-cyan-400" />
+              <span className="hidden xl:inline">Usuarios</span>
+              {pendingOfficers.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[10px] font-bold">
+                  {pendingOfficers.length}
+                </span>
+              )}
+            </button>
+          )}
 
           {canViewOperationalOverview && (
             <button
@@ -8438,131 +8496,69 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Bottom Thumb-Zone Navigation Dock (Strictly filtered for Operador) */}
+      {/* Mobile Bottom Thumb-Zone Navigation Dock (4 tactile buttons with central Report (+) button) */}
       <nav
         aria-label="Navegación principal móvil"
         className={`${
           isExpandedFallback ? 'hidden' : 'grid md:hidden'
-        } h-16 bg-[#0C131C]/95 backdrop-blur-md border-t border-slate-800/90 ${
-          isStrictOperator ? 'grid-cols-4' : 'grid-cols-5'
-        } items-center shrink-0 z-30 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_rgba(0,0,0,0.4)]`}
+        } h-16 bg-[#0C131C]/95 backdrop-blur-md border-t border-slate-800/90 grid-cols-4 items-center shrink-0 z-30 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_rgba(0,0,0,0.4)] px-2`}
       >
-        {isStrictOperator ? (
-          (
-            [
-              { id: 'mapa', label: 'Mapa', Icon: MapPin },
-              { id: 'unidades', label: 'Monitoreo OSC', Icon: Building2 },
-              { id: 'verificacion', label: 'Verificación', Icon: UserCheck },
-              { id: 'inteligencia', label: 'OSC / GEDO', Icon: Shield },
-            ] as const
-          ).map(({ id, label, Icon }) => {
-            const active = activeTab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  setMobileMoreSheetOpen(false);
-                  setActiveTab(id);
-                }}
-                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors active:scale-[0.95] cursor-pointer ${
-                  active ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-0 w-7 h-0.5 rounded-full bg-emerald-400"
-                  />
-                )}
-                <Icon className="w-[21px] h-[21px]" />
-                <span className="truncate max-w-full px-0.5">{label}</span>
-              </button>
-            );
-          })
-        ) : (
-          <>
-            {(
-              [
-                { id: 'mapa', label: 'Mapa', Icon: MapPin },
-                { id: 'monitor', label: 'Monitor', Icon: Radar },
-                { id: 'criminalidad', label: 'Delitos', Icon: Flame },
-                { id: 'comando', label: 'Comando', Icon: BarChart3 },
-              ] as const
-            ).map(({ id, label, Icon }) => {
-              const active = activeTab === id && !mobileMoreSheetOpen;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    setMobileMoreSheetOpen(false);
-                    setActiveTab(id);
-                  }}
-                  className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors active:scale-[0.95] cursor-pointer ${
-                    active ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-0 w-7 h-0.5 rounded-full bg-emerald-400"
-                    />
-                  )}
-                  <Icon className="w-[21px] h-[21px]" />
-                  <span className="truncate max-w-full px-0.5">{label}</span>
-                </button>
-              );
-            })}
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('mapa');
+            setMobileMapPane('mapa');
+          }}
+          className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors cursor-pointer ${
+            activeTab === 'mapa' ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          {activeTab === 'mapa' && <span className="absolute top-0 w-7 h-0.5 rounded-full bg-emerald-400" />}
+          <MapPin className="w-[21px] h-[21px]" />
+          <span>Mapa</span>
+        </button>
 
-            {(() => {
-              const isSecondaryActive =
-                activeTab === 'estadisticas' ||
-                activeTab === 'comisiones' ||
-                activeTab === 'unidades' ||
-                activeTab === 'vial' ||
-                activeTab === 'osint' ||
-                activeTab === 'verificacion' ||
-                activeTab === 'inteligencia';
-              const active = mobileMoreSheetOpen || isSecondaryActive;
-              const secondaryLabel =
-                activeTab === 'estadisticas'
-                  ? 'Estadíst. BI'
-                  : activeTab === 'comisiones'
-                  ? 'Comisiones'
-                  : activeTab === 'unidades'
-                    ? 'Monit. OSC'
-                    : activeTab === 'vial'
-                      ? 'Ctrl. Vial'
-                      : activeTab === 'osint'
-                        ? 'OSINT'
-                        : activeTab === 'verificacion'
-                          ? 'SIIPOL'
-                          : activeTab === 'inteligencia'
-                            ? 'OSC'
-                            : 'Más';
-              return (
-                <button
-                  type="button"
-                  onClick={() => setMobileMoreSheetOpen((v) => !v)}
-                  aria-expanded={mobileMoreSheetOpen}
-                  className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors active:scale-[0.95] cursor-pointer ${
-                    active ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-0 w-7 h-0.5 rounded-full bg-emerald-400"
-                    />
-                  )}
-                  <LayoutGrid className="w-[21px] h-[21px]" />
-                  <span className="truncate max-w-full px-0.5">{secondaryLabel}</span>
-                </button>
-              );
-            })()}
-          </>
-        )}
+        <button
+          type="button"
+          onClick={() => {
+            if (isStrictOperator && canOperateField) {
+              setMobileFieldReportOpen(true);
+            } else if (canViewOperationalOverview) {
+              setDirectIncidentModalOpen(true);
+            }
+          }}
+          className="relative -top-3 w-12 h-12 mx-auto rounded-full bg-gradient-to-tr from-red-600 to-rose-500 text-white shadow-xl flex items-center justify-center hover:scale-105 active:scale-95 transition-transform cursor-pointer border-2 border-[#0C131C]"
+          title="Reportar novedad o emergencia"
+        >
+          <Plus className="w-6 h-6 stroke-[3]" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('comisiones');
+            setMobileMapPane('lista');
+          }}
+          className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors cursor-pointer ${
+            activeTab === 'comisiones' ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          {activeTab === 'comisiones' && <span className="absolute top-0 w-7 h-0.5 rounded-full bg-emerald-400" />}
+          <Radio className="w-[21px] h-[21px]" />
+          <span>Actividad</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('estadisticas')}
+          className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors cursor-pointer ${
+            activeTab === 'estadisticas' ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          {activeTab === 'estadisticas' && <span className="absolute top-0 w-7 h-0.5 rounded-full bg-emerald-400" />}
+          <BarChart3 className="w-[21px] h-[21px]" />
+          <span>Módulos</span>
+        </button>
       </nav>
 
       {/* Mobile "Más" Navigation & Quick Tools Bottom Sheet */}
@@ -9325,6 +9321,27 @@ export default function App() {
           open={directIncidentModalOpen}
           onClose={() => setDirectIncidentModalOpen(false)}
           onSubmit={handleSaveDirectIncident}
+        />
+      )}
+      {mobileFieldReportOpen && (
+        <MobileFieldReportModal
+          open={mobileFieldReportOpen}
+          userOrganismo={myOfficerProfile?.organismoAsignado || myOfficerProfile?.unit || 'POLIFALCON'}
+          userDisplayName={myOfficerDisplayLabel}
+          userUid={user.uid}
+          onClose={() => setMobileFieldReportOpen(false)}
+          onSubmitted={() => {}}
+          showNotice={showNotice}
+          onSubmitOnline={async (payload) => {
+            await handleSaveIncident({
+              ...payload,
+              estado: 'abierta',
+              reportadoPor: myOfficerDisplayLabel,
+              commissionId: '',
+              cuadrantePaz: payload.cuadrantePaz || '',
+              modalidad: 'terrestre',
+            });
+          }}
         />
       )}
     </div>

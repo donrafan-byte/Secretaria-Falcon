@@ -435,25 +435,31 @@ function buildCategoryClause(category: string): string {
               : '';
 }
 
-function buildFalconRssQuery(axis: string, category: string, customQuery: string): string {
+function buildFalconRssQuery(
+  axis: string,
+  category: string,
+  customQuery: string,
+  whenClause = 'when:2d'
+): string {
   const axisClause = buildAxisClause(axis);
   const catClause = buildCategoryClause(category);
   const userClause = customQuery ? ` ${customQuery}` : '';
-  return `${axisClause}${catClause}${userClause} -"Coro Infantil" -"coro polifónico" -"coro sinfónico"`;
+  return `${axisClause}${catClause}${userClause} ${whenClause} -"Coro Infantil" -"coro polifónico" -"coro sinfónico"`;
 }
 
 function buildFalconSocialRssQuery(
   site: string,
   axis: string,
   category: string,
-  customQuery: string
+  customQuery: string,
+  whenClause = 'when:2d'
 ): string {
   const axisClause = buildAxisClause(axis);
   const catClause =
     buildCategoryClause(category) ||
     ' (noticia OR suceso OR alerta OR detenido OR accidente OR incendio OR operativo OR Polifalcón OR bomberos OR CICPC OR denuncia OR emergencia OR lluvias OR agua OR electricidad OR ZODI OR "Protección Civil")';
   const userClause = customQuery ? ` ${customQuery}` : '';
-  return `site:${site} ${axisClause}${catClause}${userClause} -"Coro Infantil" -"Colo Colo"`;
+  return `site:${site} ${axisClause}${catClause}${userClause} ${whenClause} -"Coro Infantil" -"Colo Colo"`;
 }
 
 async function fetchXmlWithTimeout(url: string, timeoutMs = 6500): Promise<string> {
@@ -601,7 +607,15 @@ export async function getFalconFeedPayload(
   const searchQuery = clampString(body?.query, 80);
   const forceRefresh = body?.forceRefresh === true;
 
-  const cacheKey = `${axis}::${category}::${searchQuery.toLowerCase()}`;
+  // Strict freshness window: 24h, 48h (default), or 168h (7d max — NEVER stale months-old articles)
+  const rawHours = Number(body?.maxAgeHours);
+  const maxAgeHours =
+    rawHours === 24 || rawHours === 48 || rawHours === 168 ? rawHours : 48;
+  const whenClause =
+    maxAgeHours <= 24 ? 'when:1d' : maxAgeHours <= 48 ? 'when:2d' : 'when:7d';
+  const cutoffMs = Date.now() - maxAgeHours * 3600_000;
+
+  const cacheKey = `${axis}::${category}::${maxAgeHours}::${searchQuery.toLowerCase()}`;
   const existing = feedCache.get(cacheKey);
   if (!forceRefresh && existing && existing.expiresAt > Date.now()) {
     return { status: 200, body: existing.payload };
@@ -612,10 +626,16 @@ export async function getFalconFeedPayload(
     const singleSocialFilter = SOCIAL_CHANNELS.find((s) => s.channel === category);
     const isSocialOnlyMode = category === 'redes' || Boolean(singleSocialFilter);
 
-    // 1. Public social media networks filtered strictly to Estado Falcón
+    // 1. Public social media networks filtered strictly to Estado Falcón & fresh time window
     const targetSocials = singleSocialFilter ? [singleSocialFilter] : SOCIAL_CHANNELS;
     for (const sc of targetSocials) {
-      const socialQuery = buildFalconSocialRssQuery(sc.site, axis, category, searchQuery);
+      const socialQuery = buildFalconSocialRssQuery(
+        sc.site,
+        axis,
+        category,
+        searchQuery,
+        whenClause
+      );
       const socialUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(socialQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
       tasks.push(
         fetchXmlWithTimeout(socialUrl, 6500).then((xml) =>
@@ -629,11 +649,11 @@ export async function getFalconFeedPayload(
     }
 
     if (!isSocialOnlyMode) {
-      // 2. Google News Venezuela RSS filtered to Estado Falcón
-      const rssQuery = buildFalconRssQuery(axis, category, searchQuery);
-      const primaryUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(rssQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
+      // 2a. Breaking last-24h Falcón news (captures breaking police/civil reports within minutes/hours)
+      const breakingQuery = buildFalconRssQuery(axis, category, searchQuery, 'when:1d');
+      const breakingUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(breakingQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
       tasks.push(
-        fetchXmlWithTimeout(primaryUrl, 6500).then((xml) =>
+        fetchXmlWithTimeout(breakingUrl, 6500).then((xml) =>
           parseRssXml(xml, {
             fallbackSource: 'Prensa Regional Falcón',
             sourceChannel: 'prensa',
@@ -642,7 +662,22 @@ export async function getFalconFeedPayload(
         )
       );
 
-      // 3. Direct regional Falcón newsrooms (NotiFalcón, Nuevo Día, Cactus24)
+      // 2b. Windowed Falcón news (when > 24h)
+      if (maxAgeHours > 24) {
+        const rssQuery = buildFalconRssQuery(axis, category, searchQuery, whenClause);
+        const primaryUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(rssQuery)}&hl=es-419&gl=VE&ceid=VE:es-419`;
+        tasks.push(
+          fetchXmlWithTimeout(primaryUrl, 6500).then((xml) =>
+            parseRssXml(xml, {
+              fallbackSource: 'Prensa Regional Falcón',
+              sourceChannel: 'prensa',
+              stripGoogleDash: true,
+            })
+          )
+        );
+      }
+
+      // 3. Direct regional Falcón newsrooms (NotiFalcón, Nuevo Día, Cactus24 — fastest local publishing)
       const regionalFeeds: Array<{ url: string; source: string }> = [
         { url: 'https://notifalcon.com/feed/', source: 'NotiFalcón' },
         { url: 'https://nuevodia.com.ve/feed/', source: 'Nuevo Día' },
@@ -673,10 +708,14 @@ export async function getFalconFeedPayload(
       throw new Error('No se obtuvo respuesta de las fuentes RSS de Falcón en este momento.');
     }
 
+    const nowMs = Date.now();
     const searchNorm = normalizeText(searchQuery);
     const seenHeadlines = new Set<string>();
     const filteredAll = allParsed
-      .filter((it) => isTrulyFalconRelated(`${it.headline} ${it.summary} ${it.sourceName}`))
+      // Hard freshness cutoff: reject old/stale articles & invalid far-future timestamps
+      .filter((it) => it.timestampMs >= cutoffMs && it.timestampMs <= nowMs + 6 * 3600_000)
+      // Strict Estado Falcón relevance on article text ONLY (never pass national wire stories just because sourceName says NotiFalcón)
+      .filter((it) => isTrulyFalconRelated(`${it.headline} ${it.summary}`))
       .filter((it) => {
         if (!searchNorm) return true;
         return normalizeText(`${it.headline} ${it.summary} ${it.sourceName}`).includes(searchNorm);
@@ -689,14 +728,14 @@ export async function getFalconFeedPayload(
       })
       .sort((a, b) => b.timestampMs - a.timestampMs);
 
-    // Balance items across every social network + regional press so every active Falcón channel surfaces cleanly
+    // Balance items across every social network + regional press while keeping newest items first
     let falconItems: ParsedRssItem[] = [];
     if (singleSocialFilter) {
       falconItems = filteredAll
         .filter((it) => it.sourceChannel === singleSocialFilter.channel)
         .slice(0, 24);
     } else if (category === 'redes') {
-      const perNetworkLimit = 6;
+      const perNetworkLimit = 8;
       const selected: ParsedRssItem[] = [];
       for (const sc of SOCIAL_CHANNELS) {
         selected.push(
@@ -709,14 +748,14 @@ export async function getFalconFeedPayload(
     } else {
       const socialSelected: ParsedRssItem[] = [];
       for (const sc of SOCIAL_CHANNELS) {
-        const cap = sc.channel === 'instagram' || sc.channel === 'x' ? 5 : 3;
+        const cap = sc.channel === 'instagram' || sc.channel === 'x' ? 6 : 4;
         socialSelected.push(
           ...filteredAll.filter((it) => it.sourceChannel === sc.channel).slice(0, cap)
         );
       }
       const pressSelected = filteredAll
         .filter((it) => it.sourceChannel === 'prensa')
-        .slice(0, 16);
+        .slice(0, 18);
       falconItems = [...socialSelected, ...pressSelected].sort(
         (a, b) => b.timestampMs - a.timestampMs
       );
@@ -801,11 +840,13 @@ export async function getFalconFeedPayload(
       sources: Array.from(sourcesMap.values()).slice(0, 14),
       axis,
       category,
+      maxAgeHours,
       updatedAt: new Date().toISOString(),
       scope: 'Estado Falcón, Venezuela',
     };
 
-    feedCache.set(cacheKey, { payload, expiresAt: Date.now() + 3 * 60_000 });
+    // Fast 60-second TTL for near-real-time monitoring
+    feedCache.set(cacheKey, { payload, expiresAt: Date.now() + 60_000 });
     return { status: 200, body: payload };
   } catch (err) {
     const message =

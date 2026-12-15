@@ -421,13 +421,14 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
   const [selectedItem, setSelectedItem] = useState<FalconMonitorFeedItem | null>(null);
   const [selectedMuniId, setSelectedMuniId] = useState<string | null>(null);
 
-  // Live OSINT Feed state + 5-minute visibility-aware auto-refresh (zero AI quota)
+  // Live OSINT Feed state + 2-minute visibility-aware auto-refresh (zero AI quota)
   const [osintItems, setOsintItems] = useState<FalconMonitorFeedItem[]>([]);
   const [osintSources, setOsintSources] = useState<GroundingSource[]>([]);
   const [osintUpdatedAt, setOsintUpdatedAt] = useState<string | null>(null);
   const [osintLoading, setOsintLoading] = useState(false);
   const [osintError, setOsintError] = useState<string | null>(null);
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
+  const [maxAgeHours, setMaxAgeHours] = useState<24 | 48 | 168>(48);
 
   // AI Analyst Synthesis state
   const [analystOpen, setAnalystOpen] = useState(false);
@@ -444,8 +445,13 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
     const items: FalconMonitorFeedItem[] = [];
     const live24hIds = new Set(liveIncidents24h.map((i) => i.id));
 
+    const cutoffMs = Date.now() - maxAgeHours * 3600_000;
     const recentIncidentsList = [...incidents]
-      .filter((inc) => Number.isFinite(inc.lat) && Number.isFinite(inc.lng))
+      .filter((inc) => {
+        if (!Number.isFinite(inc.lat) || !Number.isFinite(inc.lng)) return false;
+        const ts = inc.createdAt?.toMillis?.() ?? 0;
+        return ts >= cutoffMs || live24hIds.has(inc.id);
+      })
       .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0))
       .slice(0, 20);
 
@@ -558,6 +564,7 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
         continue;
       }
       const tsMs = pt.createdAt?.toMillis?.() ?? Date.now() - 7200_000;
+      if (tsMs < cutoffMs) continue;
       const muni = pt.municipio || 'Miranda';
       items.push({
         id: `ssc_drone_${pt.id}`,
@@ -582,7 +589,7 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
     }
 
     return items;
-  }, [incidents, liveIncidents24h, gangZones, commissions, patrolPoints]);
+  }, [incidents, liveIncidents24h, gangZones, commissions, patrolPoints, maxAgeHours]);
 
   const safeParseJsonResponse = async <T extends { error?: string }>(
     resp: Response,
@@ -618,7 +625,13 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
   };
 
   const fetchOsintFeed = useCallback(
-    async (opts?: { axis?: FalconMonitorAxis; category?: FalconMonitorCategory; query?: string; forceRefresh?: boolean }) => {
+    async (opts?: {
+      axis?: FalconMonitorAxis;
+      category?: FalconMonitorCategory;
+      query?: string;
+      maxAgeHours?: 24 | 48 | 168;
+      forceRefresh?: boolean;
+    }) => {
       const currentUser = auth.currentUser;
       if (!currentUser) {
         setOsintError('Inicia sesión para consultar el monitor OSINT en tiempo real.');
@@ -638,6 +651,7 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
             axis: opts?.axis ?? selectedAxis,
             category: opts?.category ?? selectedCategory,
             query: opts?.query ?? searchTerm.trim(),
+            maxAgeHours: opts?.maxAgeHours ?? maxAgeHours,
             forceRefresh: opts?.forceRefresh === true,
           }),
         });
@@ -663,24 +677,24 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
         setOsintLoading(false);
       }
     },
-    [selectedAxis, selectedCategory, searchTerm]
+    [selectedAxis, selectedCategory, searchTerm, maxAgeHours]
   );
 
   // Auto-load OSINT news once when opening Monitor Falcón
   useEffect(() => {
     if (hasAutoLoadedOsintRef.current) return;
     hasAutoLoadedOsintRef.current = true;
-    void fetchOsintFeed({ axis: 'Todos', category: 'todos', query: '' });
+    void fetchOsintFeed({ axis: 'Todos', category: 'todos', query: '', maxAgeHours: 48 });
   }, [fetchOsintFeed]);
 
-  // Automatic 5-minute background refresh while tab is visible (zero AI quota, zero Firestore reads)
+  // Automatic 2-minute background refresh while tab is visible (zero AI quota, zero Firestore reads)
   useEffect(() => {
     if (!autoRefreshEnabled) return;
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void fetchOsintFeed({ forceRefresh: true });
       }
-    }, 5 * 60_000);
+    }, 2 * 60_000);
     return () => window.clearInterval(intervalId);
   }, [autoRefreshEnabled, fetchOsintFeed]);
 
@@ -959,11 +973,23 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
         return true;
       })
       .sort((a, b) => {
-        const score = (x: FalconMonitorFeedItem) =>
-          (x.severity === 'critica' ? 40 : x.severity === 'alta' ? 30 : x.severity === 'media' ? 20 : 10) +
-          (x.isAlert ? 15 : 0) +
-          (x.origin === 'osint' ? 5 : 0);
-        return score(b) - score(a);
+        // Pin active S.O.S commissions above everything else
+        const aSos = a.origin === 'ssc_commission' && a.isAlert ? 1 : 0;
+        const bSos = b.origin === 'ssc_commission' && b.isAlert ? 1 : 0;
+        if (aSos !== bSos) return bSos - aSos;
+
+        // Keep persistent GEDO reference cards below real-time chronological news & incidents
+        const aPassive = a.origin === 'ssc_gedo' ? 1 : 0;
+        const bPassive = b.origin === 'ssc_gedo' ? 1 : 0;
+        if (aPassive !== bPassive) return aPassive - bPassive;
+
+        // Strict newest-first real-time chronological order
+        const timeDiff = (b.timestampMs ?? 0) - (a.timestampMs ?? 0);
+        if (timeDiff !== 0) return timeDiff;
+
+        const sevScore = (x: FalconMonitorFeedItem) =>
+          x.severity === 'critica' ? 4 : x.severity === 'alta' ? 3 : x.severity === 'media' ? 2 : 1;
+        return sevScore(b) - sevScore(a);
       });
   }, [osintItems, internalFeedItems, selectedAxis, selectedCategory, searchTerm]);
 
@@ -1248,6 +1274,40 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
               )}
             </div>
 
+            {/* Time Window Selector: 24h / 48h / 7d */}
+            <div
+              className="inline-flex items-center rounded-lg border border-slate-700/90 bg-[#0D1512] p-0.5 font-mono text-[11px] shrink-0"
+              role="group"
+              aria-label="Ventana de tiempo de noticias"
+            >
+              {([
+                { hours: 24, label: '24h' },
+                { hours: 48, label: '48h' },
+                { hours: 168, label: '7d' },
+              ] as const).map((opt) => {
+                const active = maxAgeHours === opt.hours;
+                return (
+                  <button
+                    key={opt.hours}
+                    type="button"
+                    onClick={() => {
+                      if (maxAgeHours === opt.hours) return;
+                      setMaxAgeHours(opt.hours);
+                      void fetchOsintFeed({ maxAgeHours: opt.hours, forceRefresh: true });
+                    }}
+                    className={`px-2 py-1 rounded-md font-bold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'text-slate-400 hover:text-slate-100'
+                    }`}
+                    title={`Mostrar noticias y eventos de las últimas ${opt.label}`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
             <button
               type="button"
               onClick={() => setAutoRefreshEnabled((v) => !v)}
@@ -1258,8 +1318,8 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
               }`}
               title={
                 autoRefreshEnabled
-                  ? 'Auto-actualización cada 5 min activa (clic para pausar)'
-                  : 'Auto-actualización pausada (clic para activar cada 5 min)'
+                  ? 'Auto-actualización cada 2 min activa (clic para pausar)'
+                  : 'Auto-actualización pausada (clic para activar cada 2 min)'
               }
             >
               <span
@@ -1267,7 +1327,7 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                   autoRefreshEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
                 }`}
               />
-              <span>Auto 5m</span>
+              <span>Auto 2m</span>
             </button>
 
             <button
@@ -2196,7 +2256,11 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                         )}
                       </div>
                       <span className="font-mono text-[11px] text-slate-400">
-                        {item.publishedLabel}
+                        {item.origin === 'ssc_commission' || item.origin === 'ssc_gedo'
+                          ? item.publishedLabel
+                          : item.timestampMs
+                            ? formatRelativeTimeEs(item.timestampMs)
+                            : item.publishedLabel}
                       </span>
                     </div>
                   </article>

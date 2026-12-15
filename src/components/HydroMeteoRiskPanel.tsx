@@ -108,7 +108,7 @@ export const HydroMeteoRiskPanel: React.FC<HydroMeteoRiskPanelProps> = ({
   if (!isRiskManagementFocused && !hasAlerts && !expandedBoard) {
     return (
       <div className="rounded-xl bg-[#0D161A] border border-teal-800/45 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 text-xs">
+        <div className="flex items-center gap-2.5 text-xs flex-wrap">
           <CloudSun className="w-4 h-4 text-teal-300 shrink-0" />
           <span className="font-semibold text-slate-100">
             Monitor Hidrometeorológico PC / Bomberos (Open-Meteo)
@@ -117,7 +117,15 @@ export const HydroMeteoRiskPanel: React.FC<HydroMeteoRiskPanelProps> = ({
           {loading && nodes.length === 0 ? (
             <span className="text-slate-400 inline-flex items-center gap-1">
               <Loader2 className="w-3 h-3 animate-spin" />
-              Consultando {nodes.length || 9} subregiones...
+              Consultando 9 subregiones...
+            </span>
+          ) : error && nodes.length === 0 ? (
+            <span className="text-amber-300 font-semibold">
+              {error}
+            </span>
+          ) : nodes.length === 0 ? (
+            <span className="text-slate-400">
+              Sin lecturas cargadas aún
             </span>
           ) : (
             <span className="text-emerald-300 font-semibold">
@@ -126,6 +134,17 @@ export const HydroMeteoRiskPanel: React.FC<HydroMeteoRiskPanelProps> = ({
           )}
         </div>
         <div className="flex items-center gap-2">
+          {nodes.length === 0 && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={loading}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-950/80 hover:bg-amber-900/80 border border-amber-500/50 text-[11px] font-semibold text-amber-200 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+              {error ? 'Reintentar' : 'Consultar Open-Meteo'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setExpandedBoard(true)}

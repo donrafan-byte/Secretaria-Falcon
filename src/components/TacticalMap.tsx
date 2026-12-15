@@ -161,7 +161,6 @@ import {
   CloudRain,
   CloudSun,
   Crosshair,
-  Droplets,
   Edit3,
   ExternalLink,
   Flame,
@@ -194,7 +193,6 @@ import {
   Star,
   Sun,
   Tag,
-  Thermometer,
   TrafficCone,
   Trash2,
   Truck,
@@ -470,6 +468,7 @@ interface TacticalMapProps {
   onEditOsintAlert?: (alert: OsintAlert) => void;
   hydroMeteoNodes?: HydroMeteoNodeReading[];
   hydroMeteoLoading?: boolean;
+  hydroMeteoError?: string | null;
   hydroMeteoUpdatedAtMs?: number | null;
   onRefreshHydroMeteo?: () => void;
   onDeployHydroPreventive?: (reading: HydroMeteoNodeReading) => void;
@@ -1217,6 +1216,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   onEditOsintAlert,
   hydroMeteoNodes = [],
   hydroMeteoLoading = false,
+  hydroMeteoError = null,
   hydroMeteoUpdatedAtMs = null,
   onRefreshHydroMeteo,
   onDeployHydroPreventive,
@@ -5960,6 +5960,56 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 )}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Compact Floating Hydro-Meteorological Status / Retry Pill when Weather Layer is active */}
+        {layers.weatherRisk && !showLegend && (
+          <div className="absolute bottom-3 left-3 z-[452] bg-[#0B1117]/94 backdrop-blur-sm border border-teal-500/50 rounded-lg px-3 py-1.5 text-[11px] text-slate-200 shadow-xl pointer-events-auto max-w-[92%] flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-teal-300">
+              <CloudRain className="w-3.5 h-3.5 shrink-0" />
+              Capa Meteorológica PC
+            </span>
+            {hydroMeteoLoading && hydroMeteoNodes.length === 0 ? (
+              <span className="text-slate-300">Consultando Open-Meteo (9 nodos)...</span>
+            ) : hydroMeteoError && hydroMeteoNodes.length === 0 ? (
+              <span className="text-amber-300 font-medium">{hydroMeteoError}</span>
+            ) : (
+              <span className="font-mono-tabular text-slate-300">
+                {hydroMeteoNodes.length} nodos
+                {hydroAlertCount > 0 ? (
+                  <span className="text-amber-300 font-bold"> · {hydroAlertCount} alertas</span>
+                ) : (
+                  <span className="text-emerald-300"> · normal</span>
+                )}
+                {hydroMeteoUpdatedAtMs
+                  ? ` · ${new Date(hydroMeteoUpdatedAtMs).toLocaleTimeString('es-VE', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}`
+                  : ''}
+              </span>
+            )}
+            {onRefreshHydroMeteo && (
+              <button
+                type="button"
+                onClick={onRefreshHydroMeteo}
+                disabled={hydroMeteoLoading}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-teal-950/90 hover:bg-teal-900 border border-teal-500/45 text-teal-200 text-[10px] font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${hydroMeteoLoading ? 'animate-spin' : ''}`} />
+                {hydroMeteoError && hydroMeteoNodes.length === 0 ? 'Reintentar' : 'Actualizar'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onToggleLayer('weatherRisk')}
+              className="p-0.5 rounded text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              title="Ocultar Capa Meteorológica / Riesgo PC"
+              aria-label="Ocultar Capa Meteorológica / Riesgo PC"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
 

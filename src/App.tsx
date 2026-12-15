@@ -7692,6 +7692,9 @@ export default function App() {
                   ) {
                     return;
                   }
+                  if (key === 'weatherRisk' && !layers.weatherRisk && (!hydroDataset || hydroError)) {
+                    void loadHydroMeteo(true);
+                  }
                   setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
                 }}
                 onResetLayers={() =>
@@ -8016,6 +8019,7 @@ export default function App() {
                 }
                 hydroMeteoNodes={hydroDataset?.nodes ?? []}
                 hydroMeteoLoading={hydroLoading}
+                hydroMeteoError={hydroError}
                 hydroMeteoUpdatedAtMs={hydroDataset?.fetchedAtMs ?? null}
                 onRefreshHydroMeteo={() => void loadHydroMeteo(true)}
                 onDeployHydroPreventive={canOperateField ? handleDeployHydroPreventive : undefined}

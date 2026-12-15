@@ -1175,26 +1175,24 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
       </div>
 
       {/* 2B. Monitor Hidrometeorológico y Alertas Preventivas PC / Bomberos */}
-      {(hydroMeteoNodes.length > 0 || hydroMeteoLoading || hydroMeteoError) && (
-        <HydroMeteoRiskPanel
-          nodes={hydroMeteoNodes}
-          loading={hydroMeteoLoading}
-          error={hydroMeteoError}
-          updatedAtMs={hydroMeteoUpdatedAtMs}
-          fromCache={hydroMeteoFromCache}
-          zoneUnits={zoneUnits}
-          friendlyForces={friendlyForces}
-          isRiskManagementFocused={
-            selectedCategory === 'gestion_riesgo' ||
-            selectedAgency === 'PROTECCION_CIVIL' ||
-            selectedAgency === 'BOMBEROS'
-          }
-          canOperate={canOperate}
-          onRefresh={onRefreshHydroMeteo ?? (() => {})}
-          onFocusMapWeatherNode={onFocusHydroNodeOnMap ?? (() => {})}
-          onDeployPreventiveUnit={onDeployHydroPreventive ?? (() => {})}
-        />
-      )}
+      <HydroMeteoRiskPanel
+        nodes={hydroMeteoNodes}
+        loading={hydroMeteoLoading}
+        error={hydroMeteoError}
+        updatedAtMs={hydroMeteoUpdatedAtMs}
+        fromCache={hydroMeteoFromCache}
+        zoneUnits={zoneUnits}
+        friendlyForces={friendlyForces}
+        isRiskManagementFocused={
+          selectedCategory === 'gestion_riesgo' ||
+          selectedAgency === 'PROTECCION_CIVIL' ||
+          selectedAgency === 'BOMBEROS'
+        }
+        canOperate={canOperate}
+        onRefresh={onRefreshHydroMeteo ?? (() => {})}
+        onFocusMapWeatherNode={onFocusHydroNodeOnMap ?? (() => {})}
+        onDeployPreventiveUnit={onDeployHydroPreventive ?? (() => {})}
+      />
 
       {/* 3. KPI Summary Cards (Consolidated or Filtered by Selected OSC/Component) */}
       <div className="space-y-2">

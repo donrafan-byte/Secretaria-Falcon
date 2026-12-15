@@ -6518,9 +6518,21 @@ export default function App() {
 
         {/* Right: Active Role Selector / Badge + SITREP Button */}
         <div className="flex items-center gap-2 shrink-0">
-          <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-indigo-950/80 border border-indigo-500/50 text-[11px] font-semibold text-indigo-200">
-            <Shield className="w-3.5 h-3.5 text-indigo-400" />
-            <span>{isStrictOperator ? 'Modo Operador OSC' : 'Modo Supervisor / Sala Situacional'}</span>
+          <div className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold ${
+            isCommandAdmin
+              ? 'bg-amber-950/80 border-amber-500/60 text-amber-200'
+              : effectivePrivilege === 'supervisor'
+                ? 'bg-indigo-950/80 border-indigo-500/50 text-indigo-200'
+                : 'bg-emerald-950/80 border-emerald-500/50 text-emerald-200'
+          }`}>
+            <Shield className={`w-3.5 h-3.5 ${isCommandAdmin ? 'text-amber-400' : effectivePrivilege === 'supervisor' ? 'text-indigo-400' : 'text-emerald-400'}`} />
+            <span>
+              {isCommandAdmin
+                ? 'Modo Administrador / Mando Superior'
+                : effectivePrivilege === 'supervisor'
+                  ? 'Modo Supervisor / Sala Situacional'
+                  : 'Modo Operador OSC'}
+            </span>
           </div>
 
           {canViewOperationalOverview && (
@@ -6545,6 +6557,50 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {/* Desktop Command & Control Navigation Bar */}
+      <nav aria-label="Navegación principal de escritorio" className="hidden md:flex items-center gap-1 bg-[#0E151E] border-b border-slate-800/90 px-4 py-1.5 shrink-0 overflow-x-auto z-20">
+        {[
+          { id: 'mapa', label: 'Mapa Situacional', icon: MapPin },
+          ...(canViewOperationalOverview ? [
+            { id: 'monitor', label: 'Monitor HidroMeteo', icon: Radar },
+            { id: 'comando', label: 'Comando C2', icon: BarChart3 },
+            { id: 'estadisticas', label: 'Estadísticas BI', icon: TrendingUp },
+          ] : []),
+          { id: 'unidades', label: 'Monitoreo OSC', icon: Building2 },
+          { id: 'vial', label: 'Control Vial', icon: TrafficCone },
+          { id: 'osint', label: 'Monitoreo OSINT', icon: Search },
+          ...(canViewOperationalOverview ? [
+            { id: 'comisiones', label: 'Comisiones', icon: Radio },
+          ] : []),
+          { id: 'verificacion', label: 'Verificación SIIPOL', icon: UserCheck },
+          ...(canViewOperationalOverview ? [
+            { id: 'criminalidad', label: 'Delitos & Histórico', icon: Flame },
+          ] : []),
+          { id: 'inteligencia', label: 'OSC y GEDO', icon: Shield },
+        ].map((tab) => {
+          const active = activeTab === tab.id;
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setActiveTab(tab.id as AppTab);
+                if (tab.id === 'mapa') setMobileMapPane('mapa');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                active
+                  ? 'bg-[#1B2B3F] text-white border border-cyan-500/50 shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-[#151E2B]'
+              }`}
+            >
+              <Icon className={`w-3.5 h-3.5 ${active ? 'text-cyan-400' : 'text-slate-400'}`} />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
 
       {/* Admin-only Operator Preview Banner */}
       {isOperatorPreviewActive && (

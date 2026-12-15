@@ -158,6 +158,7 @@ import {
   Clock,
   Crosshair,
   Edit3,
+  ExternalLink,
   Flame,
   HeartPulse,
   Landmark,
@@ -216,6 +217,8 @@ import {
   INCIDENT_TYPE_LABELS,
   LIGHTING_CONDITION_LABELS,
   OPERATION_MODE_LABELS,
+  OSINT_EVENT_CATEGORY_SHORT_LABELS,
+  OSINT_VERIFICATION_SHORT_LABELS,
   OVS_CRIME_LABELS,
   OVS_CRIME_ORDER,
   PAC_TYPE_LABELS,
@@ -244,6 +247,8 @@ import {
   type IncidentCategoryGroup,
   type IncidentType,
   type LiveLocation,
+  type OsintAlert,
+  type OsintVerificationStatus,
   type OvsMetricFilterKey,
   type OvsMunicipalityRow,
   type OvsWeeklyReport,
@@ -258,6 +263,10 @@ import {
   ROAD_STATUS_BADGE_STYLES,
   evaluatePlanCandadoScope,
 } from '../data/roadControlData';
+import {
+  isSafeExternalHttpUrl,
+  osintAlertToHeatmapIncident,
+} from '../data/osintSeedData';
 import {
   IncidentHeatmapOverlay,
   HEATMAP_ANALYTICAL_CATEGORY_LABELS,
@@ -324,7 +333,8 @@ export type TacticalMapMode =
   | 'create_unit'
   | 'create_cuadrante'
   | 'create_friendly'
-  | 'create_gang';
+  | 'create_gang'
+  | 'create_osint';
 
 export interface MapLayerVisibility {
   boundaries: boolean;
@@ -343,6 +353,7 @@ export interface MapLayerVisibility {
   friendlyForces: boolean;
   fanbForces: boolean;
   roadControl: boolean;
+  osintAlerts: boolean;
 }
 
 interface TacticalMapProps {
@@ -434,6 +445,14 @@ interface TacticalMapProps {
   onQuickPacRoadStatus?: (pac: PacCheckpoint, nextStatus: RoadTrafficStatus) => Promise<void>;
   onEditPacCheckpoint?: (pac: PacCheckpoint) => void;
   onLiftPlanCandado?: (alert: PlanCandadoAlert) => void;
+  osintAlerts?: OsintAlert[];
+  onMapClickForOsint?: (coords: { lat: number; lng: number }) => void;
+  onEscalateOsintAlert?: (alert: OsintAlert) => void;
+  onUpdateOsintVerification?: (
+    alert: OsintAlert,
+    nextStatus: OsintVerificationStatus
+  ) => Promise<void>;
+  onEditOsintAlert?: (alert: OsintAlert) => void;
 }
 
 const DEFAULT_CENTER = { lat: 11.24, lng: -69.72 };
@@ -461,6 +480,7 @@ type ActivePopup =
   | { kind: 'friendly'; item: FriendlyForce }
   | { kind: 'pac'; item: PacCheckpoint }
   | { kind: 'plan_candado'; item: PlanCandadoAlert }
+  | { kind: 'osint'; item: OsintAlert }
   | { kind: 'search_place'; item: MapPlacePoint }
   | null;
 
@@ -1164,6 +1184,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   onQuickPacRoadStatus,
   onEditPacCheckpoint,
   onLiftPlanCandado,
+  osintAlerts = [],
+  onMapClickForOsint,
+  onEscalateOsintAlert,
+  onUpdateOsintVerification,
+  onEditOsintAlert,
 }) => {
   const [mapTypeId, setMapTypeId] = useState<TacticalBaseMapStyle>('roadmap');
   const [activePopup, setActivePopup] = useState<ActivePopup>(null);
@@ -1399,6 +1424,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     useState<HeatmapAnalyticalCategory>('all');
   const [heatmapTimeSlot, setHeatmapTimeSlot] = useState<HeatmapTimeSlot>('all');
   const [heatmapIncludeBaseline, setHeatmapIncludeBaseline] = useState<boolean>(true);
+  const [heatmapIncludeOsint, setHeatmapIncludeOsint] = useState<boolean>(false);
 
   const activeHeatmapRange = heatmapTimeRange ?? localHeatmapRange;
   const handleSetHeatmapRange = useCallback(
@@ -1414,16 +1440,28 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
   const sourceHeatmapPool = useMemo(() => {
     const liveList = allIncidentsForHeatmap ?? incidents;
-    if (!heatmapIncludeBaseline) return liveList;
     const seen = new Set(liveList.map((i) => i.id));
     const merged = [...liveList];
-    for (const refInc of BASELINE_HEATMAP_INCIDENTS) {
-      if (!seen.has(refInc.id)) {
-        merged.push(refInc);
+    if (heatmapIncludeBaseline) {
+      for (const refInc of BASELINE_HEATMAP_INCIDENTS) {
+        if (!seen.has(refInc.id)) {
+          merged.push(refInc);
+          seen.add(refInc.id);
+        }
+      }
+    }
+    if (heatmapIncludeOsint) {
+      for (const alert of osintAlerts) {
+        if (alert.verificacion === 'falso_descartado') continue;
+        const synthetic = osintAlertToHeatmapIncident(alert);
+        if (!seen.has(synthetic.id)) {
+          merged.push(synthetic);
+          seen.add(synthetic.id);
+        }
       }
     }
     return merged;
-  }, [allIncidentsForHeatmap, incidents, heatmapIncludeBaseline]);
+  }, [allIncidentsForHeatmap, incidents, heatmapIncludeBaseline, heatmapIncludeOsint, osintAlerts]);
 
   const heatmapIncidents = useMemo(
     () =>
@@ -1716,6 +1754,12 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         return;
       }
 
+      if (mapMode === 'create_osint' && onMapClickForOsint) {
+        const clamped = clampTrujilloCoords(latLng.lat, latLng.lng);
+        onMapClickForOsint(clamped);
+        return;
+      }
+
       setActivePopup(null);
     },
     [
@@ -1738,6 +1782,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
       onMapClickForCreateCuadrante,
       onMapClickForCreateFriendly,
       onMapClickForCreateGang,
+      onMapClickForOsint,
     ]
   );
 
@@ -2023,6 +2068,13 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 { key: 'commissions', label: 'Comisiones' },
                 { key: 'zoneUnits', label: 'Unidades OSC' },
                 { key: 'roadControl', label: 'Vías / PAC' },
+                {
+                  key: 'osintAlerts',
+                  label:
+                    osintAlerts.length > 0
+                      ? `Capa OSINT / Medios (${osintAlerts.length})`
+                      : 'Capa OSINT / Medios',
+                },
                 { key: 'cuadrantesPaz', label: 'Cuadrantes' },
                 { key: 'sectorGeofence', label: 'Geocerca' },
                 { key: 'liveUsers', label: isRestrictedOperator ? 'Mi GPS' : 'GPS Vivo' },
@@ -2051,21 +2103,23 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   layers[item.key]
                     ? item.key === 'sectorGeofence' && deviatedCommissions.length > 0
                       ? 'bg-orange-900/80 text-orange-100'
-                      : item.key === 'roadControl'
-                        ? 'bg-sky-700/90 text-white'
-                        : item.key === 'heatmap'
-                          ? 'bg-orange-600/90 text-white'
-                          : item.key === 'ovsChoropleth'
-                            ? 'bg-rose-700/90 text-white'
-                            : item.key === 'dronePatrols'
-                              ? 'bg-violet-700/90 text-violet-50'
-                              : item.key === 'boundaries'
-                                ? 'bg-indigo-700/80 text-indigo-50'
-                                : item.key === 'friendlyForces'
-                                  ? 'bg-sky-700/85 text-sky-50'
-                                  : item.key === 'fanbForces'
-                                    ? 'bg-amber-700/85 text-amber-50'
-                                    : 'bg-[#1F2D40] text-slate-100'
+                      : item.key === 'osintAlerts'
+                        ? 'bg-gradient-to-r from-cyan-600 to-purple-600 text-white'
+                        : item.key === 'roadControl'
+                          ? 'bg-sky-700/90 text-white'
+                          : item.key === 'heatmap'
+                            ? 'bg-orange-600/90 text-white'
+                            : item.key === 'ovsChoropleth'
+                              ? 'bg-rose-700/90 text-white'
+                              : item.key === 'dronePatrols'
+                                ? 'bg-violet-700/90 text-violet-50'
+                                : item.key === 'boundaries'
+                                  ? 'bg-indigo-700/80 text-indigo-50'
+                                  : item.key === 'friendlyForces'
+                                    ? 'bg-sky-700/85 text-sky-50'
+                                    : item.key === 'fanbForces'
+                                      ? 'bg-amber-700/85 text-amber-50'
+                                      : 'bg-[#1F2D40] text-slate-100'
                     : 'text-slate-500 hover:text-slate-300'
                 }`}
               >
@@ -2378,6 +2432,18 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               >
                 {heatmapIncludeBaseline ? 'Falcón + En Vivo' : 'Solo En Vivo'}
               </button>
+              <button
+                type="button"
+                onClick={() => setHeatmapIncludeOsint((v) => !v)}
+                className={`px-2 py-0.5 text-[10px] font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
+                  heatmapIncludeOsint
+                    ? 'bg-cyan-950/80 border-cyan-400/60 text-cyan-200'
+                    : 'bg-[#0B1117] border-slate-700 text-slate-400 hover:text-slate-200'
+                }`}
+                title="Incluir o separar los reportes OSINT/Medios respecto del Mapa de Calor oficial"
+              >
+                {heatmapIncludeOsint ? '+ OSINT Incluido' : 'Solo Oficial (Sin OSINT)'}
+              </button>
             </div>
           </div>
 
@@ -2512,9 +2578,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                                     ? 'Toca en el mapa la ubicación exacta del nuevo Organismo de Seguridad Ciudadana (OSC / Sede).'
                                     : mapMode === 'create_gang'
                                       ? 'Toca en el mapa el foco de influencia donde deseas registrar la nueva Zona de Banda / GEDO.'
-                                      : mapMode === 'relocate_unit'
-                                        ? `Reubicando ${relocatingUnit ? `${relocatingUnit.codigo} (${relocatingUnit.nombre})` : 'unidad seleccionada'}: toca la nueva posición exacta en el mapa o arrastra la etiqueta.`
-                                        : 'Toca la nueva posición sobre el mapa o arrastra la etiqueta para actualizar en tiempo real las coordenadas de la comisión seleccionada.'}
+                                      : mapMode === 'create_osint'
+                                        ? 'Modo Georreferenciación OSINT: toca el punto exacto del mapa en Falcón donde ocurre la noticia o reporte de redes sociales.'
+                                        : mapMode === 'relocate_unit'
+                                          ? `Reubicando ${relocatingUnit ? `${relocatingUnit.codigo} (${relocatingUnit.nombre})` : 'unidad seleccionada'}: toca la nueva posición exacta en el mapa o arrastra la etiqueta.`
+                                          : 'Toca la nueva posición sobre el mapa o arrastra la etiqueta para actualizar en tiempo real las coordenadas de la comisión seleccionada.'}
           </span>
           <button
             type="button"
@@ -3487,6 +3555,45 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         </div>
                       </div>
                     )}
+                  </div>
+                </LeafletMarker>
+              );
+            })}
+
+          {/* Independent OSINT / Regional Media & Social Alerts Layer */}
+          {layers.osintAlerts &&
+            osintAlerts.map((alert) => {
+              const isConfirmed = alert.verificacion === 'confirmado_osc';
+              const isFake = alert.verificacion === 'falso_descartado';
+              const pinClasses = isFake
+                ? 'bg-slate-800/95 border-rose-400 text-rose-100 opacity-80'
+                : isConfirmed
+                  ? 'bg-gradient-to-br from-cyan-700 to-purple-700 border-emerald-300 text-white ring-2 ring-emerald-400/50'
+                  : 'bg-gradient-to-br from-cyan-600 to-purple-600 border-cyan-200 text-white ring-2 ring-purple-400/50';
+              const statusDotClass = isFake
+                ? 'bg-rose-400'
+                : isConfirmed
+                  ? 'bg-emerald-400'
+                  : 'bg-amber-300 animate-pulse';
+
+              return (
+                <LeafletMarker
+                  key={`osint_${alert.id}`}
+                  position={{ lat: alert.lat, lng: alert.lng }}
+                  zIndex={isFake ? 62 : 84}
+                  onClick={() => setActivePopup({ kind: 'osint', item: alert })}
+                  title={`OSINT · ${alert.medioFuente}: ${alert.titular}`}
+                >
+                  <div className="flex flex-col items-center group cursor-pointer">
+                    <div
+                      className={`flex items-center gap-1 px-2 py-1 rounded-full border-2 shadow-xl transition-transform group-hover:scale-110 ${pinClasses}`}
+                    >
+                      <Radio className="w-3.5 h-3.5 shrink-0 text-cyan-100" />
+                      <span className="text-[10px] font-extrabold tracking-tight whitespace-nowrap max-w-[115px] truncate">
+                        {alert.medioFuente}
+                      </span>
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${statusDotClass}`} />
+                    </div>
                   </div>
                 </LeafletMarker>
               );
@@ -4906,6 +5013,122 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   </>
                 )}
 
+                {activePopup.kind === 'osint' && (() => {
+                  const osint = activePopup.item;
+                  const safeUrl = isSafeExternalHttpUrl(osint.urlFuente);
+                  const statusTone =
+                    osint.verificacion === 'confirmado_osc'
+                      ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                      : osint.verificacion === 'falso_descartado'
+                        ? 'bg-rose-100 text-rose-900 border-rose-300'
+                        : 'bg-amber-100 text-amber-900 border-amber-300';
+                  return (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-900 text-cyan-50 font-bold text-[10px]">
+                          <Radio className="w-3 h-3" />
+                          OSINT · {osint.medioFuente}
+                        </span>
+                        <span className={`px-1.5 py-0.5 rounded border font-bold text-[10px] ${statusTone}`}>
+                          {OSINT_VERIFICATION_SHORT_LABELS[osint.verificacion]}
+                        </span>
+                      </div>
+                      <div className="font-bold text-xs text-slate-950 leading-snug">
+                        {osint.titular}
+                      </div>
+                      <div className="text-[11px] text-slate-700 leading-snug">
+                        {osint.resumen}
+                      </div>
+                      <div className="text-[10px] text-slate-600 space-y-0.5">
+                        <div>
+                          <span className="font-semibold">Categoría:</span>{' '}
+                          {OSINT_EVENT_CATEGORY_SHORT_LABELS[osint.categoria]}
+                        </div>
+                        <div>
+                          <span className="font-semibold">Ubicación:</span> {osint.municipio} ·{' '}
+                          {osint.sector}
+                        </div>
+                        {osint.autorCuenta && (
+                          <div>
+                            <span className="font-semibold">Cuenta / Medio:</span>{' '}
+                            {osint.autorCuenta} · {osint.mencionesEstimadas} menciones
+                          </div>
+                        )}
+                      </div>
+
+                      {safeUrl && (
+                        <a
+                          href={osint.urlFuente.trim()}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-cyan-800 hover:text-cyan-950 underline"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          Abrir publicación original
+                        </a>
+                      )}
+
+                      {canOperate && onEscalateOsintAlert && osint.verificacion !== 'falso_descartado' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivePopup(null);
+                            onEscalateOsintAlert(osint);
+                          }}
+                          className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded bg-purple-700 hover:bg-purple-800 text-white font-bold text-[11px] cursor-pointer"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          Escalar a Incidencia Oficial / Despachar OSC
+                        </button>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                        {canOperate && onUpdateOsintVerification && (
+                          <>
+                            {osint.verificacion !== 'confirmado_osc' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void onUpdateOsintVerification(osint, 'confirmado_osc');
+                                  setActivePopup(null);
+                                }}
+                                className="px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-[10px] cursor-pointer"
+                              >
+                                Confirmar OSC
+                              </button>
+                            )}
+                            {osint.verificacion !== 'falso_descartado' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void onUpdateOsintVerification(osint, 'falso_descartado');
+                                  setActivePopup(null);
+                                }}
+                                className="px-2 py-1 rounded bg-rose-700 hover:bg-rose-800 text-white font-semibold text-[10px] cursor-pointer"
+                              >
+                                Descartar Rumor
+                              </button>
+                            )}
+                          </>
+                        )}
+                        {canOperate && onEditOsintAlert && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActivePopup(null);
+                              onEditOsintAlert(osint);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-white font-semibold text-[10px] cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            Editar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {(activePopup.kind === 'incident' || activePopup.kind === 'patrol' || activePopup.kind === 'gang') && (
                   <div className="pt-1.5 border-t border-slate-200">
                     <button
@@ -5810,6 +6033,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       { key: 'commissions', label: 'Comisiones', accent: 'bg-emerald-400' },
                       { key: 'zoneUnits', label: 'Unidades OSC', accent: 'bg-emerald-300' },
                       { key: 'roadControl', label: 'Control Vial / PAC', accent: 'bg-sky-400' },
+                      { key: 'osintAlerts', label: 'Capa OSINT / Medios', accent: 'bg-purple-400' },
                       { key: 'cuadrantesPaz', label: 'Cuadrantes de Paz', accent: 'bg-teal-400' },
                       { key: 'patrolPoints', label: 'Puntos Patrullados', accent: 'bg-cyan-400' },
                       { key: 'dronePatrols', label: 'Drones (VANT)', accent: 'bg-violet-400' },

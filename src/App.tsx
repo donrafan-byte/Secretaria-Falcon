@@ -72,6 +72,10 @@ import {
   INITIAL_PAC_CHECKPOINTS,
   ROAD_CORRIDOR_MAP,
 } from './data/roadControlData';
+import {
+  INITIAL_OSINT_ALERTS,
+  mapOsintToIncidentDefaults,
+} from './data/osintSeedData';
 import { INITIAL_TRUJILLO_INSTITUTIONS } from './data/trujilloInstitutions';
 import { sanitizeOvsReportPayload } from './lib/ovsPdfParser';
 import {
@@ -85,6 +89,7 @@ import {
   OFFICER_PRIVILEGE_LABELS,
   OPERATIONAL_DESTACAMENTOS,
   OPERATION_MODE_LABELS,
+  OSINT_VERIFICATION_SHORT_LABELS,
   PLAN_CANDADO_EVENT_LABELS,
   ROAD_ACCESS_STATUS_LABELS,
   ROAD_TRAFFIC_STATUS_LABELS,
@@ -111,12 +116,15 @@ import {
   type FriendlyForce,
   type GangZone,
   type Incident,
+  type IncidentSeverity,
   type IncidentStatus,
   type IncidentType,
   type LiveLocation,
   type OfficerPrivilege,
   type OfficerProfile,
   type OperationMode,
+  type OsintAlert,
+  type OsintVerificationStatus,
   type OvsMetricFilterKey,
   type OvsWeeklyReport,
   type OvsWeeklyReportPayload,
@@ -287,6 +295,11 @@ import {
   PlanCandadoModal,
   type ActivatePlanCandadoPayload,
 } from './components/PlanCandadoModal';
+import { OsintMonitorView } from './components/OsintMonitorView';
+import {
+  OsintAlertFormModal,
+  type OsintAlertFormPayload,
+} from './components/OsintAlertFormModal';
 
 type AppTab =
   | 'mapa'
@@ -294,6 +307,7 @@ type AppTab =
   | 'comando'
   | 'unidades'
   | 'vial'
+  | 'osint'
   | 'comisiones'
   | 'verificacion'
   | 'criminalidad'
@@ -382,6 +396,7 @@ export default function App() {
   const [fleetVehicles, setFleetVehicles] = useState<FleetVehicle[]>([]);
   const [pacCheckpoints, setPacCheckpoints] = useState<PacCheckpoint[]>([]);
   const [planCandadoAlerts, setPlanCandadoAlerts] = useState<PlanCandadoAlert[]>([]);
+  const [osintAlerts, setOsintAlerts] = useState<OsintAlert[]>([]);
   const [cuadrantesDocs, setCuadrantesDocs] = useState<CuadrantePaz[]>([]);
   const [wantedRecords, setWantedRecords] = useState<WantedRecord[]>([]);
   const [verificationLogs, setVerificationLogs] = useState<VerificationLog[]>([]);
@@ -548,6 +563,7 @@ export default function App() {
       friendlyForces: false,
       fanbForces: false,
       roadControl: false,
+      osintAlerts: false,
     }),
     []
   );
@@ -638,6 +654,12 @@ export default function App() {
     open: boolean;
     liftingAlert: PlanCandadoAlert | null;
   }>({ open: false, liftingAlert: null });
+  const [osintModal, setOsintModal] = useState<{
+    open: boolean;
+    editing: OsintAlert | null;
+    initialCoords?: { lat: number; lng: number } | null;
+    draft?: Partial<OsintAlertFormPayload> | null;
+  }>({ open: false, editing: null, initialCoords: null, draft: null });
   const [relocatingUnit, setRelocatingUnit] = useState<ZoneUnit | null>(null);
   const [relocatingIncident, setRelocatingIncident] = useState<Incident | null>(null);
   const [relocatingCuadrante, setRelocatingCuadrante] = useState<CuadrantePaz | null>(null);
@@ -652,9 +674,19 @@ export default function App() {
     commissionId: string;
     editing?: Incident | null;
     defaultTipo?: IncidentType;
+    defaultSeveridad?: IncidentSeverity;
+    defaultOrganismo?: string;
+    defaultTitulo?: string;
+    defaultDescripcion?: string;
     defaultCuadrantePaz?: string;
     defaultMunicipio?: string;
     defaultSector?: string;
+    osintAlertId?: string;
+    osintSourceMeta?: {
+      codigo: string;
+      medioFuente: string;
+      urlFuente?: string;
+    } | null;
   } | null>(null);
   const [patrolModal, setPatrolModal] = useState<{
     open: boolean;
@@ -988,6 +1020,25 @@ export default function App() {
     [planCandadoAlerts]
   );
 
+  const effectiveOsintAlerts = useMemo<OsintAlert[]>(() => {
+    const byId = new Map<string, OsintAlert>();
+    INITIAL_OSINT_ALERTS.forEach((item) => {
+      byId.set(item.id, {
+        ...item,
+        ownerId: 'system_ref',
+      });
+    });
+    osintAlerts.forEach((item) => {
+      byId.set(item.id, item);
+    });
+    return Array.from(byId.values());
+  }, [osintAlerts]);
+
+  const unverifiedOsintCount = useMemo(
+    () => effectiveOsintAlerts.filter((a) => a.verificacion === 'sin_verificar').length,
+    [effectiveOsintAlerts]
+  );
+
   const filteredMapZoneUnits = useMemo<ZoneUnit[]>(() => {
     if (selectedDestacamento === 'ALL') return effectiveZoneUnits;
     return effectiveZoneUnits.filter(
@@ -1288,6 +1339,7 @@ export default function App() {
       setFleetVehicles([]);
       setPacCheckpoints([]);
       setPlanCandadoAlerts([]);
+      setOsintAlerts([]);
       setCuadrantesDocs([]);
       setWantedRecords([]);
       setVerificationLogs([]);
@@ -1646,6 +1698,28 @@ export default function App() {
             logStepDiagnostic(OperationType.WRITE, 'pacCheckpoints', err);
           }
 
+          // 2b4. Estado Falcón Monitoreo OSINT / Medios Regionales Baseline (8 Alertas)
+          try {
+            const osintSeedSnap = await getServerDocSafe(
+              doc(db, 'osintAlerts', 'seed_osint_coro_electrico')
+            );
+            if (osintSeedSnap && !osintSeedSnap.exists() && adminUser && !cancelled) {
+              const osintBatch = writeBatch(db);
+              INITIAL_OSINT_ALERTS.forEach((item) => {
+                const { id, ...fields } = item;
+                osintBatch.set(doc(db, 'osintAlerts', id), {
+                  ...fields,
+                  ownerId: user.uid,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              });
+              await osintBatch.commit();
+            }
+          } catch (err) {
+            logStepDiagnostic(OperationType.WRITE, 'osintAlerts', err);
+          }
+
           // 2c. Clean up any legacy auto-seeded synthetic OVS report (2026_SEM_47 / TRUJILLO) so deleted weeks never reappear on refresh
           if (adminUser && !cancelled) {
             try {
@@ -1977,6 +2051,22 @@ export default function App() {
       }
     );
 
+    const unsubOsintAlerts = onSnapshot(
+      query(collection(db, 'osintAlerts'), orderBy('createdAt', 'desc'), limit(120)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<OsintAlert, 'id'>),
+          }))
+          .sort((a, b) => toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt));
+        setOsintAlerts(list);
+      },
+      (err) => {
+        console.error('Snapshot osintAlerts error:', err);
+      }
+    );
+
     const unsubCuadrantes = onSnapshot(
       collection(db, 'cuadrantesPaz'),
       (snap) => {
@@ -2175,6 +2265,7 @@ export default function App() {
       unsubFleetVehicles();
       unsubPacCheckpoints();
       unsubPlanCandadoAlerts();
+      unsubOsintAlerts();
       unsubCuadrantes();
       unsubPatrols();
       unsubLiveUsers();
@@ -3437,6 +3528,50 @@ export default function App() {
           },
           phase: 'en_proceso',
         });
+      }
+      if (incidentModal?.osintAlertId) {
+        const linkedOsint = effectiveOsintAlerts.find(
+          (a) => a.id === incidentModal.osintAlertId
+        );
+        if (linkedOsint) {
+          const existsInDb = osintAlerts.some((a) => a.id === linkedOsint.id);
+          const oscLabel = payload.organismo || linkedOsint.oscAsignado || 'POLIFALCON';
+          const verifyNote =
+            `Escalada a novedad oficial ${id} (${oscLabel}) en ${payload.sector}.`.slice(0, 400);
+          try {
+            if (existsInDb) {
+              await updateDoc(doc(db, 'osintAlerts', linkedOsint.id), {
+                verificacion: 'confirmado_osc',
+                oscAsignado: oscLabel.slice(0, 80),
+                notaVerificacion: verifyNote,
+                escalatedIncidentId: id,
+                verificadoPor: (myOfficerDisplayLabel || user.email || 'Sala Situacional').slice(
+                  0,
+                  120
+                ),
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              const { id: _seedId, createdAt: _c, updatedAt: _u, ...rest } = linkedOsint;
+              await setDoc(doc(db, 'osintAlerts', linkedOsint.id), {
+                ...rest,
+                ownerId: user.uid,
+                verificacion: 'confirmado_osc',
+                oscAsignado: oscLabel.slice(0, 80),
+                notaVerificacion: verifyNote,
+                escalatedIncidentId: id,
+                verificadoPor: (myOfficerDisplayLabel || user.email || 'Sala Situacional').slice(
+                  0,
+                  120
+                ),
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          } catch {
+            // Non-blocking OSINT back-link sync
+          }
+        }
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `incidents/${id}`);
@@ -5442,6 +5577,192 @@ export default function App() {
     }
   };
 
+  const handleSaveOsintAlert = async (
+    payload: OsintAlertFormPayload,
+    existingAlert?: OsintAlert | null
+  ) => {
+    if (!user || !canOperateField) {
+      throw new Error('No tienes permisos para registrar alertas OSINT.');
+    }
+    const editingId = existingAlert?.id;
+    const isExistingInFirestore =
+      Boolean(editingId) && osintAlerts.some((a) => a.id === editingId);
+
+    const cleanFields = stripUndefined({
+      codigo: payload.codigo.trim().slice(0, 40),
+      titular: payload.titular.trim().slice(0, 200),
+      resumen: payload.resumen.trim().slice(0, 600),
+      urlFuente: payload.urlFuente.trim().slice(0, 400),
+      fuenteCategoria: payload.fuenteCategoria,
+      medioFuente: payload.medioFuente.trim().slice(0, 100),
+      autorCuenta: payload.autorCuenta.trim().slice(0, 100),
+      categoria: payload.categoria,
+      municipio: payload.municipio.trim().slice(0, 80),
+      sector: payload.sector.trim().slice(0, 120),
+      lat: payload.lat,
+      lng: payload.lng,
+      verificacion: payload.verificacion,
+      oscAsignado: payload.oscAsignado.trim().slice(0, 80),
+      notaVerificacion: payload.notaVerificacion.trim().slice(0, 400),
+      escalatedIncidentId: payload.escalatedIncidentId || '',
+      mencionesEstimadas: payload.mencionesEstimadas,
+      ...(payload.verificadoPor ? { verificadoPor: payload.verificadoPor } : {}),
+    });
+
+    if (editingId && isExistingInFirestore) {
+      const existingDoc = osintAlerts.find((a) => a.id === editingId);
+      if (existingDoc && !canEditCatalogs && existingDoc.ownerId !== user.uid) {
+        throw new Error('Solo el creador o un Supervisor/Administrador puede editar esta alerta OSINT.');
+      }
+      try {
+        await updateDoc(doc(db, 'osintAlerts', editingId), {
+          ...cleanFields,
+          updatedAt: serverTimestamp(),
+        });
+        void writeAuditLog({
+          accion: 'editar',
+          entidad: 'osintAlert',
+          entidadId: editingId,
+          resumen: `Editó alerta OSINT ${cleanFields.codigo} (${cleanFields.medioFuente}) · ${OSINT_VERIFICATION_SHORT_LABELS[cleanFields.verificacion]}.`,
+          severidad: 'normal',
+        });
+        showNotice(`Alerta OSINT ${cleanFields.codigo} actualizada.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `osintAlerts/${editingId}`);
+        throw err;
+      }
+      return;
+    }
+
+    const targetId = editingId || makeSafeId('osint');
+    try {
+      await setDoc(doc(db, 'osintAlerts', targetId), {
+        ...cleanFields,
+        reportadoPor: payload.reportadoPor,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'crear',
+        entidad: 'osintAlert',
+        entidadId: targetId,
+        resumen: `Registró alerta OSINT ${cleanFields.codigo} (${cleanFields.medioFuente} · ${cleanFields.municipio}): "${cleanFields.titular}".`.slice(0, 300),
+        severidad: 'normal',
+      });
+      setLayers((prev) => ({ ...prev, osintAlerts: true }));
+      showNotice(`Alerta OSINT ${cleanFields.codigo} registrada y georreferenciada.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `osintAlerts/${targetId}`);
+      throw err;
+    }
+  };
+
+  const handleQuickVerifyOsintAlert = async (
+    alert: OsintAlert,
+    nextStatus: OsintVerificationStatus
+  ) => {
+    if (!user || !canOperateField) return;
+    const existsInFirestore = osintAlerts.some((a) => a.id === alert.id);
+    const verifier = (myOfficerDisplayLabel || user.email || 'Sala Situacional SSC').slice(0, 120);
+    const nextNote =
+      alert.notaVerificacion?.trim() ||
+      (nextStatus === 'confirmado_osc'
+        ? `Confirmado en sitio por ${alert.oscAsignado || 'OSC Falcón'} (${verifier}).`
+        : nextStatus === 'falso_descartado'
+          ? `Rumor / noticia falsa descartada tras verificación (${verifier}).`
+          : 'En proceso de verificación en sitio.');
+
+    try {
+      if (existsInFirestore) {
+        await updateDoc(doc(db, 'osintAlerts', alert.id), {
+          verificacion: nextStatus,
+          notaVerificacion: nextNote.slice(0, 400),
+          verificadoPor: verifier,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const { id: _seedId, createdAt: _c, updatedAt: _u, ...fields } = alert;
+        await setDoc(doc(db, 'osintAlerts', alert.id), {
+          ...fields,
+          ownerId: user.uid,
+          verificacion: nextStatus,
+          notaVerificacion: nextNote.slice(0, 400),
+          verificadoPor: verifier,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      void writeAuditLog({
+        accion: 'cambio_estado',
+        entidad: 'osintAlert',
+        entidadId: alert.id,
+        resumen: `Clasificó alerta OSINT ${alert.codigo} (${alert.medioFuente}) como "${OSINT_VERIFICATION_SHORT_LABELS[nextStatus]}".`,
+        severidad: nextStatus === 'falso_descartado' ? 'sensible' : 'normal',
+      });
+      showNotice(
+        `Alerta ${alert.codigo}: ${OSINT_VERIFICATION_SHORT_LABELS[nextStatus]}.`
+      );
+    } catch (err) {
+      showNotice(logFirestoreError(err, OperationType.UPDATE, `osintAlerts/${alert.id}`));
+    }
+  };
+
+  const handleDeleteOsintAlert = async (alert: OsintAlert) => {
+    if (!user || !canDeleteRecords) return;
+    if (alert.id.startsWith('seed_osint_')) {
+      showNotice('Las alertas OSINT de referencia inicial no se eliminan; márcalas como descartadas o actualízalas.');
+      return;
+    }
+    if (!isCommandAdmin && alert.ownerId !== user.uid) {
+      showNotice('Solo el Administrador o el Supervisor creador puede eliminar esta alerta OSINT.');
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, 'osintAlerts', alert.id));
+      void writeAuditLog({
+        accion: 'eliminar',
+        entidad: 'osintAlert',
+        entidadId: alert.id,
+        resumen: `Eliminó alerta OSINT ${alert.codigo} (${alert.medioFuente}).`,
+        severidad: 'alerta_mal_uso',
+      });
+      showNotice(`Alerta OSINT ${alert.codigo} eliminada.`);
+    } catch (err) {
+      showNotice(logFirestoreError(err, OperationType.DELETE, `osintAlerts/${alert.id}`));
+    }
+  };
+
+  const handleEscalateOsintAlert = useCallback(
+    (alert: OsintAlert) => {
+      if (!canOperateField) {
+        showNotice('No tienes permisos para escalar novedades oficiales.');
+        return;
+      }
+      const mapped = mapOsintToIncidentDefaults(alert);
+      setIncidentModal({
+        open: true,
+        coords: mapped.coords,
+        commissionId: canViewOperationalOverview ? selectedCommissionId ?? '' : '',
+        editing: null,
+        defaultTipo: mapped.defaultTipo,
+        defaultSeveridad: mapped.defaultSeveridad,
+        defaultOrganismo: mapped.defaultOrganismo,
+        defaultTitulo: mapped.defaultTitulo,
+        defaultDescripcion: mapped.defaultDescripcion,
+        defaultMunicipio: mapped.defaultMunicipio,
+        defaultSector: mapped.defaultSector,
+        osintAlertId: alert.id,
+        osintSourceMeta: {
+          codigo: alert.codigo,
+          medioFuente: alert.medioFuente,
+          urlFuente: alert.urlFuente,
+        },
+      });
+    },
+    [canOperateField, canViewOperationalOverview, selectedCommissionId, showNotice]
+  );
+
   const handleCreateShiftHandover = async (payload: ShiftHandoverCreatePayload) => {
     if (!user || !canEditCatalogs) return;
     const id = makeSafeId('relevo');
@@ -6037,6 +6358,7 @@ export default function App() {
               { id: 'comando', label: 'Comando', restrictedForOperator: true },
               { id: 'unidades', label: 'Monitoreo OSC', restrictedForOperator: false },
               { id: 'vial', label: 'Control Vial', restrictedForOperator: false },
+              { id: 'osint', label: 'OSINT / Medios', restrictedForOperator: false },
               { id: 'comisiones', label: 'Comisiones', restrictedForOperator: true },
               { id: 'verificacion', label: 'Verificación', restrictedForOperator: false },
               { id: 'criminalidad', label: 'Criminalidad', restrictedForOperator: true },
@@ -6058,6 +6380,9 @@ export default function App() {
                 <span>{navItem.label}</span>
                 {navItem.id === 'vial' && activePlanCandadoAlerts.length > 0 && (
                   <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                )}
+                {navItem.id === 'osint' && unverifiedOsintCount > 0 && (
+                  <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
                 )}
               </button>
             ))}
@@ -7323,7 +7648,8 @@ export default function App() {
                     nextMode !== 'mark_incident' &&
                     nextMode !== 'mark_patrol' &&
                     nextMode !== 'mark_drone' &&
-                    nextMode !== 'relocate_patrol'
+                    nextMode !== 'relocate_patrol' &&
+                    nextMode !== 'create_osint'
                   ) {
                     return;
                   }
@@ -7579,6 +7905,37 @@ export default function App() {
                     setPlanCandadoModal({ open: true, liftingAlert: alert });
                   }
                 }}
+                osintAlerts={effectiveOsintAlerts}
+                onMapClickForOsint={
+                  canOperateField
+                    ? (coords) => {
+                        setMapMode('inspect');
+                        setOsintModal((prev) => ({
+                          open: true,
+                          editing: prev.editing,
+                          initialCoords: coords,
+                          draft: prev.draft
+                            ? { ...prev.draft, lat: coords.lat, lng: coords.lng }
+                            : null,
+                        }));
+                      }
+                    : undefined
+                }
+                onEscalateOsintAlert={canOperateField ? handleEscalateOsintAlert : undefined}
+                onUpdateOsintVerification={
+                  canOperateField ? handleQuickVerifyOsintAlert : undefined
+                }
+                onEditOsintAlert={
+                  canOperateField
+                    ? (alert) =>
+                        setOsintModal({
+                          open: true,
+                          editing: alert,
+                          initialCoords: null,
+                          draft: null,
+                        })
+                    : undefined
+                }
               />
             </section>
 
@@ -7814,6 +8171,50 @@ export default function App() {
                     ...(isStrictOperator ? {} : { commissions: true }),
                   }));
                   focusOnCoords(alert.lat, alert.lng, 11);
+                }}
+              />
+            )}
+
+            {activeTab === 'osint' && (
+              <OsintMonitorView
+                alerts={effectiveOsintAlerts}
+                canOperate={canOperateField}
+                canEditAlert={(alert) =>
+                  canOperateField &&
+                  (canEditCatalogs || alert.ownerId === user.uid || alert.ownerId === 'system_ref')
+                }
+                canDeleteAlert={(alert) =>
+                  canDeleteRecords &&
+                  !alert.id.startsWith('seed_osint_') &&
+                  (isCommandAdmin || alert.ownerId === user.uid)
+                }
+                onOpenCreate={() =>
+                  setOsintModal({
+                    open: true,
+                    editing: null,
+                    initialCoords: null,
+                    draft: null,
+                  })
+                }
+                onEditAlert={(alert) =>
+                  setOsintModal({
+                    open: true,
+                    editing: alert,
+                    initialCoords: null,
+                    draft: null,
+                  })
+                }
+                onDeleteAlert={(alert) => void handleDeleteOsintAlert(alert)}
+                onUpdateVerification={handleQuickVerifyOsintAlert}
+                onEscalateToIncident={handleEscalateOsintAlert}
+                onFocusOnMap={(alert) => {
+                  setLayers((prev) => ({ ...prev, osintAlerts: true }));
+                  focusOnCoords(alert.lat, alert.lng, 14);
+                }}
+                onOpenOsintMapLayer={() => {
+                  setLayers((prev) => ({ ...prev, osintAlerts: true }));
+                  setActiveTab('mapa');
+                  setMobileMapPane('mapa');
                 }}
               />
             )}
@@ -8148,6 +8549,7 @@ export default function App() {
                 activeTab === 'comisiones' ||
                 activeTab === 'unidades' ||
                 activeTab === 'vial' ||
+                activeTab === 'osint' ||
                 activeTab === 'verificacion' ||
                 activeTab === 'inteligencia';
               const active = mobileMoreSheetOpen || isSecondaryActive;
@@ -8158,11 +8560,13 @@ export default function App() {
                     ? 'Monit. OSC'
                     : activeTab === 'vial'
                       ? 'Ctrl. Vial'
-                      : activeTab === 'verificacion'
-                        ? 'SIIPOL'
-                        : activeTab === 'inteligencia'
-                          ? 'OSC'
-                          : 'Más';
+                      : activeTab === 'osint'
+                        ? 'OSINT'
+                        : activeTab === 'verificacion'
+                          ? 'SIIPOL'
+                          : activeTab === 'inteligencia'
+                            ? 'OSC'
+                            : 'Más';
               return (
                 <button
                   type="button"
@@ -8247,6 +8651,13 @@ export default function App() {
                         subtitle: 'Troncales 003/004, Corredor Paraguaná, Costa Oriental y cierres',
                         Icon: TrafficCone,
                         accent: 'text-sky-400 bg-sky-500/12 border-sky-500/30',
+                      },
+                      {
+                        id: 'osint',
+                        title: 'Monitoreo OSINT / Medios',
+                        subtitle: 'Prensa regional, X/Instagram/Telegram y contraste con los OSC',
+                        Icon: Radio,
+                        accent: 'text-cyan-300 bg-cyan-500/12 border-cyan-500/30',
                       },
                       {
                         id: 'verificacion',
@@ -8560,9 +8971,14 @@ export default function App() {
           existingIncident={incidentModal.editing ?? null}
           defaultCommissionId={canViewOperationalOverview ? incidentModal.commissionId : ''}
           defaultTipo={incidentModal.defaultTipo}
+          defaultSeveridad={incidentModal.defaultSeveridad}
+          defaultOrganismo={incidentModal.defaultOrganismo}
+          defaultTitulo={incidentModal.defaultTitulo}
+          defaultDescripcion={incidentModal.defaultDescripcion}
           defaultCuadrantePaz={incidentModal.defaultCuadrantePaz}
           defaultMunicipio={incidentModal.defaultMunicipio}
           defaultSector={incidentModal.defaultSector}
+          osintSourceMeta={incidentModal.osintSourceMeta ?? null}
           customOscAgencies={customOscAgencies}
           onRegisterCustomOsc={handleRegisterCustomOsc}
           onStartRelocateOnMap={
@@ -8829,6 +9245,43 @@ export default function App() {
           onClose={() => setPlanCandadoModal({ open: false, liftingAlert: null })}
           onActivate={handleActivatePlanCandado}
           onLift={handleLiftPlanCandado}
+        />
+      )}
+
+      {canOperateField && osintModal.open && (
+        <OsintAlertFormModal
+          key={
+            osintModal.editing?.id ??
+            `new-osint-${osintModal.initialCoords?.lat ?? 'default'}-${osintModal.initialCoords?.lng ?? 'default'}`
+          }
+          existingAlert={osintModal.editing}
+          initialCoords={osintModal.initialCoords ?? null}
+          initialDraft={osintModal.draft ?? null}
+          defaultReporterName={myOfficerDisplayLabel || user.email || 'Analista OSINT'}
+          customOscAgencies={customOscAgencies}
+          onRegisterCustomOsc={handleRegisterCustomOsc}
+          onRequestPickOnMainMap={(draft) => {
+            setOsintModal({
+              open: false,
+              editing: osintModal.editing,
+              initialCoords: osintModal.initialCoords ?? null,
+              draft,
+            });
+            setLayers((prev) => ({ ...prev, osintAlerts: true }));
+            setActiveTab('mapa');
+            setMobileMapPane('mapa');
+            setMapMode('create_osint');
+            showNotice('Toca el punto exacto en el mapa para georreferenciar la alerta OSINT.');
+          }}
+          onClose={() =>
+            setOsintModal({
+              open: false,
+              editing: null,
+              initialCoords: null,
+              draft: null,
+            })
+          }
+          onSave={handleSaveOsintAlert}
         />
       )}
 

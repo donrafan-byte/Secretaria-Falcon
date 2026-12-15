@@ -658,6 +658,7 @@
             "cuadrantePaz",
             "pacCheckpoint",
             "planCandado",
+            "osintAlert",
             "acceso",
             "codigo_secreto"
           ]
@@ -959,6 +960,58 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "OsintAlert": {
+      "title": "OsintAlert",
+      "description": "Georeferenced open-source intelligence (OSINT) alert from regional Falcón press, social media, or community reports with verification workflow and OSC escalation.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "codigo": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "titular": { "type": "string", "minLength": 5, "maxLength": 200 },
+        "resumen": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "urlFuente": { "type": "string", "maxLength": 400 },
+        "fuenteCategoria": { "type": "string", "enum": ["prensa_regional", "redes_sociales", "reporte_ciudadano"] },
+        "medioFuente": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "autorCuenta": { "type": "string", "maxLength": 100 },
+        "categoria": { "type": "string", "enum": ["sucesos_seguridad", "orden_publico", "servicios_publicos", "emergencias_clima", "rumor_desinformacion"] },
+        "municipio": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "sector": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "verificacion": { "type": "string", "enum": ["sin_verificar", "confirmado_osc", "falso_descartado"] },
+        "oscAsignado": { "type": "string", "maxLength": 80 },
+        "notaVerificacion": { "type": "string", "maxLength": 400 },
+        "escalatedIncidentId": { "type": "string", "maxLength": 128 },
+        "mencionesEstimadas": { "type": "integer", "minimum": 1, "maximum": 100000 },
+        "reportadoPor": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "verificadoPor": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "codigo",
+        "titular",
+        "resumen",
+        "urlFuente",
+        "fuenteCategoria",
+        "medioFuente",
+        "autorCuenta",
+        "categoria",
+        "municipio",
+        "sector",
+        "lat",
+        "lng",
+        "verificacion",
+        "oscAsignado",
+        "notaVerificacion",
+        "escalatedIncidentId",
+        "mencionesEstimadas",
+        "reportadoPor",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1041,6 +1094,10 @@
     "/planCandadoAlerts/{alertId}": {
       "schema": { "$ref": "#/entities/PlanCandadoAlert" },
       "description": "Active and historical Plan Candado Digital perimeter roadblock alerts triggered during critical fleeing events."
+    },
+    "/osintAlerts/{alertId}": {
+      "schema": { "$ref": "#/entities/OsintAlert" },
+      "description": "Georeferenced regional press, social media, and citizen OSINT alerts monitored and verified by Sala Situacional SSC Falcón."
     }
   }
 }

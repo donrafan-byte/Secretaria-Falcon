@@ -1793,6 +1793,7 @@ export type AuditEntity =
   | 'cuadrantePaz'
   | 'pacCheckpoint'
   | 'planCandado'
+  | 'osintAlert'
   | 'acceso'
   | 'codigo_secreto';
 
@@ -1896,6 +1897,7 @@ export const AUDIT_ENTITY_LABELS: Record<AuditEntity, string> = {
   cuadrantePaz: 'Cuadrante de Paz',
   pacCheckpoint: 'PAC / Control Vial',
   planCandado: 'Plan Candado Digital',
+  osintAlert: 'Alerta OSINT / Medios',
   acceso: 'Control de Acceso',
   codigo_secreto: 'Código Secreto',
 };
@@ -2175,6 +2177,88 @@ export interface PlanCandadoAlert {
   updatedAt?: Timestamp;
   levantadoAt?: Timestamp;
 }
+
+// =============================================================================
+// Monitoreo de Noticias Regionales y Redes Sociales (OSINT / Medios)
+// =============================================================================
+
+export type OsintSourceCategory =
+  | 'prensa_regional'
+  | 'redes_sociales'
+  | 'reporte_ciudadano';
+
+export type OsintEventCategory =
+  | 'sucesos_seguridad'
+  | 'orden_publico'
+  | 'servicios_publicos'
+  | 'emergencias_clima'
+  | 'rumor_desinformacion';
+
+export type OsintVerificationStatus =
+  | 'sin_verificar'
+  | 'confirmado_osc'
+  | 'falso_descartado';
+
+export const OSINT_SOURCE_CATEGORY_LABELS: Record<OsintSourceCategory, string> = {
+  prensa_regional: 'Prensa Regional',
+  redes_sociales: 'Redes Sociales',
+  reporte_ciudadano: 'Reporte Ciudadano / Vecinal',
+};
+
+export const OSINT_EVENT_CATEGORY_LABELS: Record<OsintEventCategory, string> = {
+  sucesos_seguridad: 'Sucesos / Seguridad',
+  orden_publico: 'Orden Público / Protestas o Cierres de Vía',
+  servicios_publicos: 'Servicios Públicos (Electricidad, Agua, Telecom)',
+  emergencias_clima: 'Emergencias / Clima (Vialidad, Inundaciones)',
+  rumor_desinformacion: 'Rumores / Desinformación (Fake News)',
+};
+
+export const OSINT_EVENT_CATEGORY_SHORT_LABELS: Record<OsintEventCategory, string> = {
+  sucesos_seguridad: 'Sucesos / Seguridad',
+  orden_publico: 'Orden Público / Cierres',
+  servicios_publicos: 'Servicios Públicos',
+  emergencias_clima: 'Emergencias / Clima',
+  rumor_desinformacion: 'Rumores / Fake News',
+};
+
+export const OSINT_VERIFICATION_LABELS: Record<OsintVerificationStatus, string> = {
+  sin_verificar: 'Sin Verificar / En Proceso',
+  confirmado_osc: 'Confirmado en Sitio por OSC',
+  falso_descartado: 'Falso / Rumor Descartado',
+};
+
+export const OSINT_VERIFICATION_SHORT_LABELS: Record<OsintVerificationStatus, string> = {
+  sin_verificar: 'Sin Verificar',
+  confirmado_osc: 'Confirmado OSC',
+  falso_descartado: 'Falso / Descartado',
+};
+
+export interface OsintAlert {
+  id: string;
+  ownerId: string;
+  codigo: string;
+  titular: string;
+  resumen: string;
+  urlFuente: string;
+  fuenteCategoria: OsintSourceCategory;
+  medioFuente: string;
+  autorCuenta: string;
+  categoria: OsintEventCategory;
+  municipio: string;
+  sector: string;
+  lat: number;
+  lng: number;
+  verificacion: OsintVerificationStatus;
+  oscAsignado: string;
+  notaVerificacion: string;
+  escalatedIncidentId: string;
+  mencionesEstimadas: number;
+  reportadoPor: string;
+  verificadoPor?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
 
 
 

@@ -727,7 +727,7 @@ service cloud.firestore {
         && data.entidad in [
           'sesion', 'perfil', 'commission', 'incident', 'patrolPoint',
           'gangZone', 'friendlyForce', 'zoneUnit', 'fleetVehicle', 'wantedRecord', 'verificationLog',
-          'shiftHandover', 'ovsWeeklyReport', 'cuadrantePaz', 'pacCheckpoint', 'planCandado', 'acceso', 'codigo_secreto'
+          'shiftHandover', 'ovsWeeklyReport', 'cuadrantePaz', 'pacCheckpoint', 'planCandado', 'osintAlert', 'acceso', 'codigo_secreto'
         ]
         && data.entidadId is string && data.entidadId.size() <= 128
         && data.resumen is string && data.resumen.size() >= 2 && data.resumen.size() <= 300
@@ -916,6 +916,49 @@ service cloud.firestore {
         && (!('levantadoPor' in data) || (data.levantadoPor is string && data.levantadoPor.size() <= 120))
         && (!('motivoLevantamiento' in data) || (data.motivoLevantamiento is string && data.motivoLevantamiento.size() <= 300))
         && (!('levantadoAt' in data) || data.levantadoAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOsintAlert(data) {
+      return data.keys().hasAll([
+          'ownerId', 'codigo', 'titular', 'resumen', 'urlFuente',
+          'fuenteCategoria', 'medioFuente', 'autorCuenta', 'categoria',
+          'municipio', 'sector', 'lat', 'lng', 'verificacion',
+          'oscAsignado', 'notaVerificacion', 'escalatedIncidentId',
+          'mencionesEstimadas', 'reportadoPor', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'codigo', 'titular', 'resumen', 'urlFuente',
+          'fuenteCategoria', 'medioFuente', 'autorCuenta', 'categoria',
+          'municipio', 'sector', 'lat', 'lng', 'verificacion',
+          'oscAsignado', 'notaVerificacion', 'escalatedIncidentId',
+          'mencionesEstimadas', 'reportadoPor', 'verificadoPor',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.codigo is string && data.codigo.size() >= 3 && data.codigo.size() <= 40
+        && data.titular is string && data.titular.size() >= 5 && data.titular.size() <= 200
+        && data.resumen is string && data.resumen.size() >= 5 && data.resumen.size() <= 600
+        && data.urlFuente is string && data.urlFuente.size() <= 400
+        && (data.urlFuente == '' || data.urlFuente.matches('^https?://.+'))
+        && data.fuenteCategoria in ['prensa_regional', 'redes_sociales', 'reporte_ciudadano']
+        && data.medioFuente is string && data.medioFuente.size() >= 2 && data.medioFuente.size() <= 100
+        && data.autorCuenta is string && data.autorCuenta.size() <= 100
+        && data.categoria in [
+          'sucesos_seguridad', 'orden_publico', 'servicios_publicos',
+          'emergencias_clima', 'rumor_desinformacion'
+        ]
+        && data.municipio is string && data.municipio.size() >= 2 && data.municipio.size() <= 80
+        && data.sector is string && data.sector.size() >= 2 && data.sector.size() <= 120
+        && isValidTrujilloCoords(data.lat, data.lng)
+        && data.verificacion in ['sin_verificar', 'confirmado_osc', 'falso_descartado']
+        && data.oscAsignado is string && data.oscAsignado.size() <= 80
+        && data.notaVerificacion is string && data.notaVerificacion.size() <= 400
+        && data.escalatedIncidentId is string && data.escalatedIncidentId.size() <= 128
+        && data.mencionesEstimadas is int && data.mencionesEstimadas >= 1 && data.mencionesEstimadas <= 100000
+        && data.reportadoPor is string && data.reportadoPor.size() >= 2 && data.reportadoPor.size() <= 120
+        && (!('verificadoPor' in data) || (data.verificadoPor is string && data.verificadoPor.size() <= 120))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1817,6 +1860,45 @@ service cloud.firestore {
           )
         );
       allow delete: if isVerified() && isValidId(alertId) && isAdmin();
+    }
+
+    // Regional Media & Social Media OSINT Alerts (Read: Authorized Officers | Create/Verify/Escalate: Field Operators+ | Delete: Supervisor/Admin)
+    match /osintAlerts/{alertId} {
+      allow get: if isVerified() && isValidId(alertId) && isAuthorizedOfficer();
+      allow list: if isVerified() && isAuthorizedOfficer();
+      allow create: if isVerified()
+        && isValidId(alertId)
+        && isValidOsintAlert(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && canOperateField();
+      allow update: if isVerified()
+        && isValidId(alertId)
+        && isValidOsintAlert(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && canOperateField()
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'verificacion', 'oscAsignado', 'notaVerificacion', 'escalatedIncidentId', 'verificadoPor', 'updatedAt'
+          ])
+          || (
+            (isOwner(existing().ownerId) || canEditCatalogs())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'codigo', 'titular', 'resumen', 'urlFuente', 'fuenteCategoria', 'medioFuente',
+              'autorCuenta', 'categoria', 'municipio', 'sector', 'lat', 'lng',
+              'verificacion', 'oscAsignado', 'notaVerificacion', 'escalatedIncidentId',
+              'mencionesEstimadas', 'verificadoPor', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerified()
+        && isValidId(alertId)
+        && canEditCatalogs()
+        && (isOwner(existing().ownerId) || isAdmin());
     }
   }
 }

@@ -85,9 +85,18 @@ interface IncidentFormModalProps {
   existingIncident?: Incident | null;
   defaultCommissionId?: string;
   defaultTipo?: IncidentType;
+  defaultSeveridad?: IncidentSeverity;
+  defaultOrganismo?: string;
+  defaultTitulo?: string;
+  defaultDescripcion?: string;
   defaultCuadrantePaz?: string;
   defaultMunicipio?: string;
   defaultSector?: string;
+  osintSourceMeta?: {
+    codigo: string;
+    medioFuente: string;
+    urlFuente?: string;
+  } | null;
   customOscAgencies?: string[];
   onRegisterCustomOsc?: (name: string) => void;
   onStartRelocateOnMap?: (incident: Incident) => void;
@@ -171,9 +180,14 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
   existingIncident = null,
   defaultCommissionId = '',
   defaultTipo,
+  defaultSeveridad,
+  defaultOrganismo,
+  defaultTitulo,
+  defaultDescripcion,
   defaultCuadrantePaz,
   defaultMunicipio,
   defaultSector,
+  osintSourceMeta = null,
   customOscAgencies = [],
   onRegisterCustomOsc,
   onStartRelocateOnMap,
@@ -201,7 +215,7 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
     effectiveInitialCoords.lng
   );
 
-  const [titulo, setTitulo] = useState(existingIncident?.titulo ?? '');
+  const [titulo, setTitulo] = useState(existingIncident?.titulo ?? defaultTitulo ?? '');
   const [tipo, setTipo] = useState<IncidentType>(
     existingIncident?.tipo ??
       defaultTipo ??
@@ -209,6 +223,7 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
   );
   const [severidad, setSeveridad] = useState<IncidentSeverity>(
     existingIncident?.severidad ??
+      defaultSeveridad ??
       (defaultTipo &&
       (isViolentIncidentType(defaultTipo) || defaultTipo === 'manifestacion_violenta')
         ? 'critica'
@@ -238,6 +253,7 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
   );
   const [organismo, setOrganismo] = useState<string>(
     existingIncident?.organismo ??
+      defaultOrganismo ??
       commissions.find((c) => c.id === defaultCommissionId)?.organismo ??
       'POLIFALCON'
   );
@@ -249,9 +265,13 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
   const [reportadoPor, setReportadoPor] = useState(
     existingIncident?.reportadoPor ??
       (commissions.find((c) => c.id === defaultCommissionId)?.jefeNombre ||
-        'Sala Situacional SSC Falcón')
+        (osintSourceMeta
+          ? `Sala Situacional OSINT (${osintSourceMeta.medioFuente})`
+          : 'Sala Situacional SSC Falcón'))
   );
-  const [descripcion, setDescripcion] = useState(existingIncident?.descripcion ?? '');
+  const [descripcion, setDescripcion] = useState(
+    existingIncident?.descripcion ?? defaultDescripcion ?? ''
+  );
   const [lat, setLat] = useState(effectiveInitialCoords.lat.toFixed(6));
   const [lng, setLng] = useState(effectiveInitialCoords.lng.toFixed(6));
   const [showAdvancedMeta, setShowAdvancedMeta] = useState(false);
@@ -775,6 +795,19 @@ export const IncidentFormModal: React.FC<IncidentFormModalProps> = ({
           {error && (
             <div className="p-2.5 rounded bg-red-950/70 border border-red-500/40 text-xs text-red-200">
               {error}
+            </div>
+          )}
+
+          {osintSourceMeta && !isEditing && (
+            <div className="p-2.5 rounded-lg bg-cyan-950/55 border border-cyan-500/45 text-xs text-cyan-100 flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-bold text-cyan-200">
+                  Escalado desde Monitoreo OSINT ({osintSourceMeta.codigo})
+                </p>
+                <p className="text-[11px] text-cyan-100/85 mt-0.5">
+                  Medio origen: <span className="font-semibold">{osintSourceMeta.medioFuente}</span> · Selecciona el organismo OSC y confirma los datos para despachar verificación oficial en sitio.
+                </p>
+              </div>
             </div>
           )}
 

@@ -27,6 +27,7 @@ import {
 import {
   getOscAgencyMeta,
   resolveZoneUnitOsc,
+  supportsDetaineeCustody,
 } from '../data/oscCatalog';
 import { findTrujilloMunicipalityAtCoords, formatCoords } from '../lib/geo';
 import { GeoCoordInput } from './GeoCoordInput';
@@ -43,14 +44,19 @@ export interface ZoneUnitFormValues {
   destacamento: DestacamentoId;
   compania: string;
   municipio: string;
+  parroquia: string;
   sector: string;
   modalidad: GangOperationMode;
+  comandanteGrado: string;
   comandante: string;
   telefono: string;
   frecuenciaRadio: string;
   efectivosGuardia: number;
   patrullasActivas: number;
   motosActivas: number;
+  ambulanciasActivas: number;
+  detenidosCapacidad: number;
+  detenidosResguardo: number;
   estadoOperativo: ZoneUnitStatus;
   lat: number;
   lng: number;
@@ -69,6 +75,7 @@ interface ZoneUnitFormModalProps {
   canEditCatalogs: boolean;
   isCommandAdmin: boolean;
   canDelete?: boolean;
+  hideGpsButton?: boolean;
   allUnits: ZoneUnit[];
   customOscAgencies?: string[];
   onRegisterCustomOsc?: (name: string) => void;
@@ -90,6 +97,7 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
   canEditCatalogs,
   isCommandAdmin,
   canDelete = false,
+  hideGpsButton = false,
   allUnits,
   customOscAgencies = [],
   onRegisterCustomOsc,
@@ -137,9 +145,13 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
   const [municipio, setMunicipio] = useState(
     existingUnit?.municipio ?? detectedMun?.nombre ?? destMeta.municipioSede
   );
+  const [parroquia, setParroquia] = useState(existingUnit?.parroquia ?? '');
   const [sector, setSector] = useState(existingUnit?.sector ?? '');
   const [modalidad, setModalidad] = useState<GangOperationMode>(
     existingUnit?.modalidad ?? 'terrestre'
+  );
+  const [comandanteGrado, setComandanteGrado] = useState(
+    existingUnit?.comandanteGrado ?? ''
   );
   const [comandante, setComandante] = useState(existingUnit?.comandante ?? '');
   const [telefono, setTelefono] = useState(existingUnit?.telefono ?? '');
@@ -147,13 +159,22 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
     existingUnit?.frecuenciaRadio ?? ''
   );
   const [efectivosGuardia, setEfectivosGuardia] = useState(
-    String(existingUnit?.efectivosGuardia ?? 14)
+    String(existingUnit?.efectivosGuardia ?? 0)
   );
   const [patrullasActivas, setPatrullasActivas] = useState(
-    String(existingUnit?.patrullasActivas ?? (defaultNivel === 'puesto_pac' ? 1 : 2))
+    String(existingUnit?.patrullasActivas ?? 0)
   );
   const [motosActivas, setMotosActivas] = useState(
-    String(existingUnit?.motosActivas ?? (defaultNivel === 'puesto_pac' ? 2 : 4))
+    String(existingUnit?.motosActivas ?? 0)
+  );
+  const [ambulanciasActivas, setAmbulanciasActivas] = useState(
+    String(existingUnit?.ambulanciasActivas ?? 0)
+  );
+  const [detenidosCapacidad, setDetenidosCapacidad] = useState(
+    String(existingUnit?.detenidosCapacidad ?? 0)
+  );
+  const [detenidosResguardo, setDetenidosResguardo] = useState(
+    String(existingUnit?.detenidosResguardo ?? 0)
   );
   const [estadoOperativo, setEstadoOperativo] = useState<ZoneUnitStatus>(
     existingUnit?.estadoOperativo ?? 'operativo'
@@ -164,6 +185,8 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
   const [locating, setLocating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const showDetaineesSection = supportsDetaineeCustody(organismo);
 
   const companiaSuggestions = useMemo(() => {
     const set = new Set<string>();
@@ -224,9 +247,16 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
     const cleanEff = Math.max(0, Math.min(500, Math.floor(Number(efectivosGuardia) || 0)));
     const cleanPatrullas = Math.max(0, Math.min(200, Math.floor(Number(patrullasActivas) || 0)));
     const cleanMotos = Math.max(0, Math.min(300, Math.floor(Number(motosActivas) || 0)));
+    const cleanAmbulancias = Math.max(0, Math.min(100, Math.floor(Number(ambulanciasActivas) || 0)));
+    const cleanDetCapacidad = showDetaineesSection
+      ? Math.max(0, Math.min(2000, Math.floor(Number(detenidosCapacidad) || 0)))
+      : 0;
+    const cleanDetResguardo = showDetaineesSection
+      ? Math.max(0, Math.min(2000, Math.floor(Number(detenidosResguardo) || 0)))
+      : 0;
 
     if (cleanCodigo.length < 2) {
-      setError('El código debe tener al menos 2 caracteres (ej. ZODI-12, CONAS-13, EP-CORO, CCP-01).');
+      setError('El código debe tener al menos 2 caracteres (ej. CCP-01, D-131, ADI-121, PC-SILVA).');
       return;
     }
     if (cleanNombre.length < 2) {
@@ -266,14 +296,19 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
           destacamento,
           compania: compania.trim().slice(0, 100),
           municipio: municipio.trim().slice(0, 80),
+          parroquia: parroquia.trim().slice(0, 80),
           sector: cleanSector,
           modalidad,
+          comandanteGrado: comandanteGrado.trim().slice(0, 40),
           comandante: comandante.trim().slice(0, 100),
           telefono: cleanPhone,
           frecuenciaRadio: frecuenciaRadio.trim().slice(0, 40),
           efectivosGuardia: cleanEff,
           patrullasActivas: cleanPatrullas,
           motosActivas: cleanMotos,
+          ambulanciasActivas: cleanAmbulancias,
+          detenidosCapacidad: cleanDetCapacidad,
+          detenidosResguardo: cleanDetResguardo,
           estadoOperativo,
           lat: Number(lat.toFixed(6)),
           lng: Number(lng.toFixed(6)),
@@ -453,16 +488,80 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
             </div>
           </div>
 
-          {/* 3. Métricas de Despliegue Operativo (Efectivos, Patrullas, Motos) */}
-          <div className="rounded-lg bg-[#0D141F] border border-emerald-500/30 p-3.5 space-y-2.5">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+          {/* 3. Cadena de Mando y Enlace Directo */}
+          <div className="rounded-lg bg-[#0D141F] border border-amber-500/35 p-3.5 space-y-3">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-amber-300">
               <Shield className="w-3.5 h-3.5" />
-              Capacidad y Despliegue Operativo (Efectivos, Patrullas y Motos)
+              Cadena de Mando y Enlace Directo de la Unidad
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+              <div className="sm:col-span-4">
+                <label className="block text-[11px] text-slate-300 mb-1">
+                  Grado / Título Profesional
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  placeholder="Ej. C/J, Tcnel., Cnel., Lcdo."
+                  value={comandanteGrado}
+                  onChange={(e) => setComandanteGrado(e.target.value)}
+                  className="w-full bg-[#0B1117] border border-amber-700/50 rounded-md px-2.5 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                />
+              </div>
+              <div className="sm:col-span-8">
+                <label className="block text-[11px] text-slate-300 mb-1">
+                  Comandante / Jefe de Unidad (Nombre y Apellido)
+                </label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  placeholder="Nombre y Apellido del Comandante o Jefe responsable"
+                  value={comandante}
+                  onChange={(e) => setComandante(e.target.value)}
+                  className="w-full bg-[#0B1117] border border-amber-700/50 rounded-md px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-[11px] text-slate-300 mb-1">
-                  Efectivos / Funcionarios *
+                  Teléfono de Enlace Directo / Guardia
+                </label>
+                <input
+                  type="tel"
+                  maxLength={24}
+                  placeholder="+58 268-2514410 / 0412-..."
+                  value={telefono}
+                  onChange={(e) => setTelefono(e.target.value)}
+                  className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs font-mono-tabular text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">
+                  Frecuencia de Radio / Canal Enlace
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  placeholder="Ej. VHF 154.650 MHz / Canal 01"
+                  value={frecuenciaRadio}
+                  onChange={(e) => setFrecuenciaRadio(e.target.value)}
+                  className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs font-mono-tabular text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 4. Métricas de Despliegue Operativo y Resguardo */}
+          <div className="rounded-lg bg-[#0D141F] border border-emerald-500/30 p-3.5 space-y-3">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+              <Shield className="w-3.5 h-3.5" />
+              Pie de Fuerza, Parque Automotor Operativo{showDetaineesSection ? ' y Detenidos en Resguardo' : ''}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">
+                  Pie de Fuerza *
                 </label>
                 <input
                   type="number"
@@ -476,7 +575,7 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
               </div>
               <div>
                 <label className="block text-[11px] text-slate-300 mb-1">
-                  Patrullas / Unidades Activas
+                  Patrullas
                 </label>
                 <input
                   type="number"
@@ -489,7 +588,7 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
               </div>
               <div>
                 <label className="block text-[11px] text-slate-300 mb-1">
-                  Motos Desplegadas
+                  Motos
                 </label>
                 <input
                   type="number"
@@ -500,10 +599,54 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
                   className="w-full bg-[#0B1117] border border-amber-700/60 rounded-md px-2.5 py-2 text-xs font-mono-tabular text-amber-200 focus:outline-none focus:border-amber-400"
                 />
               </div>
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">
+                  Ambulancias
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={ambulanciasActivas}
+                  onChange={(e) => setAmbulanciasActivas(e.target.value)}
+                  className="w-full bg-[#0B1117] border border-rose-700/60 rounded-md px-2.5 py-2 text-xs font-mono-tabular text-rose-200 focus:outline-none focus:border-rose-400"
+                />
+              </div>
             </div>
+
+            {showDetaineesSection && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-800">
+                <div>
+                  <label className="block text-[11px] text-slate-300 mb-1">
+                    Detenidos en Resguardo (Conteo Actual)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={2000}
+                    value={detenidosResguardo}
+                    onChange={(e) => setDetenidosResguardo(e.target.value)}
+                    className="w-full bg-[#0B1117] border border-orange-700/60 rounded-md px-2.5 py-2 text-xs font-mono-tabular text-orange-200 focus:outline-none focus:border-orange-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-300 mb-1">
+                    Capacidad Máxima de Resguardo (Calabozos)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={2000}
+                    value={detenidosCapacidad}
+                    onChange={(e) => setDetenidosCapacidad(e.target.value)}
+                    className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-2.5 py-2 text-xs font-mono-tabular text-slate-200 focus:outline-none focus:border-slate-500"
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* 4. Ubicación, Adscripción y Mando */}
+          {/* 5. Ubicación Territorial y Adscripción */}
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
             <div className="sm:col-span-4">
               <label className="block text-[11px] text-slate-300 mb-1">Municipio *</label>
@@ -519,22 +662,18 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
                 ))}
               </select>
             </div>
-            <div className="sm:col-span-5">
-              <label className="block text-[11px] text-slate-300 mb-1">
-                Sector / Dirección Exacta *
-              </label>
+            <div className="sm:col-span-4">
+              <label className="block text-[11px] text-slate-300 mb-1">Parroquia</label>
               <input
                 type="text"
-                required
-                minLength={2}
-                maxLength={100}
-                placeholder="Ej. Av. Independencia / Troncal 003"
-                value={sector}
-                onChange={(e) => setSector(e.target.value)}
+                maxLength={80}
+                placeholder="Ej. San Antonio / Punta Cardón"
+                value={parroquia}
+                onChange={(e) => setParroquia(e.target.value)}
                 className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
-            <div className="sm:col-span-3">
+            <div className="sm:col-span-4">
               <label className="block text-[11px] text-slate-300 mb-1">Modalidad</label>
               <select
                 value={modalidad}
@@ -549,7 +688,22 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-            <div className="sm:col-span-6">
+            <div className="sm:col-span-7">
+              <label className="block text-[11px] text-slate-300 mb-1">
+                Sector / Dirección Exacta *
+              </label>
+              <input
+                type="text"
+                required
+                minLength={2}
+                maxLength={100}
+                placeholder="Ej. Av. Independencia / Troncal 003"
+                value={sector}
+                onChange={(e) => setSector(e.target.value)}
+                className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div className="sm:col-span-5">
               <label className="block text-[11px] text-slate-300 mb-1">
                 Dependencia / Estación / Agrupación
               </label>
@@ -557,7 +711,7 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
                 type="text"
                 list="osc-compania-suggestions"
                 maxLength={100}
-                placeholder="Ej. Plana Mayor / Delegación / Base Operativa"
+                placeholder="Ej. Plana Mayor / CCP / Base Operativa"
                 value={compania}
                 onChange={(e) => setCompania(e.target.value)}
                 className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
@@ -568,51 +722,9 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
                 ))}
               </datalist>
             </div>
-            <div className="sm:col-span-6">
-              <label className="block text-[11px] text-slate-300 mb-1">
-                Comandante / Jefe de Unidad
-              </label>
-              <input
-                type="text"
-                maxLength={100}
-                placeholder="Grado y Nombre / Cargo"
-                value={comandante}
-                onChange={(e) => setComandante(e.target.value)}
-                className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
-              />
-            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] text-slate-300 mb-1">
-                Teléfono de Contacto / Guardia
-              </label>
-              <input
-                type="tel"
-                maxLength={24}
-                placeholder="+58 268-2514410"
-                value={telefono}
-                onChange={(e) => setTelefono(e.target.value)}
-                className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs font-mono-tabular text-white focus:outline-none focus:border-emerald-500"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] text-slate-300 mb-1">
-                Frecuencia de Radio / Canal
-              </label>
-              <input
-                type="text"
-                maxLength={40}
-                placeholder="Ej. VHF 154.650 MHz"
-                value={frecuenciaRadio}
-                onChange={(e) => setFrecuenciaRadio(e.target.value)}
-                className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2 text-xs font-mono-tabular text-white focus:outline-none focus:border-emerald-500"
-              />
-            </div>
-          </div>
-
-          {/* 5. Coordenadas Geográficas */}
+          {/* 6. Coordenadas Geográficas */}
           <div className="rounded-lg bg-[#0D141F] border border-slate-800 p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
@@ -620,15 +732,17 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
                 Georreferenciación en el Estado Falcón
               </span>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={locating}
-                  onClick={handleUseMyGps}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-600/50 text-emerald-200 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
-                >
-                  <Crosshair className="w-3 h-3" />
-                  {locating ? 'Obteniendo GPS...' : 'Usar Mi GPS'}
-                </button>
+                {!hideGpsButton && (
+                  <button
+                    type="button"
+                    disabled={locating}
+                    onClick={handleUseMyGps}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-600/50 text-emerald-200 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    <Crosshair className="w-3 h-3" />
+                    {locating ? 'Obteniendo GPS...' : 'Usar Mi GPS'}
+                  </button>
+                )}
                 {existingUnit && onStartRelocateOnMap && (
                   <button
                     type="button"

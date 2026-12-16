@@ -15,9 +15,18 @@ import {
   Navigation,
   Route as RouteIcon,
   Search,
+  Shield,
+  Users,
   X,
 } from 'lucide-react';
-import { TRUJILLO_SECTORS, type Commission } from '../types/operations';
+import { TRUJILLO_SECTORS, type Commission, type ZoneUnit } from '../types/operations';
+import {
+  CUADRANTE_TYPE_LABELS,
+  findResponsibleUnitForCuadrante,
+  getCuadranteShortCode,
+  type CuadrantePaz,
+} from '../data/trujilloCuadrantes';
+import { formatUnitCommander, resolveZoneUnitOsc } from '../data/oscCatalog';
 import { distanceKm, formatCoords, parseGeographicCoords } from '../lib/geo';
 import { useMap as useLeafletMap } from 'react-leaflet';
 import type { LatLngBoundsLiteral } from 'leaflet';
@@ -424,10 +433,13 @@ interface NominatimResult {
 
 interface SuggestionItem {
   id: string;
-  source: 'coords' | 'commission' | 'sector' | 'osm';
+  source: 'coords' | 'cuadrante' | 'unit' | 'commission' | 'sector' | 'osm';
   title: string;
   subtitle: string;
+  badge?: string;
   point: MapPlacePoint;
+  cuadrante?: CuadrantePaz;
+  zoneUnit?: ZoneUnit;
 }
 
 interface PlaceAutocompleteInputProps {
@@ -435,22 +447,30 @@ interface PlaceAutocompleteInputProps {
   placeholder: string;
   onChangeText: (text: string) => void;
   onSelectPoint: (point: MapPlacePoint) => void;
+  onSelectCuadrante?: (cuadrante: CuadrantePaz) => void;
+  onSelectZoneUnit?: (unit: ZoneUnit) => void;
   commissions: Commission[];
+  cuadrantes?: CuadrantePaz[];
+  zoneUnits?: ZoneUnit[];
   icon?: React.ReactNode;
   ariaLabel: string;
   onClear?: () => void;
 }
 
 /**
- * Combines instant local matches (GPS coordinates, active commissions, Falcón sectors)
- * with debounced OpenStreetMap Nominatim search biased to Estado Falcón, Venezuela.
+ * Combines instant local matches (GPS coordinates, Cuadrantes de Paz, ZoneUnits / Commanders,
+ * active commissions, Falcón sectors) with debounced OpenStreetMap Nominatim search biased to Estado Falcón.
  */
 const PlaceAutocompleteInput: React.FC<PlaceAutocompleteInputProps> = ({
   value,
   placeholder,
   onChangeText,
   onSelectPoint,
+  onSelectCuadrante,
+  onSelectZoneUnit,
   commissions,
+  cuadrantes = [],
+  zoneUnits = [],
   icon,
   ariaLabel,
   onClear,
@@ -620,6 +640,78 @@ const PlaceAutocompleteInput: React.FC<PlaceAutocompleteInputProps> = ({
   }
 
   if (q.length >= 1) {
+    // 1. Cuadrantes de Paz (search by code P-01 / CUPAZ-*, sector, municipality, or organism)
+    cuadrantes
+      .filter((c) => {
+        const shortCode = getCuadranteShortCode(c).toLowerCase();
+        return (
+          c.codigo.toLowerCase().includes(q) ||
+          shortCode.includes(q) ||
+          c.nombre.toLowerCase().includes(q) ||
+          c.sectores.toLowerCase().includes(q) ||
+          c.municipio.toLowerCase().includes(q) ||
+          c.organismo.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 5)
+      .forEach((c) => {
+        const shortCode = getCuadranteShortCode(c);
+        const respUnit = findResponsibleUnitForCuadrante(c, zoneUnits);
+        const cmdText = respUnit
+          ? `${respUnit.codigo} · Cmdte: ${formatUnitCommander(respUnit)}`
+          : c.organismo;
+        localSuggestions.push({
+          id: `cuad_${c.codigo}`,
+          source: 'cuadrante',
+          badge: `${shortCode} · ${CUADRANTE_TYPE_LABELS[c.tipo]}`,
+          title: `${c.codigo} (${c.municipio}) — ${c.sectores}`,
+          subtitle: `${cmdText} · Tel: ${c.telefonoVen911}`,
+          cuadrante: c,
+          point: {
+            label: `${c.codigo} — ${c.municipio}`,
+            address: `${c.sectores} · ${cmdText}`,
+            lat: c.lat,
+            lng: c.lng,
+          },
+        });
+      });
+
+    // 2. Unidades / Cadena de Mando (search by codigo, nombre, comandante, municipio, parroquia, organismo)
+    zoneUnits
+      .filter((u) => {
+        const osc = resolveZoneUnitOsc(u);
+        const fullCmd = formatUnitCommander(u).toLowerCase();
+        return (
+          u.codigo.toLowerCase().includes(q) ||
+          u.nombre.toLowerCase().includes(q) ||
+          fullCmd.includes(q) ||
+          u.municipio.toLowerCase().includes(q) ||
+          (u.parroquia ?? '').toLowerCase().includes(q) ||
+          u.sector.toLowerCase().includes(q) ||
+          osc.shortLabel.toLowerCase().includes(q) ||
+          osc.id.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 5)
+      .forEach((u) => {
+        const osc = resolveZoneUnitOsc(u);
+        const cmd = formatUnitCommander(u);
+        localSuggestions.push({
+          id: `unit_${u.id}`,
+          source: 'unit',
+          badge: `${osc.shortLabel} · ${u.codigo}`,
+          title: `${u.codigo} — ${u.nombre}`,
+          subtitle: `Cmdte: ${cmd} · ${u.municipio}${u.parroquia ? ` (${u.parroquia})` : ''}${u.telefono ? ` · ${u.telefono}` : ''}`,
+          zoneUnit: u,
+          point: {
+            label: `${u.codigo} — ${u.nombre}`,
+            address: `Cmdte: ${cmd} · ${u.sector}, ${u.municipio}`,
+            lat: u.lat,
+            lng: u.lng,
+          },
+        });
+      });
+
     commissions
       .filter(
         (c) =>
@@ -685,12 +777,18 @@ const PlaceAutocompleteInput: React.FC<PlaceAutocompleteInputProps> = ({
     (item: SuggestionItem) => {
       setFocused(false);
       onChangeText(item.point.label);
-      onSelectPoint(item.point);
+      if (item.source === 'cuadrante' && item.cuadrante && onSelectCuadrante) {
+        onSelectCuadrante(item.cuadrante);
+      } else if (item.source === 'unit' && item.zoneUnit && onSelectZoneUnit) {
+        onSelectZoneUnit(item.zoneUnit);
+      } else {
+        onSelectPoint(item.point);
+      }
       if (item.source === 'osm') {
         resetSearch();
       }
     },
-    [onChangeText, onSelectPoint, resetSearch]
+    [onChangeText, onSelectPoint, onSelectCuadrante, onSelectZoneUnit, resetSearch]
   );
 
   return (
@@ -745,7 +843,11 @@ const PlaceAutocompleteInput: React.FC<PlaceAutocompleteInputProps> = ({
               className="w-full px-2.5 py-2 text-left hover:bg-[#192434] transition-colors flex items-start gap-2 cursor-pointer"
             >
               <span className="mt-0.5 shrink-0">
-                {item.source === 'commission' ? (
+                {item.source === 'cuadrante' ? (
+                  <Shield className="w-3.5 h-3.5 text-teal-400" />
+                ) : item.source === 'unit' ? (
+                  <Users className="w-3.5 h-3.5 text-amber-400" />
+                ) : item.source === 'commission' ? (
                   <Navigation className="w-3.5 h-3.5 text-emerald-400" />
                 ) : item.source === 'coords' ? (
                   <Crosshair className="w-3.5 h-3.5 text-cyan-400" />
@@ -756,6 +858,17 @@ const PlaceAutocompleteInput: React.FC<PlaceAutocompleteInputProps> = ({
                 )}
               </span>
               <div className="min-w-0 flex-1">
+                {item.badge && (
+                  <span
+                    className={`inline-block mb-0.5 px-1.5 py-0.2 rounded text-[9px] font-bold uppercase font-mono ${
+                      item.source === 'cuadrante'
+                        ? 'bg-teal-950 text-teal-300 border border-teal-500/40'
+                        : 'bg-amber-950 text-amber-300 border border-amber-500/40'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                )}
                 <div className="text-xs font-medium text-slate-100 truncate">{item.title}</div>
                 <div className="text-[10px] text-slate-400 truncate">{item.subtitle}</div>
               </div>
@@ -786,6 +899,10 @@ interface MapSearchAndRoutePanelProps {
   onClearRoute: () => void;
   onSwapEndpoints: () => void;
   commissions: Commission[];
+  cuadrantes?: CuadrantePaz[];
+  zoneUnits?: ZoneUnit[];
+  onSelectCuadrante?: (cuadrante: CuadrantePaz) => void;
+  onSelectZoneUnit?: (unit: ZoneUnit) => void;
   selectedCommission: Commission | null;
   myLiveCoords: { lat: number; lng: number } | null;
   canOperate?: boolean;
@@ -812,6 +929,10 @@ export const MapSearchAndRoutePanel: React.FC<MapSearchAndRoutePanelProps> = ({
   onClearRoute,
   onSwapEndpoints,
   commissions,
+  cuadrantes = [],
+  zoneUnits = [],
+  onSelectCuadrante,
+  onSelectZoneUnit,
   selectedCommission,
   myLiveCoords,
   canOperate = true,
@@ -975,12 +1096,26 @@ export const MapSearchAndRoutePanel: React.FC<MapSearchAndRoutePanelProps> = ({
       {!routeModeActive ? (
         <div className="p-3 space-y-2.5">
           <PlaceAutocompleteInput
-            ariaLabel="Buscar sitio, dirección o coordenadas"
+            ariaLabel="Buscar sector, cuadrante, unidad o comandante"
             value={searchText}
             onChangeText={setSearchText}
             onSelectPoint={handleSearchPick}
-            placeholder="Buscar sitio OSM, calle o coord. (11°24'16&quot;N 69°40'24&quot;O)..."
+            onSelectCuadrante={(q) => {
+              onSelectCuadrante?.(q);
+              if (map) {
+                map.setView([q.lat, q.lng], 14, { animate: true });
+              }
+            }}
+            onSelectZoneUnit={(u) => {
+              onSelectZoneUnit?.(u);
+              if (map) {
+                map.setView([u.lat, u.lng], 15, { animate: true });
+              }
+            }}
+            placeholder="Buscar sector, cuadrante (P-01), unidad (CCP-01) o comandante..."
             commissions={commissions}
+            cuadrantes={cuadrantes}
+            zoneUnits={zoneUnits}
             onClear={() => onSelectSearchedPlace(null)}
           />
 

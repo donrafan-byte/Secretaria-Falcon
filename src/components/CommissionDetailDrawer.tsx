@@ -68,6 +68,12 @@ interface CommissionDetailDrawerProps {
   canModifyCommission?: boolean;
   canFinalize?: boolean;
   canGiveVistoBueno?: boolean;
+  canManageGuardShift?: boolean;
+  currentGuardSchedule?: string;
+  currentGuardOfficer?: string;
+  openIncidentsCount?: number;
+  totalDetaineesCount?: number;
+  onOpenShiftHandover?: () => void;
   inactivityInfo?: CommissionInactivityInfo | null;
   onToggleLiveGps: (commissionId: string) => void;
   onStartRelocate: () => void;
@@ -93,6 +99,12 @@ export const CommissionDetailDrawer: React.FC<CommissionDetailDrawerProps> = ({
   canModifyCommission,
   canFinalize = false,
   canGiveVistoBueno = false,
+  canManageGuardShift = false,
+  currentGuardSchedule = '08:00 - 08:00',
+  currentGuardOfficer = '',
+  openIncidentsCount = 0,
+  totalDetaineesCount = 0,
+  onOpenShiftHandover,
   inactivityInfo = null,
   onToggleLiveGps,
   onStartRelocate,
@@ -132,16 +144,51 @@ export const CommissionDetailDrawer: React.FC<CommissionDetailDrawerProps> = ({
     return { cuadrante: nearest.cuadrante, isAssigned: false };
   }, [commission, cuadrantes]);
 
+  const guardShiftCard = canManageGuardShift && onOpenShiftHandover && (
+    <div className="p-3 border-b border-slate-800 bg-[#0D141F] space-y-2 shrink-0">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+            <Clock className="w-3 h-3 text-amber-400 shrink-0" />
+            <span>Guardia: {currentGuardSchedule}</span>
+          </div>
+          {currentGuardOfficer && (
+            <div className="text-[11px] font-semibold text-slate-200 truncate mt-0.5">
+              Oficial en Turno: {currentGuardOfficer}
+            </div>
+          )}
+        </div>
+        <div className="text-right font-mono-tabular text-[10px] text-slate-400 shrink-0">
+          <div>{openIncidentsCount} nov.</div>
+          {totalDetaineesCount > 0 && (
+            <div className="text-orange-300">{totalDetaineesCount} det.</div>
+          )}
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={onOpenShiftHandover}
+        className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-md bg-amber-600/90 hover:bg-amber-500 text-white text-xs font-bold transition-colors cursor-pointer shadow-sm"
+      >
+        <ClipboardCheck className="w-3.5 h-3.5" />
+        Relevo de Guardia / Cierre de Turno
+      </button>
+    </div>
+  );
+
   if (!commission || !intel) {
     return (
-      <div className="h-full bg-[#111822] border-l border-slate-800 p-6 flex flex-col justify-center text-center space-y-2">
-        <Shield className="w-7 h-7 text-slate-600 mx-auto" />
-        <h3 className="font-display text-lg font-bold text-slate-300">
-          Selecciona una Comisión
-        </h3>
-        <p className="text-xs text-slate-500">
-          Haz clic en una comisión del listado o del mapa para ver sus efectivos, seriales de armamento, llamar al jefe y recibir inteligencia de bandas y fuerzas amigas en la zona.
-        </p>
+      <div className="h-full bg-[#111822] border-l border-slate-800 flex flex-col overflow-hidden">
+        {guardShiftCard}
+        <div className="flex-1 p-6 flex flex-col justify-center text-center space-y-2">
+          <Shield className="w-7 h-7 text-slate-600 mx-auto" />
+          <h3 className="font-display text-lg font-bold text-slate-300">
+            Selecciona una Comisión
+          </h3>
+          <p className="text-xs text-slate-500">
+            Haz clic en una comisión del listado o del mapa para ver sus efectivos, seriales de armamento, llamar al jefe y recibir inteligencia de bandas y fuerzas amigas en la zona.
+          </p>
+        </div>
       </div>
     );
   }
@@ -159,6 +206,7 @@ export const CommissionDetailDrawer: React.FC<CommissionDetailDrawerProps> = ({
 
   return (
     <aside className="h-full bg-[#111822] border-l border-slate-800 flex flex-col overflow-hidden">
+      {guardShiftCard}
       {/* Commission Summary Header */}
       <div className="p-4 border-b border-slate-800 space-y-3 shrink-0">
         <div className="flex items-start justify-between gap-2">

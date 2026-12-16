@@ -8,6 +8,7 @@ import {
   ClipboardCheck,
   Crosshair,
   Edit3,
+  FileSpreadsheet,
   FileText,
   Filter,
   Gauge,
@@ -49,9 +50,11 @@ import {
   OSC_CATEGORIES,
   OSC_CATEGORY_MAP,
   formatOscDisplayBadge,
+  formatUnitCommander,
   getOscAgencyMeta,
   isBuiltInOscAgency,
   resolveZoneUnitOsc,
+  supportsDetaineeCustody,
   type OscAgencyMeta,
 } from '../data/oscCatalog';
 import { formatCoords, sanitizePhoneForTel } from '../lib/geo';
@@ -94,6 +97,7 @@ interface ZoneUnitsViewProps {
   onEditZoneUnit: (unit: ZoneUnit) => void;
   onChangeUnitStatus: (unit: ZoneUnit, nextStatus: ZoneUnitStatus) => void;
   onDeleteZoneUnit: (unit: ZoneUnit) => void;
+  onOpenExcelImport?: () => void;
   onOpenSitrep?: () => void;
   fleetVehicles?: FleetVehicle[];
   canOperateFleet?: boolean;
@@ -167,6 +171,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
   onEditZoneUnit,
   onChangeUnitStatus,
   onDeleteZoneUnit,
+  onOpenExcelImport,
   onOpenSitrep,
   fleetVehicles = [],
   canOperateFleet = false,
@@ -569,40 +574,57 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
           </div>
 
           {/* Per-Unit Operational Metrics Strip */}
-          <div className="grid grid-cols-3 gap-1.5 pt-1">
-            <div className="rounded bg-[#090F17] border border-slate-800/90 px-2 py-1.5 text-center">
-              <div className="text-[9px] uppercase text-slate-400">Efectivos</div>
+          <div className="grid grid-cols-4 gap-1.5 pt-1">
+            <div className="rounded bg-[#090F17] border border-slate-800/90 px-1.5 py-1.5 text-center">
+              <div className="text-[9px] uppercase text-slate-400">Fuerza</div>
               <div className="font-mono-tabular text-xs font-bold text-emerald-300">
                 {unit.efectivosGuardia}
               </div>
             </div>
-            <div className="rounded bg-[#090F17] border border-slate-800/90 px-2 py-1.5 text-center">
+            <div className="rounded bg-[#090F17] border border-slate-800/90 px-1.5 py-1.5 text-center">
               <div className="text-[9px] uppercase text-slate-400">Patrullas</div>
               <div className="font-mono-tabular text-xs font-bold text-sky-300">
                 {patrullas}
               </div>
             </div>
-            <div className="rounded bg-[#090F17] border border-slate-800/90 px-2 py-1.5 text-center">
+            <div className="rounded bg-[#090F17] border border-slate-800/90 px-1.5 py-1.5 text-center">
               <div className="text-[9px] uppercase text-slate-400">Motos</div>
               <div className="font-mono-tabular text-xs font-bold text-amber-300">
                 {motos}
               </div>
             </div>
+            <div className="rounded bg-[#090F17] border border-slate-800/90 px-1.5 py-1.5 text-center">
+              <div className="text-[9px] uppercase text-slate-400">Ambul.</div>
+              <div className="font-mono-tabular text-xs font-bold text-rose-300">
+                {unit.ambulanciasActivas ?? 0}
+              </div>
+            </div>
           </div>
+
+          {supportsDetaineeCustody(unit.organismo, unit.organismoCategoria) &&
+            ((unit.detenidosResguardo ?? 0) > 0 || (unit.detenidosCapacidad ?? 0) > 0) && (
+              <div className="rounded bg-orange-950/45 border border-orange-500/35 px-2.5 py-1 flex items-center justify-between text-[11px]">
+                <span className="text-orange-200 font-semibold">Detenidos en Resguardo</span>
+                <span className="font-mono-tabular font-bold text-orange-100">
+                  {unit.detenidosResguardo ?? 0}
+                  {(unit.detenidosCapacidad ?? 0) > 0 ? ` / ${unit.detenidosCapacidad} cap.` : ''}
+                </span>
+              </div>
+            )}
 
           {/* Location, Commander & Radio */}
           <div className="text-[11px] text-slate-300 space-y-0.5 pt-1">
-            <div className="flex items-start gap-1.5">
+            <div className="rounded bg-[#090F17] border border-amber-500/25 px-2 py-1 text-slate-300 truncate">
+              <span className="text-[10px] uppercase font-bold text-amber-400 mr-1.5">Cmdte:</span>
+              <span className="text-white font-semibold">{formatUnitCommander(unit)}</span>
+            </div>
+            <div className="flex items-start gap-1.5 pt-0.5">
               <MapPin className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
               <span>
-                <strong className="text-slate-200">{unit.municipio}</strong> — {unit.sector}
+                <strong className="text-slate-200">{unit.municipio}</strong>
+                {unit.parroquia ? ` (Pq. ${unit.parroquia})` : ''} — {unit.sector}
               </span>
             </div>
-            {unit.comandante && (
-              <div className="text-slate-400 truncate">
-                Jefe / Comandante: <span className="text-slate-200">{unit.comandante}</span>
-              </div>
-            )}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-400">
               {unit.frecuenciaRadio && (
                 <span className="inline-flex items-center gap-1 font-mono-tabular text-slate-300">
@@ -761,6 +783,17 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
             )}
             {canOperate && (
               <>
+                {onOpenExcelImport && (
+                  <button
+                    type="button"
+                    onClick={onOpenExcelImport}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-950/90 hover:bg-emerald-900 border border-emerald-500/55 text-emerald-100 text-xs font-bold cursor-pointer transition-colors"
+                    title="Descargar plantilla oficial o importar unidades desde Excel"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300" />
+                    Importar Excel
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowCustomOscForm((v) => !v)}

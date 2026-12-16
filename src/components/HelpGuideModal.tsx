@@ -6,10 +6,15 @@ import {
   BellRing,
   Building2,
   Car,
+  CheckCircle2,
   ClipboardCheck,
+  Clock,
   Compass,
+  Download,
+  FileSpreadsheet,
   Flame,
   HelpCircle,
+  Loader2,
   Lock,
   Map as MapIcon,
   Megaphone,
@@ -20,6 +25,7 @@ import {
   Smartphone,
   Star,
   Sun,
+  UserCheck,
   X,
 } from 'lucide-react';
 
@@ -52,6 +58,8 @@ interface HelpSection {
 interface HelpGuideModalProps {
   isCommandAdmin: boolean;
   isRestrictedOperator?: boolean;
+  generatedBy?: string;
+  userRoleLabel?: string;
   onClose: () => void;
   onNavigateTab: (tab: HelpNavTab) => void;
 }
@@ -127,6 +135,60 @@ const HELP_SECTIONS: HelpSection[] = [
     ],
     tip: 'El Administrador y Supervisores gestionan la Sala Situacional, el Visto Bueno, la auditoría de datos y el parte SITREP 24h.',
     keywords: ['doctrina', 'sala situacional', 'mando', 'supervisor', 'operador', 'gps', 'sede fija', 'ingreso directo', '911', 'siipol'],
+  },
+  {
+    id: 'acceso_institucional',
+    title: 'Acceso Institucional, Registro con CAPTCHA y Autorización',
+    shortTitle: 'Acceso y Seguridad',
+    summary:
+      'Ingreso seguro con correo institucional como usuario, contraseña independiente, reto anti-automatización CAPTCHA, selección de Organismo OSC y alerta automática de autorización al Mando.',
+    icon: UserCheck,
+    accentClass: 'text-cyan-400 bg-cyan-950/60 border-cyan-500/40',
+    steps: [
+      'En el inicio de sesión o registro, introduce tu correo electrónico institucional como usuario y crea tu contraseña independiente.',
+      'Selecciona el Organismo de Seguridad Ciudadana (OSC) al que perteneces y completa la verificación CAPTCHA en pantalla.',
+      'Al solicitar acceso por primera vez, se emite automáticamente una alerta hacia el Administrador o Supervisor (botón Usuarios y campana de alertas) para validar tu identidad y habilitar tu nivel de acceso.',
+      'Los 4 niveles de usuario son: Administrador Principal, Supervisor (Sala Situacional), Operador OSC (Campo) y Solo Consulta.',
+    ],
+    tip: 'El Manual PDF descargable incluye la matriz completa de permisos para exponer los 4 niveles de usuario en reuniones de capacitación.',
+    keywords: ['acceso', 'login', 'correo', 'clave', 'contraseña', 'captcha', 'autorizacion', 'usuarios', 'roles', 'niveles'],
+  },
+  {
+    id: 'cadena_mando_excel',
+    title: 'Cadena de Mando, Cuadrantes de Paz e Importación desde Excel',
+    shortTitle: 'Cadena de Mando y Excel',
+    summary:
+      'Control nominal de comandantes/jefes de cada sede, CCP, Destacamento, ADI y PAC, conteo de detenidos en resguardo, capa de Cuadrantes de Paz con teléfono oficial y carga masiva en Excel.',
+    icon: FileSpreadsheet,
+    accentClass: 'text-emerald-400 bg-emerald-950/60 border-emerald-500/40',
+    navTab: 'mapa',
+    navLabel: 'Abrir Mapa y Directorio',
+    steps: [
+      'Haz clic en cualquier sede o comando en el mapa para abrir la ficha táctica en el panel derecho con el Comandante (grado y nombre), enlace directo, pie de fuerza, parque automotor y detenidos en resguardo.',
+      'Usa la pestaña "Cadena de Mando" en la barra izquierda para filtrar por organismo o municipio y editar en segundos cuando ocurra un relevo de comandante.',
+      'Activa el interruptor "Cuadrantes de Paz" en la barra izquierda y busca por sector o número (ej. P-01, P-04, C-01) en el buscador del mapa para identificar unidad, comandante y teléfono oficial del cuadrante.',
+      'Importa o exporta el inventario oficial en Excel respetando las 15 columnas estándar (organismo, codigoUnidad, nombreUnidad, ejeTerritorial, municipio, parroquia, lat, lng, comandanteNombre, pieFuerza, patrullas, motos, ambulancias, telefono, estatus).',
+    ],
+    tip: 'Al importar un archivo Excel, la plataforma actualiza automáticamente las unidades existentes usando codigoUnidad sin generar duplicados.',
+    keywords: ['cadena de mando', 'comandante', 'jefe', 'directorio', 'relevo', 'detenidos', 'cuadrantes de paz', 'excel', 'importar', 'plantilla', 'ccp', 'adi'],
+  },
+  {
+    id: 'control_guardia',
+    title: 'Control de Guardia en Sala Situacional (Relevo y Cierre de Turno)',
+    shortTitle: 'Control de Guardia',
+    summary:
+      'Entrega y recepción formal de turno en Sala Situacional (08:00 - 08:00) con indicador permanente en barra superior y consolidado automático de novedades del turno saliente.',
+    icon: Clock,
+    accentClass: 'text-amber-400 bg-amber-950/60 border-amber-500/40',
+    navTab: 'mapa',
+    navLabel: 'Ir a Sala Situacional',
+    steps: [
+      'Consulta en la barra superior el indicador discreto de Guardia vigente (horario 08:00 - 08:00 y Oficial de Guardia en turno).',
+      'Al finalizar el turno, pulsa "Relevo de Guardia / Cierre de Turno" en el panel derecho del Supervisor (o haz clic sobre el indicador de guardia en la barra superior).',
+      'Revisa el resumen automático consolidado (novedades, comisiones activas, pie de fuerza, flota y detenidos en resguardo), registra el nombre del oficial entrante y consigna las novedades pendientes.',
+      'Confirma el relevo para asentar el acta en el Libro Digital de Guardia y actualizar de inmediato al Oficial en Turno.',
+    ],
+    keywords: ['guardia', 'relevo', 'turno', 'cierre', 'entrega', 'recepcion', 'oficial', '08:00', 'libro'],
   },
   {
     id: 'hidrometeo',
@@ -426,11 +488,39 @@ const HELP_SECTIONS: HelpSection[] = [
 export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
   isCommandAdmin,
   isRestrictedOperator = false,
+  generatedBy,
+  userRoleLabel,
   onClose,
   onNavigateTab,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSectionId, setSelectedSectionId] = useState<string>('all');
+  const [pdfGenerating, setPdfGenerating] = useState(false);
+  const [pdfFeedback, setPdfFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const handleDownloadPdfManual = async () => {
+    if (pdfGenerating) return;
+    setPdfGenerating(true);
+    setPdfFeedback(null);
+    try {
+      const { generateUserManualPdf } = await import('../lib/userManualPdf');
+      const fileName = await generateUserManualPdf({
+        generatedBy,
+        userRoleLabel,
+      });
+      setPdfFeedback({
+        type: 'ok',
+        text: `Manual descargado: ${fileName} (cubre los 4 niveles de usuario y todos los módulos).`,
+      });
+    } catch {
+      setPdfFeedback({
+        type: 'err',
+        text: 'No se pudo generar el PDF en este momento. Intenta nuevamente.',
+      });
+    } finally {
+      setPdfGenerating(false);
+    }
+  };
 
   const availableSections = useMemo(
     () =>
@@ -512,8 +602,8 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="px-4 sm:px-6 py-4 bg-[#121B27] border-b border-slate-800 flex items-start justify-between gap-3 shrink-0">
-          <div className="flex items-start gap-3 min-w-0">
+        <div className="px-4 sm:px-6 py-4 bg-[#121B27] border-b border-slate-800 flex flex-wrap items-start justify-between gap-3 shrink-0">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
             <div className="w-10 h-10 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 flex items-center justify-center shrink-0">
               <HelpCircle className="w-5 h-5" />
             </div>
@@ -522,22 +612,67 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
                 id="help-guide-title"
                 className="font-display text-lg sm:text-xl font-bold text-white leading-tight"
               >
-                Ayuda y Guía de Uso — SSC Estado Falcón
+                Manual de Usuario y Guía Operativa — SSC Estado Falcón
               </h2>
               <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-                Manual práctico de la Secretaría de Seguridad Ciudadana del Estado Falcón (Polifalcón · Cuadrantes de Paz · OSC).
+                Especificación completa para todos los niveles de acceso (Administrador · Supervisor · Operador OSC · Solo Consulta).
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-            aria-label="Cerrar guía de ayuda"
-          >
-            <X className="w-5 h-5" />
-          </button>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleDownloadPdfManual}
+              disabled={pdfGenerating}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:bg-sky-800/70 text-white text-xs sm:text-sm font-semibold border border-sky-400/50 shadow-sm transition-colors cursor-pointer disabled:cursor-wait"
+              title="Generar y descargar el Manual de Usuario institucional en formato PDF para todos los niveles"
+            >
+              {pdfGenerating ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              ) : (
+                <Download className="w-4 h-4 shrink-0" />
+              )}
+              <span>{pdfGenerating ? 'Generando PDF...' : 'Descargar Manual PDF'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+              aria-label="Cerrar guía de ayuda"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
+
+        {pdfFeedback && (
+          <div
+            className={`px-4 sm:px-6 py-2 text-xs flex items-center justify-between gap-2 border-b shrink-0 ${
+              pdfFeedback.type === 'ok'
+                ? 'bg-emerald-950/60 border-emerald-700/50 text-emerald-200'
+                : 'bg-red-950/60 border-red-700/50 text-red-200'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              {pdfFeedback.type === 'ok' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+              )}
+              <span className="truncate">{pdfFeedback.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPdfFeedback(null)}
+              className="text-slate-400 hover:text-white cursor-pointer shrink-0"
+              aria-label="Cerrar aviso"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Search & Mobile Topic Picker */}
         <div className="px-4 sm:px-6 py-3 bg-[#101823] border-b border-slate-800/90 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">

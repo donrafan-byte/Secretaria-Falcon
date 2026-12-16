@@ -221,6 +221,9 @@ import {
   ZoneUnitFormModal,
   type ZoneUnitFormValues,
 } from './components/ZoneUnitFormModal';
+import { ZoneUnitsExcelImportModal } from './components/ZoneUnitsExcelImportModal';
+import { CommandDirectorySidebarPanel } from './components/CommandDirectorySidebarPanel';
+import { QuickShiftHandoverModal } from './components/QuickShiftHandoverModal';
 import {
   VerificationView,
   type VerificationLogFormPayload,
@@ -596,6 +599,9 @@ export default function App() {
     seq: number;
   } | null>(null);
   const [liveClockMs, setLiveClockMs] = useState<number>(() => Date.now());
+  const [leftRailTab, setLeftRailTab] = useState<'comisiones' | 'directorio'>('comisiones');
+  const [excelImportModalOpen, setExcelImportModalOpen] = useState(false);
+  const [quickShiftHandoverOpen, setQuickShiftHandoverOpen] = useState(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -6487,6 +6493,36 @@ export default function App() {
             </span>
           </div>
 
+          {/* Discreet Guard Shift Officer Indicator (Supervisor / Admin) */}
+          {canViewOperationalOverview && (() => {
+            const latestShift = shiftHandovers[0] ?? null;
+            const guardSchedule =
+              latestShift?.turno === 'diurno'
+                ? '07:00 - 19:00'
+                : latestShift?.turno === 'nocturno'
+                  ? '19:00 - 07:00'
+                  : '08:00 - 08:00';
+            const guardOfficer =
+              latestShift?.oficialEntrante?.trim() || myOfficerDisplayLabel;
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  if (canEditCatalogs) setQuickShiftHandoverOpen(true);
+                }}
+                className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#131D2B] hover:bg-[#1B2A3E] border border-amber-500/35 text-[11px] text-slate-200 transition-colors cursor-pointer max-w-[260px]"
+                title={`Oficial de Guardia en Turno (${guardSchedule}): ${guardOfficer}. Clic para Relevo / Cierre de Turno.`}
+              >
+                <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="font-mono text-[10px] text-amber-300 font-semibold shrink-0">
+                  Guardia: {guardSchedule}
+                </span>
+                <span className="text-slate-600" aria-hidden="true">·</span>
+                <span className="truncate font-medium text-slate-100">{guardOfficer}</span>
+              </button>
+            );
+          })()}
+
           <NotificationBellMenu
             permission={pushPermission}
             prefs={pushPrefs}
@@ -6531,6 +6567,16 @@ export default function App() {
               <span>SITREP 24h</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setHelpModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#16202E] hover:bg-[#1E2C3E] border border-sky-500/40 text-xs font-semibold text-sky-200 transition-colors cursor-pointer shadow-sm"
+            title="Abrir Manual de Usuario y descargar guía institucional en PDF (Todos los Niveles)"
+          >
+            <HelpCircle className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <span className="hidden lg:inline">Manual PDF</span>
+          </button>
 
           <button
             type="button"
@@ -6948,6 +6994,31 @@ export default function App() {
                         <span>Verificación</span>
                       </button>
                     </div>
+
+                    {/* Cuadrantes de Paz Layer Toggle in Left Sidebar (Operador) */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLayers((prev) => ({ ...prev, cuadrantesPaz: !prev.cuadrantesPaz }))
+                      }
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer ${
+                        layers.cuadrantesPaz
+                          ? 'bg-teal-950/80 border-teal-500/70 text-teal-100'
+                          : 'bg-[#0B1117] border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Shield className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                        <span>Capa Cuadrantes de Paz ({effectiveCuadrantes.length})</span>
+                      </span>
+                      <span
+                        className={`w-8 h-4 rounded-full p-0.5 transition-colors flex items-center ${
+                          layers.cuadrantesPaz ? 'bg-teal-500 justify-end' : 'bg-slate-700 justify-start'
+                        }`}
+                      >
+                        <span className="w-3 h-3 rounded-full bg-white shadow" />
+                      </span>
+                    </button>
                   </div>
 
                   {/* Operator's Own Recent Patrol & Drone Reports */}
@@ -7038,6 +7109,66 @@ export default function App() {
               ) : (
                 <>
               <div className="p-3.5 border-b border-slate-800 space-y-2.5 shrink-0">
+                {/* Left Sidebar Mode Switcher for Supervisor/Admin: Comisiones vs Cadena de Mando */}
+                {canViewOperationalOverview && (
+                  <div className="grid grid-cols-2 gap-1 bg-[#0B1117] border border-slate-800 rounded-md p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setLeftRailTab('comisiones')}
+                      className={`py-1.5 px-2 rounded text-[11px] font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+                        leftRailTab === 'comisiones'
+                          ? 'bg-[#1B2B3F] text-white border border-cyan-500/45'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <Radio className="w-3 h-3 text-cyan-400 shrink-0" />
+                      <span>Comisiones ({commissions.filter((c) => c.estado !== 'finalizada').length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLeftRailTab('directorio')}
+                      className={`py-1.5 px-2 rounded text-[11px] font-bold transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+                        leftRailTab === 'directorio'
+                          ? 'bg-amber-950/90 text-amber-100 border border-amber-500/55'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <Shield className="w-3 h-3 text-amber-400 shrink-0" />
+                      <span>Cadena de Mando</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Dedicated Cuadrantes de Paz Map Layer Switch */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLayers((prev) => ({ ...prev, cuadrantesPaz: !prev.cuadrantesPaz }))
+                  }
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer ${
+                    layers.cuadrantesPaz
+                      ? 'bg-teal-950/80 border-teal-500/70 text-teal-100'
+                      : 'bg-[#0B1117] border-slate-800 text-slate-300 hover:border-slate-700'
+                  }`}
+                  title="Activar o desactivar la capa georreferenciada de Cuadrantes de Paz en el mapa"
+                >
+                  <span className="inline-flex items-center gap-1.5 truncate">
+                    <Shield className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                    <span className="truncate">
+                      Cuadrantes de Paz ({effectiveCuadrantes.length})
+                    </span>
+                  </span>
+                  <span
+                    className={`w-8 h-4 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
+                      layers.cuadrantesPaz ? 'bg-teal-500 justify-end' : 'bg-slate-700 justify-start'
+                    }`}
+                  >
+                    <span className="w-3 h-3 rounded-full bg-white shadow" />
+                  </span>
+                </button>
+
+                {(!canViewOperationalOverview || leftRailTab === 'comisiones') && (
+                  <>
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h2 className="font-display text-lg font-bold text-white leading-none">
@@ -7340,9 +7471,51 @@ export default function App() {
                     </button>
                   ))}
                 </div>
+                  </>
+                )}
               </div>
 
-              {/* Scrollable Commission Rows */}
+              {canViewOperationalOverview && leftRailTab === 'directorio' ? (
+                <CommandDirectorySidebarPanel
+                  zoneUnits={effectiveZoneUnits}
+                  canManageUnits={canManageInfrastructure}
+                  onLocateUnit={(unit) => {
+                    setLayers((prev) => ({ ...prev, zoneUnits: true }));
+                    setActiveTab('mapa');
+                    setMobileMapPane('mapa');
+                    focusOnCoords(unit.lat, unit.lng, 15);
+                  }}
+                  onEditUnit={(unit) => {
+                    if (!canManageInfrastructure) return;
+                    setZoneUnitModal({
+                      open: true,
+                      editing: unit,
+                      defaultDestacamento: unit.destacamento,
+                      defaultNivel: unit.nivel,
+                      defaultCompania: unit.compania,
+                      defaultOrganismo: unit.organismo,
+                      defaultAdiDetalle: unit.adiDetalle,
+                      defaultCoords: { lat: unit.lat, lng: unit.lng },
+                    });
+                  }}
+                  onCreateUnit={() => {
+                    if (!canManageInfrastructure) return;
+                    setZoneUnitModal({
+                      open: true,
+                      editing: null,
+                      defaultDestacamento:
+                        selectedDestacamento === 'ALL' ? 'REG-CENTRAL' : selectedDestacamento,
+                      defaultNivel: 'destacamento',
+                      defaultCompania: undefined,
+                      defaultOrganismo: 'POLIFALCON',
+                      defaultAdiDetalle: undefined,
+                      defaultCoords: null,
+                    });
+                  }}
+                  onOpenExcelImport={() => setExcelImportModalOpen(true)}
+                />
+              ) : (
+              /* Scrollable Commission Rows */
               <div className="flex-1 overflow-y-auto divide-y divide-slate-800/70">
                 {dataLoading ? (
                   <div className="p-4 space-y-3">
@@ -7515,6 +7688,7 @@ export default function App() {
                   })
                 )}
               </div>
+              )}
                 </>
               )}
 
@@ -7984,6 +8158,23 @@ export default function App() {
                     selectedCommission ? canUserFinalizeCommission(selectedCommission) : false
                   }
                   canGiveVistoBueno={canEditCatalogs}
+                  canManageGuardShift={canEditCatalogs}
+                  currentGuardSchedule={
+                    shiftHandovers[0]?.turno === 'diurno'
+                      ? '07:00 - 19:00'
+                      : shiftHandovers[0]?.turno === 'nocturno'
+                        ? '19:00 - 07:00'
+                        : '08:00 - 08:00'
+                  }
+                  currentGuardOfficer={
+                    shiftHandovers[0]?.oficialEntrante?.trim() || myOfficerDisplayLabel
+                  }
+                  openIncidentsCount={incidents.filter((i) => i.estado !== 'cerrada').length}
+                  totalDetaineesCount={effectiveZoneUnits.reduce(
+                    (acc, u) => acc + (u.detenidosResguardo ?? 0),
+                    0
+                  )}
+                  onOpenShiftHandover={() => setQuickShiftHandoverOpen(true)}
                   inactivityInfo={
                     selectedCommission ? (inactivityMap.get(selectedCommission.id) ?? null) : null
                   }
@@ -8178,6 +8369,9 @@ export default function App() {
                 }}
                 onChangeUnitStatus={handleChangeZoneUnitStatus}
                 onDeleteZoneUnit={handleRequestDeleteZoneUnit}
+                onOpenExcelImport={
+                  canManageInfrastructure ? () => setExcelImportModalOpen(true) : undefined
+                }
                 onOpenSitrep={
                   canViewOperationalOverview ? () => setSitrepModalOpen(true) : undefined
                 }
@@ -8811,7 +9005,7 @@ export default function App() {
                     className="min-h-[46px] px-3 py-2 rounded-xl bg-[#0B1117] border border-slate-800 text-slate-200 text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.97] transition-transform cursor-pointer"
                   >
                     <HelpCircle className="w-4 h-4 text-sky-400 shrink-0" />
-                    <span className="truncate">Ayuda / Manual</span>
+                    <span className="truncate">Manual / PDF</span>
                   </button>
                 </div>
               </div>
@@ -8869,6 +9063,7 @@ export default function App() {
           onRegisterCustomOsc={handleRegisterCustomOsc}
           canEditCatalogs={canEditCatalogs}
           isCommandAdmin={isCommandAdmin}
+          hideGpsButton={canViewOperationalOverview}
           canDelete={Boolean(
             zoneUnitModal.editing &&
               !zoneUnitModal.editing.id.startsWith('cz23_ref_') &&
@@ -8893,6 +9088,58 @@ export default function App() {
           onStartRelocateOnMap={handleStartRelocateZoneUnit}
           onRequestDelete={handleRequestDeleteZoneUnit}
           onSubmit={handleSaveZoneUnit}
+        />
+      )}
+
+      {/* Excel Batch Import & Official Template Modal for ZoneUnits */}
+      {canManageInfrastructure && excelImportModalOpen && (
+        <ZoneUnitsExcelImportModal
+          open={excelImportModalOpen}
+          existingUnits={effectiveZoneUnits}
+          onClose={() => setExcelImportModalOpen(false)}
+          onImportUnits={async (rows) => {
+            let created = 0;
+            let updated = 0;
+            let failed = 0;
+            const byCode = new Map(
+              zoneUnits.map((u) => [u.codigo.trim().toUpperCase(), u])
+            );
+            for (const row of rows) {
+              const existing = byCode.get(row.codigo.trim().toUpperCase());
+              try {
+                await handleSaveZoneUnit(row, existing?.id);
+                if (existing) {
+                  updated += 1;
+                } else {
+                  created += 1;
+                }
+              } catch (err) {
+                console.warn(`Error importando unidad ${row.codigo}:`, err);
+                failed += 1;
+              }
+            }
+            if (created + updated > 0) {
+              showNotice(
+                `Importación Excel completada: ${created} creadas, ${updated} actualizadas${failed > 0 ? `, ${failed} fallidas` : ''}.`
+              );
+            }
+            return { created, updated, failed };
+          }}
+        />
+      )}
+
+      {/* Quick Guard Shift Handover / Cierre de Turno Modal (Supervisor / Admin) */}
+      {canEditCatalogs && quickShiftHandoverOpen && (
+        <QuickShiftHandoverModal
+          open={quickShiftHandoverOpen}
+          outgoingOfficerName={myOfficerDisplayLabel}
+          outgoingOfficerCedula={myOfficerProfile?.cedula ?? ''}
+          commissions={commissions}
+          incidents={incidents}
+          zoneUnits={effectiveZoneUnits}
+          recentHandovers={shiftHandovers}
+          onClose={() => setQuickShiftHandoverOpen(false)}
+          onSubmit={handleCreateShiftHandover}
         />
       )}
 
@@ -9169,6 +9416,16 @@ export default function App() {
         <HelpGuideModal
           isCommandAdmin={isCommandAdmin}
           isRestrictedOperator={isStrictOperator}
+          generatedBy={myOfficerDisplayLabel}
+          userRoleLabel={
+            isCommandAdmin
+              ? 'Administrador Principal / Mando Superior'
+              : canEditCatalogs
+                ? 'Supervisor / Sala Situacional'
+                : isStrictOperator
+                  ? 'Operador OSC (Campo)'
+                  : 'Solo Consulta'
+          }
           onClose={() => setHelpModalOpen(false)}
           onNavigateTab={(tab) => {
             if (

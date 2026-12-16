@@ -1,4 +1,4 @@
-import type { OperationMode } from '../types/operations';
+import type { OperationMode, ZoneUnit } from '../types/operations';
 
 export type CuadranteType = 'rural' | 'urbano' | 'vial' | 'lacustre';
 
@@ -602,4 +602,85 @@ export function findNearestCuadrante(
     }
   }
   return { cuadrante: best, distanceKm: bestDist };
+}
+
+/**
+ * Formats a concise tactical display code for a Cuadrante de Paz (e.g. P-01, C-01, V-01, M-01)
+ * while preserving the original full code.
+ */
+export function getCuadranteShortCode(cuadrante: Pick<CuadrantePaz, 'codigo' | 'tipo'>): string {
+  const code = cuadrante.codigo.trim().toUpperCase();
+  if (/^[PCVMR]-\d+/.test(code)) return code;
+  const numMatch = code.match(/(\d{1,3})$/);
+  const num = numMatch ? numMatch[1].padStart(2, '0') : '01';
+  if (cuadrante.tipo === 'vial') return `V-${num}`;
+  if (cuadrante.tipo === 'lacustre') return `M-${num}`;
+  if (cuadrante.tipo === 'rural') return `R-${num}`;
+  return `P-${num}`;
+}
+
+function normalizeAgencyHint(text: string): string {
+  const up = text
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (up.includes('POLICARIRUBANA')) return 'POLICARIRUBANA';
+  if (up.includes('POLIMIRANDA')) return 'POLIMIRANDA';
+  if (up.includes('POLIFALCON') || up.includes('CPEF')) return 'POLIFALCON';
+  if (up.includes('PNB') || up.includes('CPNB')) return 'PNB';
+  if (up.includes('GNB') || up.includes('GUARDIA NACIONAL') || up.includes('D-13') || up.includes('CZ-13')) return 'GNB';
+  if (up.includes('CONAS') || up.includes('GAES')) return 'CONAS';
+  if (up.includes('CICPC')) return 'CICPC';
+  if (up.includes('ZODI')) return 'ZODI';
+  if (up.includes('ADI')) return 'ADI';
+  if (up.includes('BOMBERO')) return 'BOMBEROS';
+  if (up.includes('PROTECCION CIVIL') || up.includes('PC ')) return 'PROTECCION_CIVIL';
+  return '';
+}
+
+/**
+ * Resolves the responsible base command / CCP / Destacamento for a given Cuadrante de Paz
+ * by prioritizing matching organism + municipality, then municipality, then closest unit.
+ */
+export function findResponsibleUnitForCuadrante(
+  cuadrante: Pick<CuadrantePaz, 'municipio' | 'organismo' | 'lat' | 'lng'>,
+  zoneUnits: ZoneUnit[]
+): ZoneUnit | null {
+  if (!zoneUnits || zoneUnits.length === 0) return null;
+
+  const targetOrg = normalizeAgencyHint(cuadrante.organismo);
+  const targetMun = cuadrante.municipio
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  let bestUnit: ZoneUnit | null = null;
+  let bestScore = -Infinity;
+
+  for (const unit of zoneUnits) {
+    if (unit.estadoOperativo === 'inactivo') continue;
+    const unitOrg = normalizeAgencyHint(`${unit.organismo ?? ''} ${unit.codigo} ${unit.nombre}`);
+    const unitMun = unit.municipio
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+
+    const dist = quickDistKm({ lat: cuadrante.lat, lng: cuadrante.lng }, { lat: unit.lat, lng: unit.lng });
+
+    let score = 0;
+    if (targetOrg && unitOrg === targetOrg) score += 120;
+    if (targetMun && unitMun === targetMun) score += 80;
+    if (unit.nivel === 'destacamento' || unit.nivel === 'compania') score += 15;
+    if ((unit.comandante ?? '').trim().length > 0) score += 10;
+    score -= Math.min(dist, 120) * 1.2;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestUnit = unit;
+    }
+  }
+
+  return bestUnit;
 }

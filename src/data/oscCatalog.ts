@@ -3,6 +3,7 @@ import type { OscCategoryId, ZoneUnit } from '../types/operations';
 export type BuiltInOscAgencyId =
   | 'SSC_FALCON'
   | 'ZODI'
+  | 'ADI'
   | 'GNB'
   | 'CONAS'
   | 'POLIFALCON'
@@ -52,7 +53,7 @@ export const OSC_CATEGORIES: OscCategoryMeta[] = [
     id: 'militar_defensa',
     label: 'Articulación Militar / Defensa Integral',
     shortLabel: 'Militar / Defensa',
-    description: 'Fusión cívico-militar-policial: ZODI Falcón, GNB y CONAS',
+    description: 'Fusión cívico-militar-policial: ZODI Falcón, ADI, GNB y CONAS',
     accentClass: 'text-lime-300',
     activeTabClass: 'bg-[#2F4423] border-lime-400/80 text-lime-50',
     dotClass: 'bg-lime-500',
@@ -123,6 +124,18 @@ export const BUILT_IN_OSC_AGENCIES: OscAgencyMeta[] = [
     dotClass: 'bg-lime-500',
     hexColor: '#65A30D',
     roleSummary: 'Comando conjunto de Defensa Integral y articulación cívico-militar-policial estadal.',
+  },
+  {
+    id: 'ADI',
+    shortLabel: 'ADI',
+    fullName: 'ADI Falcón (Área de Defensa Integral — ZODI 12)',
+    category: 'militar_defensa',
+    badgeClass: 'bg-[#283B22] text-lime-100 border border-lime-400/75',
+    markerClass: 'bg-[#283B22] border-lime-300 text-lime-50',
+    borderClass: 'border-lime-400/60',
+    dotClass: 'bg-lime-400',
+    hexColor: '#84CC16',
+    roleSummary: 'Áreas de Defensa Integral subordinadas a la ZODI Nro. 12 Falcón (ej. ADI-121, ADI-122).',
   },
   {
     id: 'GNB',
@@ -302,6 +315,11 @@ const AGENCY_ALIASES: Record<string, BuiltInOscAgencyId> = {
   'PROTECCIÓN CIVIL': 'PROTECCION_CIVIL',
   PC: 'PROTECCION_CIVIL',
   ZOEDAN: 'PROTECCION_CIVIL',
+  ADI: 'ADI',
+  'ADI-121': 'ADI',
+  'ADI-122': 'ADI',
+  'ADI-123': 'ADI',
+  'ADI-124': 'ADI',
 };
 
 const CUSTOM_OSC_STORAGE_KEY = 'ssc_falcon_custom_osc_v1';
@@ -390,6 +408,7 @@ export function resolveZoneUnitOsc(unit: Pick<ZoneUnit, 'organismo' | 'organismo
   }
   const haystack = `${unit.codigo} ${unit.nombre}`.toUpperCase();
   if (haystack.includes('ZODI')) return BUILT_IN_MAP.get('ZODI')!;
+  if (/\bADI\b|ADI-\d/.test(haystack)) return BUILT_IN_MAP.get('ADI')!;
   if (haystack.includes('CONAS') || haystack.includes('GAES')) return BUILT_IN_MAP.get('CONAS')!;
   if (haystack.includes('GNB') || haystack.includes('CZ-13')) return BUILT_IN_MAP.get('GNB')!;
   if (haystack.includes('PNB') || haystack.includes('CPNB')) return BUILT_IN_MAP.get('PNB')!;
@@ -403,6 +422,33 @@ export function resolveZoneUnitOsc(unit: Pick<ZoneUnit, 'organismo' | 'organismo
     return BUILT_IN_MAP.get('PROTECCION_CIVIL')!;
   }
   return BUILT_IN_MAP.get('POLIFALCON')!;
+}
+
+/**
+ * Returns true if the unit belongs to a police or military agency that holds detainees in custody.
+ */
+export function supportsDetaineeCustody(organismo?: string | null, category?: OscCategoryId): boolean {
+  const meta = getOscAgencyMeta(organismo, category ?? 'otros_osc');
+  if (meta.category === 'gestion_riesgo') return false;
+  if (meta.id === 'BOMBEROS' || meta.id === 'PROTECCION_CIVIL' || meta.id === 'SSC_FALCON') {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Formats commander grade/title + name cleanly without duplicating grade if already included.
+ */
+export function formatUnitCommander(
+  unit: Pick<ZoneUnit, 'comandanteGrado' | 'comandante'>
+): string {
+  const grado = (unit.comandanteGrado ?? '').trim();
+  const nombre = (unit.comandante ?? '').trim();
+  if (!grado && !nombre) return 'Por asignar';
+  if (!grado) return nombre;
+  if (!nombre) return grado;
+  if (nombre.toLowerCase().startsWith(grado.toLowerCase())) return nombre;
+  return `${grado} ${nombre}`;
 }
 
 /**

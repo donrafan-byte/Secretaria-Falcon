@@ -586,8 +586,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'codigo', 'nombre', 'organismo', 'organismoCategoria', 'adiDetalle',
           'nivel', 'destacamento', 'compania',
-          'municipio', 'sector', 'modalidad', 'comandante', 'telefono',
-          'frecuenciaRadio', 'efectivosGuardia', 'patrullasActivas', 'motosActivas', 'procedimientosRealizados',
+          'municipio', 'parroquia', 'sector', 'modalidad', 'comandanteGrado', 'comandante', 'telefono',
+          'frecuenciaRadio', 'efectivosGuardia', 'patrullasActivas', 'motosActivas', 'ambulanciasActivas',
+          'detenidosCapacidad', 'detenidosResguardo', 'procedimientosRealizados',
           'estadoOperativo',
           'lat', 'lng', 'notas', 'createdAt', 'updatedAt'
         ])
@@ -601,14 +602,19 @@ service cloud.firestore {
         && isValidDestacamento(data.destacamento)
         && data.compania is string && data.compania.size() <= 100
         && data.municipio is string && data.municipio.size() >= 2 && data.municipio.size() <= 80
+        && (!('parroquia' in data) || (data.parroquia is string && data.parroquia.size() <= 80))
         && data.sector is string && data.sector.size() >= 2 && data.sector.size() <= 100
         && data.modalidad in ['terrestre', 'lacustre', 'mixta']
+        && (!('comandanteGrado' in data) || (data.comandanteGrado is string && data.comandanteGrado.size() <= 40))
         && data.comandante is string && data.comandante.size() <= 100
         && data.telefono is string && (data.telefono == '' || isValidPhone(data.telefono))
         && data.frecuenciaRadio is string && data.frecuenciaRadio.size() <= 40
         && data.efectivosGuardia is int && data.efectivosGuardia >= 0 && data.efectivosGuardia <= 500
         && (!('patrullasActivas' in data) || (data.patrullasActivas is int && data.patrullasActivas >= 0 && data.patrullasActivas <= 200))
         && (!('motosActivas' in data) || (data.motosActivas is int && data.motosActivas >= 0 && data.motosActivas <= 300))
+        && (!('ambulanciasActivas' in data) || (data.ambulanciasActivas is int && data.ambulanciasActivas >= 0 && data.ambulanciasActivas <= 100))
+        && (!('detenidosCapacidad' in data) || (data.detenidosCapacidad is int && data.detenidosCapacidad >= 0 && data.detenidosCapacidad <= 2000))
+        && (!('detenidosResguardo' in data) || (data.detenidosResguardo is int && data.detenidosResguardo >= 0 && data.detenidosResguardo <= 2000))
         && (!('procedimientosRealizados' in data) || (data.procedimientosRealizados is int && data.procedimientosRealizados >= 0 && data.procedimientosRealizados <= 10000))
         && data.estadoOperativo in ['operativo', 'alerta', 'reforzado', 'inactivo']
         && isValidTrujilloCoords(data.lat, data.lng)
@@ -1560,8 +1566,9 @@ service cloud.firestore {
                 && incoming().diff(existing()).affectedKeys().hasOnly([
                   'codigo', 'nombre', 'organismo', 'organismoCategoria', 'adiDetalle',
                   'nivel', 'destacamento', 'compania',
-                  'municipio', 'sector', 'modalidad', 'comandante', 'telefono',
-                  'frecuenciaRadio', 'efectivosGuardia', 'patrullasActivas', 'motosActivas', 'procedimientosRealizados',
+                  'municipio', 'parroquia', 'sector', 'modalidad', 'comandanteGrado', 'comandante', 'telefono',
+                  'frecuenciaRadio', 'efectivosGuardia', 'patrullasActivas', 'motosActivas', 'ambulanciasActivas',
+                  'detenidosCapacidad', 'detenidosResguardo', 'procedimientosRealizados',
                   'estadoOperativo',
                   'lat', 'lng', 'notas', 'updatedAt'
                 ])

@@ -57,14 +57,19 @@ export interface ZoneUnit {
   destacamento: DestacamentoId;
   compania: string;
   municipio: string;
+  parroquia?: string;
   sector: string;
   modalidad: GangOperationMode;
+  comandanteGrado?: string;
   comandante: string;
   telefono: string;
   frecuenciaRadio: string;
   efectivosGuardia: number;
   patrullasActivas?: number;
   motosActivas?: number;
+  ambulanciasActivas?: number;
+  detenidosCapacidad?: number;
+  detenidosResguardo?: number;
   procedimientosRealizados?: number;
   estadoOperativo: ZoneUnitStatus;
   lat: number;
@@ -75,6 +80,25 @@ export interface ZoneUnit {
   fechaHoraRegistro?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
+}
+
+/** Exact column structure for official Excel spreadsheet import/export */
+export interface ZoneUnitExcelRow {
+  organismo: string;
+  codigoUnidad: string;
+  nombreUnidad: string;
+  ejeTerritorial: string;
+  municipio: string;
+  parroquia: string;
+  lat: number;
+  lng: number;
+  comandanteNombre: string;
+  pieFuerza: number;
+  patrullas: number;
+  motos: number;
+  ambulancias: number;
+  telefono: string;
+  estatus: string;
 }
 
 export type FleetVehicleType =

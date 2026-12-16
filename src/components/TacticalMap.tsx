@@ -211,7 +211,9 @@ import {
 } from './MapSearchAndRoutePanel';
 import {
   formatOscDisplayBadge,
+  formatUnitCommander,
   resolveZoneUnitOsc,
+  supportsDetaineeCustody,
 } from '../data/oscCatalog';
 import {
   AGENCY_GROUP_ORDER,
@@ -297,7 +299,9 @@ import {
   CUADRANTE_TYPE_LABELS,
   CUADRANTE_TYPE_STYLES,
   TRUJILLO_CUADRANTES_PAZ,
+  findResponsibleUnitForCuadrante,
   getCuadranteByCode,
+  getCuadranteShortCode,
   type CuadrantePaz,
 } from '../data/trujilloCuadrantes';
 import {
@@ -3937,12 +3941,28 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 })()}
 
                 {activePopup.kind === 'zone_unit' && (() => {
-                  const u = activePopup.item;
+                  const u =
+                    zoneUnits.find((item) => item.id === activePopup.item.id) ??
+                    activePopup.item;
                   const meta = getDestacamentoMeta(u.destacamento);
                   const osc = resolveZoneUnitOsc(u);
                   const oscLabel = formatOscDisplayBadge(osc.id, u.adiDetalle);
+                  const commanderDisplay = formatUnitCommander(u);
+                  const hasCustody = supportsDetaineeCustody(u.organismo, u.organismoCategoria);
+                  const detActual = u.detenidosResguardo ?? 0;
+                  const detCap = u.detenidosCapacidad ?? 0;
+                  const detPct = detCap > 0 ? Math.round((detActual / detCap) * 100) : 0;
+                  const canEditThisUnit =
+                    (isCommandAdmin ||
+                      canModerateIntelligence ||
+                      (canOperate &&
+                        (canEditZoneUnitRecord
+                          ? canEditZoneUnitRecord(u)
+                          : canManageMapEntities && u.ownerId === currentUserUid))) &&
+                    Boolean(onEditZoneUnit);
                   return (
                     <>
+                      {/* Header Badges */}
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span
                           className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border ${osc.markerClass}`}
@@ -3958,50 +3978,99 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         <span
                           className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[10px] font-bold ${meta.badgeClass}`}
                         >
-                          {meta.shortLabel} · {u.codigo}
+                          {u.codigo}
                         </span>
-                        <span className="text-[11px] font-semibold text-slate-700">
-                          {ZONE_UNIT_LEVEL_LABELS[u.nivel]}
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-200 text-slate-800">
+                          {ZONE_UNIT_STATUS_LABELS[u.estadoOperativo]}
                         </span>
                       </div>
-                      <div className="font-bold text-sm text-slate-950">{u.nombre}</div>
-                      <div className="text-[11px] text-slate-700">
-                        <span className="font-semibold">Organismo:</span> {osc.fullName}
-                        {u.adiDetalle ? ` (${u.adiDetalle})` : ''}
+
+                      <div className="font-bold text-sm text-slate-950 leading-tight">{u.nombre}</div>
+                      <div className="text-[11px] text-slate-600">
+                        {ZONE_UNIT_LEVEL_LABELS[u.nivel]} · {u.municipio}
+                        {u.parroquia ? `, Pq. ${u.parroquia}` : ''} · {u.sector}
                       </div>
-                      {u.compania && (
-                        <div className="text-[11px] text-slate-700">
-                          <span className="font-semibold">Adscripción:</span> {u.compania}
+
+                      {/* FOREGROUND: Commander & Direct Link Card */}
+                      <div className="rounded-md bg-slate-900 text-white p-2.5 space-y-1.5 border border-amber-500/50">
+                        <div className="text-[9px] uppercase tracking-wider font-bold text-amber-300">
+                          Comandante / Jefe Responsable
+                        </div>
+                        <div className="text-xs font-bold text-white leading-snug">
+                          {commanderDisplay}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-200 pt-0.5">
+                          {u.telefono ? (
+                            <a
+                              href={`tel:${sanitizePhoneForTel(u.telefono)}`}
+                              className="inline-flex items-center gap-1 font-mono !text-emerald-300 hover:!text-emerald-200 no-underline font-semibold"
+                            >
+                              <Phone className="w-3 h-3" />
+                              {u.telefono}
+                            </a>
+                          ) : (
+                            <span className="text-slate-400 text-[10px]">Tel. sin registrar</span>
+                          )}
+                          {u.frecuenciaRadio && (
+                            <span className="inline-flex items-center gap-1 font-mono text-sky-300 text-[10px]">
+                              <Radio className="w-3 h-3" />
+                              {u.frecuenciaRadio}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Operational Force & Fleet Grid */}
+                      <div className="grid grid-cols-4 gap-1 text-center">
+                        <div className="rounded bg-emerald-50 border border-emerald-200 py-1 px-1">
+                          <div className="text-[9px] font-semibold text-emerald-800 uppercase">Fuerza</div>
+                          <div className="text-xs font-bold font-mono text-emerald-950">
+                            {u.efectivosGuardia ?? 0}
+                          </div>
+                        </div>
+                        <div className="rounded bg-sky-50 border border-sky-200 py-1 px-1">
+                          <div className="text-[9px] font-semibold text-sky-800 uppercase">Patrullas</div>
+                          <div className="text-xs font-bold font-mono text-sky-950">
+                            {u.patrullasActivas ?? 0}
+                          </div>
+                        </div>
+                        <div className="rounded bg-amber-50 border border-amber-200 py-1 px-1">
+                          <div className="text-[9px] font-semibold text-amber-800 uppercase">Motos</div>
+                          <div className="text-xs font-bold font-mono text-amber-950">
+                            {u.motosActivas ?? 0}
+                          </div>
+                        </div>
+                        <div className="rounded bg-rose-50 border border-rose-200 py-1 px-1">
+                          <div className="text-[9px] font-semibold text-rose-800 uppercase">Ambul.</div>
+                          <div className="text-xs font-bold font-mono text-rose-950">
+                            {u.ambulanciasActivas ?? 0}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Detainees in Custody (Police / Military units) */}
+                      {hasCustody && (
+                        <div
+                          className={`rounded px-2 py-1.5 border text-[11px] flex items-center justify-between gap-2 ${
+                            detCap > 0 && detPct >= 85
+                              ? 'bg-red-50 border-red-300 text-red-900'
+                              : 'bg-orange-50 border-orange-200 text-orange-950'
+                          }`}
+                        >
+                          <span className="font-semibold">Detenidos en Resguardo:</span>
+                          <span className="font-mono font-bold">
+                            {detActual}
+                            {detCap > 0 ? ` / ${detCap} cap. (${detPct}%)` : ' registrados'}
+                          </span>
                         </div>
                       )}
-                      <div className="text-slate-700">
-                        <span className="font-semibold">Ubicación:</span> {u.sector} ({u.municipio})
-                      </div>
-                      <div className="text-[11px] text-slate-700">
-                        <span className="font-semibold">Comandante:</span> {u.comandante || 'Por asignar'} ·{' '}
-                        <span className="font-semibold">{u.efectivosGuardia}</span> eff. guardia
-                      </div>
-                      {(typeof u.patrullasActivas === 'number' ||
-                        typeof u.motosActivas === 'number') && (
-                        <div className="text-[11px] text-slate-700 flex flex-wrap gap-2 bg-slate-100 rounded px-2 py-1">
-                          <span>
-                            Patrullas: <strong>{u.patrullasActivas ?? 0}</strong>
-                          </span>
-                          <span>
-                            Motos: <strong>{u.motosActivas ?? 0}</strong>
-                          </span>
-                        </div>
-                      )}
-                      <div className="text-[11px] text-slate-600 flex flex-wrap gap-2">
-                        <span>Estado: <strong>{ZONE_UNIT_STATUS_LABELS[u.estadoOperativo]}</strong></span>
-                        {u.frecuenciaRadio && <span className="font-mono">{u.frecuenciaRadio}</span>}
-                      </div>
+
                       {u.notas && <div className="text-[11px] text-slate-600">{u.notas}</div>}
                       <div className="text-[10px] text-slate-500">
                         {formatTraceabilityLine({
                           ...u,
                           organismoOrigen: u.organismoOrigen || osc.id,
-                          creadoPor: u.creadoPor || u.comandante,
+                          creadoPor: u.creadoPor || commanderDisplay,
                         })}
                       </div>
                       <div className="pt-1.5 flex items-center gap-1.5 flex-wrap">
@@ -4011,7 +4080,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                             className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-700 !text-white no-underline font-semibold rounded hover:bg-emerald-800"
                           >
                             <Phone className="w-3 h-3" />
-                            Llamar
+                            Enlace
                           </a>
                         )}
                         <button
@@ -4045,6 +4114,21 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                             Desplegar Aquí
                           </button>
                         )}
+                        {canEditThisUnit && onEditZoneUnit && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const latest =
+                                zoneUnits.find((z) => z.id === u.id) ?? u;
+                              setActivePopup(null);
+                              onEditZoneUnit(latest);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 bg-amber-600 text-white font-semibold rounded hover:bg-amber-700 cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            Relevo / Editar
+                          </button>
+                        )}
                         {canOperate &&
                           onStartRelocateZoneUnit &&
                           (canEditZoneUnitRecord
@@ -4065,28 +4149,6 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                             >
                               <Crosshair className="w-3 h-3" />
                               Reubicar
-                            </button>
-                          )}
-                        {canOperate &&
-                          onEditZoneUnit &&
-                          (canEditZoneUnitRecord
-                            ? canEditZoneUnitRecord(u)
-                            : canManageMapEntities &&
-                              (isCommandAdmin ||
-                                canModerateIntelligence ||
-                                u.ownerId === currentUserUid)) && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const latest =
-                                  zoneUnits.find((z) => z.id === u.id) ?? u;
-                                setActivePopup(null);
-                                onEditZoneUnit(latest);
-                              }}
-                              className="inline-flex items-center gap-1 px-2 py-1 bg-amber-600 text-white font-semibold rounded hover:bg-amber-700 cursor-pointer"
-                            >
-                              <Edit3 className="w-3 h-3" />
-                              Editar
                             </button>
                           )}
                         {!isRestrictedOperator &&
@@ -4175,6 +4237,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   const q =
                     cuadrantes.find((item) => item.codigo === activePopup.item.codigo) ??
                     activePopup.item;
+                  const shortCode = getCuadranteShortCode(q);
+                  const responsibleUnit = findResponsibleUnitForCuadrante(q, zoneUnits);
                   const patrolsCount = patrolPoints.filter((p) => p.cuadrantePaz === q.codigo).length;
                   const assignedComms = commissions.filter(
                     (c) => c.cuadrantePaz === q.codigo && c.estado !== 'finalizada'
@@ -4184,6 +4248,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     <>
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="px-1.5 py-0.5 rounded bg-teal-800 text-white font-mono text-[10px] font-bold">
+                          {shortCode}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-slate-800 text-teal-200 font-mono text-[10px] font-semibold">
                           {q.codigo}
                         </span>
                         <span className="text-[11px] font-semibold text-teal-800">
@@ -4191,13 +4258,41 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         </span>
                       </div>
                       <div className="font-bold text-sm text-slate-950">{q.nombre}</div>
-                      <div className="text-slate-700 leading-snug">
-                        <span className="font-semibold">Sectores:</span> {q.sectores}
+                      <div className="text-slate-700 leading-snug text-[11px]">
+                        <span className="font-semibold">Sectores cubiertos:</span> {q.sectores}
                       </div>
-                      <div className="text-slate-600 text-[11px]">
-                        <span className="font-semibold">Responsable:</span> {q.organismo} · Radio{' '}
-                        {q.radioKm} km
+
+                      {/* Responsible Organism, Base CCP & Commander */}
+                      <div className="rounded-md bg-slate-900 text-white p-2 space-y-1 border border-teal-500/45">
+                        <div className="text-[9px] uppercase tracking-wider font-bold text-teal-300">
+                          Organismo y Mando Responsable
+                        </div>
+                        <div className="text-[11px] font-semibold text-white">
+                          {q.organismo} · Radio {q.radioKm} km
+                        </div>
+                        {responsibleUnit && (
+                          <div className="text-[11px] text-amber-200 leading-snug">
+                            <span className="font-mono font-bold text-amber-300">
+                              {responsibleUnit.codigo}
+                            </span>{' '}
+                            ({responsibleUnit.nombre}) ·{' '}
+                            <span className="font-semibold text-white">
+                              Cmdte: {formatUnitCommander(responsibleUnit)}
+                            </span>
+                          </div>
+                        )}
+                        <div className="flex items-center justify-between gap-2 pt-0.5 border-t border-slate-700/80 text-[11px]">
+                          <span className="text-slate-300">Tel. Oficial Cuadrante:</span>
+                          <a
+                            href={`tel:${sanitizePhoneForTel(q.telefonoVen911)}`}
+                            className="inline-flex items-center gap-1 font-mono font-bold !text-emerald-300 hover:!text-emerald-200 no-underline"
+                          >
+                            <Phone className="w-3 h-3" />
+                            {q.telefonoVen911}
+                          </a>
+                        </div>
                       </div>
+
                       <div className="flex items-center gap-2 text-[11px] font-semibold pt-0.5">
                         <span className="text-teal-700">
                           {patrolsCount} {isRestrictedOperator ? 'mis patrullajes' : 'patrullajes'}
@@ -4266,7 +4361,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-700 !text-white no-underline font-semibold rounded hover:bg-emerald-800"
                         >
                           <Phone className="w-3 h-3" />
-                          VEN-911
+                          Tel. Cuadrante
                         </a>
                         <button
                           type="button"
@@ -5547,6 +5642,20 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             onClearRoute={handleClearRoute}
             onSwapEndpoints={handleSwapEndpoints}
             commissions={isRestrictedOperator ? [] : commissions}
+            cuadrantes={cuadrantes}
+            zoneUnits={zoneUnits}
+            onSelectCuadrante={(q) => {
+              if (!layers.cuadrantesPaz) {
+                onToggleLayer('cuadrantesPaz');
+              }
+              setActivePopup({ kind: 'cuadrante', item: q });
+            }}
+            onSelectZoneUnit={(u) => {
+              if (!layers.zoneUnits) {
+                onToggleLayer('zoneUnits');
+              }
+              setActivePopup({ kind: 'zone_unit', item: u });
+            }}
             selectedCommission={isRestrictedOperator ? null : selectedCommission}
             myLiveCoords={myLiveCoords}
             canOperate={canOperate}

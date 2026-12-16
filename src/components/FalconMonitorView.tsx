@@ -55,6 +55,7 @@ import {
   type Commission,
   type GangZone,
   type Incident,
+  type OsintAlert,
   type PatrolPoint,
 } from '../types/operations';
 
@@ -138,8 +139,10 @@ interface FalconMonitorViewProps {
   commissions: Commission[];
   gangZones: GangZone[];
   patrolPoints: PatrolPoint[];
+  osintAlerts?: OsintAlert[];
   canUseGeminiAi?: boolean;
   onLocateOnMainMap: (lat: number, lng: number, zoom?: number) => void;
+  onOpenCreateOsint?: () => void;
 }
 
 const FALCON_CENTER: [number, number] = [11.22, -69.68];
@@ -399,7 +402,9 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
   commissions,
   gangZones,
   patrolPoints,
+  osintAlerts = [],
   onLocateOnMainMap,
+  onOpenCreateOsint,
 }) => {
   const [showTopAiBanner, setShowTopAiBanner] = useState(true);
   const [selectedAxis, setSelectedAxis] = useState<FalconMonitorAxis>('Todos');

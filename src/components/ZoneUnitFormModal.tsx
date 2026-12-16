@@ -51,7 +51,6 @@ export interface ZoneUnitFormValues {
   efectivosGuardia: number;
   patrullasActivas: number;
   motosActivas: number;
-  procedimientosRealizados: number;
   estadoOperativo: ZoneUnitStatus;
   lat: number;
   lng: number;
@@ -156,9 +155,6 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
   const [motosActivas, setMotosActivas] = useState(
     String(existingUnit?.motosActivas ?? (defaultNivel === 'puesto_pac' ? 2 : 4))
   );
-  const [procedimientosRealizados, setProcedimientosRealizados] = useState(
-    String(existingUnit?.procedimientosRealizados ?? 0)
-  );
   const [estadoOperativo, setEstadoOperativo] = useState<ZoneUnitStatus>(
     existingUnit?.estadoOperativo ?? 'operativo'
   );
@@ -228,10 +224,6 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
     const cleanEff = Math.max(0, Math.min(500, Math.floor(Number(efectivosGuardia) || 0)));
     const cleanPatrullas = Math.max(0, Math.min(200, Math.floor(Number(patrullasActivas) || 0)));
     const cleanMotos = Math.max(0, Math.min(300, Math.floor(Number(motosActivas) || 0)));
-    const cleanProcedimientos = Math.max(
-      0,
-      Math.min(10000, Math.floor(Number(procedimientosRealizados) || 0))
-    );
 
     if (cleanCodigo.length < 2) {
       setError('El código debe tener al menos 2 caracteres (ej. ZODI-12, CONAS-13, EP-CORO, CCP-01).');
@@ -282,7 +274,6 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
           efectivosGuardia: cleanEff,
           patrullasActivas: cleanPatrullas,
           motosActivas: cleanMotos,
-          procedimientosRealizados: cleanProcedimientos,
           estadoOperativo,
           lat: Number(lat.toFixed(6)),
           lng: Number(lng.toFixed(6)),
@@ -462,13 +453,13 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
             </div>
           </div>
 
-          {/* 3. Métricas de Despliegue Operativo (Efectivos, Patrullas, Motos, Procedimientos) */}
+          {/* 3. Métricas de Despliegue Operativo (Efectivos, Patrullas, Motos) */}
           <div className="rounded-lg bg-[#0D141F] border border-emerald-500/30 p-3.5 space-y-2.5">
             <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
               <Shield className="w-3.5 h-3.5" />
-              Capacidad y Despliegue Operativo (KPIs Consolidados OSC)
+              Capacidad y Despliegue Operativo (Efectivos, Patrullas y Motos)
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
                 <label className="block text-[11px] text-slate-300 mb-1">
                   Efectivos / Funcionarios *
@@ -507,19 +498,6 @@ export const ZoneUnitFormModal: React.FC<ZoneUnitFormModalProps> = ({
                   value={motosActivas}
                   onChange={(e) => setMotosActivas(e.target.value)}
                   className="w-full bg-[#0B1117] border border-amber-700/60 rounded-md px-2.5 py-2 text-xs font-mono-tabular text-amber-200 focus:outline-none focus:border-amber-400"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] text-slate-300 mb-1">
-                  Procedimientos Realizados
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={10000}
-                  value={procedimientosRealizados}
-                  onChange={(e) => setProcedimientosRealizados(e.target.value)}
-                  className="w-full bg-[#0B1117] border border-violet-700/60 rounded-md px-2.5 py-2 text-xs font-mono-tabular text-violet-200 focus:outline-none focus:border-violet-400"
                 />
               </div>
             </div>

@@ -3982,17 +3982,13 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         <span className="font-semibold">{u.efectivosGuardia}</span> eff. guardia
                       </div>
                       {(typeof u.patrullasActivas === 'number' ||
-                        typeof u.motosActivas === 'number' ||
-                        typeof u.procedimientosRealizados === 'number') && (
+                        typeof u.motosActivas === 'number') && (
                         <div className="text-[11px] text-slate-700 flex flex-wrap gap-2 bg-slate-100 rounded px-2 py-1">
                           <span>
                             Patrullas: <strong>{u.patrullasActivas ?? 0}</strong>
                           </span>
                           <span>
                             Motos: <strong>{u.motosActivas ?? 0}</strong>
-                          </span>
-                          <span>
-                            Proced.: <strong>{u.procedimientosRealizados ?? 0}</strong>
                           </span>
                         </div>
                       )}

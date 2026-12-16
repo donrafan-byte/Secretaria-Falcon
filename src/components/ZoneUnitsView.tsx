@@ -349,14 +349,12 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
     let efectivos = 0;
     let patrullas = 0;
     let motos = 0;
-    let procedimientos = 0;
     let operativas = 0;
 
     for (const { unit } of filteredEntries) {
       efectivos += unit.efectivosGuardia || 0;
       patrullas += unit.patrullasActivas ?? (unit.nivel === 'puesto_pac' ? 1 : 2);
       motos += unit.motosActivas ?? (unit.nivel === 'puesto_pac' ? 2 : 4);
-      procedimientos += unit.procedimientosRealizados ?? 0;
       if (unit.estadoOperativo !== 'inactivo') operativas += 1;
     }
 
@@ -371,7 +369,6 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
       efectivosComisiones: commissionEfectivos,
       patrullas: patrullas + matchingActiveCommissions.length,
       motos,
-      procedimientos,
       unidadesTotales: filteredEntries.length,
       unidadesOperativas: operativas,
       comisionesActivas: matchingActiveCommissions.length,
@@ -389,7 +386,6 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
         efectivos: number;
         patrullas: number;
         motos: number;
-        procedimientos: number;
       }
     >();
 
@@ -400,13 +396,11 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
         efectivos: 0,
         patrullas: 0,
         motos: 0,
-        procedimientos: 0,
       };
       prev.unidades += 1;
       prev.efectivos += unit.efectivosGuardia || 0;
       prev.patrullas += unit.patrullasActivas ?? (unit.nivel === 'puesto_pac' ? 1 : 2);
       prev.motos += unit.motosActivas ?? (unit.nivel === 'puesto_pac' ? 2 : 4);
-      prev.procedimientos += unit.procedimientosRealizados ?? 0;
       map.set(osc.id, prev);
     }
 
@@ -525,7 +519,6 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
       unit.id.startsWith('cz23_ref_') || unit.id.startsWith('ssc_falcon_ref_');
     const patrullas = unit.patrullasActivas ?? (unit.nivel === 'puesto_pac' ? 1 : 2);
     const motos = unit.motosActivas ?? (unit.nivel === 'puesto_pac' ? 2 : 4);
-    const procedimientos = unit.procedimientosRealizados ?? 0;
 
     return (
       <div
@@ -576,7 +569,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
           </div>
 
           {/* Per-Unit Operational Metrics Strip */}
-          <div className="grid grid-cols-4 gap-1.5 pt-1">
+          <div className="grid grid-cols-3 gap-1.5 pt-1">
             <div className="rounded bg-[#090F17] border border-slate-800/90 px-2 py-1.5 text-center">
               <div className="text-[9px] uppercase text-slate-400">Efectivos</div>
               <div className="font-mono-tabular text-xs font-bold text-emerald-300">
@@ -593,12 +586,6 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
               <div className="text-[9px] uppercase text-slate-400">Motos</div>
               <div className="font-mono-tabular text-xs font-bold text-amber-300">
                 {motos}
-              </div>
-            </div>
-            <div className="rounded bg-[#090F17] border border-slate-800/90 px-2 py-1.5 text-center">
-              <div className="text-[9px] uppercase text-slate-400">Proced.</div>
-              <div className="font-mono-tabular text-xs font-bold text-violet-300">
-                {procedimientos}
               </div>
             </div>
           </div>
@@ -1248,7 +1235,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
           )}
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="rounded-xl bg-[#101824] border border-emerald-500/35 p-3.5">
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>Efectivos Desplegados</span>
@@ -1289,20 +1276,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
             </p>
           </div>
 
-          <div className="rounded-xl bg-[#101824] border border-violet-500/35 p-3.5">
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>Procedimientos</span>
-              <ClipboardCheck className="w-4 h-4 text-violet-400" />
-            </div>
-            <div className="mt-1.5 font-mono-tabular text-2xl sm:text-3xl font-bold text-white">
-              {kpis.procedimientos.toLocaleString('es-VE')}
-            </div>
-            <p className="text-[11px] text-violet-300/90 mt-0.5">
-              Actuaciones consolidadas en la entidad
-            </p>
-          </div>
-
-          <div className="rounded-xl bg-[#101824] border border-slate-700/80 p-3.5 col-span-2 sm:col-span-1">
+          <div className="rounded-xl bg-[#101824] border border-slate-700/80 p-3.5">
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>Sedes / Puestos OSC</span>
               <Building2 className="w-4 h-4 text-slate-300" />
@@ -1328,7 +1302,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
                 Desglose Consolidado por Organismo (OSC)
               </h2>
               <p className="text-[11px] text-slate-400">
-                Haz clic en cualquier organismo para filtrar instantáneamente sus sedes, efectivos, patrullas, motos y procedimientos.
+                Haz clic en cualquier organismo para filtrar instantáneamente sus sedes, efectivos, patrullas y motos.
               </p>
             </div>
             <span className="text-[11px] font-mono-tabular text-slate-400">
@@ -1375,7 +1349,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
                     />
                   </div>
 
-                  <div className="grid grid-cols-4 gap-1 text-center">
+                  <div className="grid grid-cols-3 gap-1 text-center">
                     <div>
                       <div className="text-[9px] text-slate-500">Eff.</div>
                       <div className="font-mono-tabular text-xs font-bold text-emerald-300">
@@ -1392,12 +1366,6 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
                       <div className="text-[9px] text-slate-500">Motos</div>
                       <div className="font-mono-tabular text-xs font-bold text-amber-300">
                         {row.motos}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[9px] text-slate-500">Proc.</div>
-                      <div className="font-mono-tabular text-xs font-bold text-violet-300">
-                        {row.procedimientos}
                       </div>
                     </div>
                   </div>
@@ -1451,10 +1419,6 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
                 (s, u) => s + (u.motosActivas ?? (u.nivel === 'puesto_pac' ? 2 : 4)),
                 0
               );
-              const secProc = items.reduce(
-                (s, u) => s + (u.procedimientosRealizados ?? 0),
-                0
-              );
 
               return (
                 <section
@@ -1483,7 +1447,6 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
                       <span className="text-emerald-300 font-bold">{secEfectivos} eff.</span>
                       <span className="text-sky-300 font-bold">{secPatrullas} patr.</span>
                       <span className="text-amber-300 font-bold">{secMotos} motos</span>
-                      <span className="text-violet-300 font-bold">{secProc} proc.</span>
                       {canOperate && (
                         <button
                           type="button"

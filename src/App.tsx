@@ -996,7 +996,6 @@ export default function App() {
               adiDetalle: refUnit.adiDetalle,
               patrullasActivas: refUnit.patrullasActivas,
               motosActivas: refUnit.motosActivas,
-              procedimientosRealizados: refUnit.procedimientosRealizados,
             }
           : {}),
         ...unit,

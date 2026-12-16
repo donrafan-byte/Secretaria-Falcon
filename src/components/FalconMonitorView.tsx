@@ -41,6 +41,7 @@ import {
   FalconTelemetryPanel,
   type FalconTelemetryData,
 } from './FalconTelemetryPanel';
+import { OsintMonitorView } from './OsintMonitorView';
 import {
   FALCON_MUNICIPALITY_BOUNDARIES,
   FALCON_STATE_BOUNDARY,
@@ -56,6 +57,7 @@ import {
   type GangZone,
   type Incident,
   type OsintAlert,
+  type OsintVerificationStatus,
   type PatrolPoint,
 } from '../types/operations';
 
@@ -141,8 +143,22 @@ interface FalconMonitorViewProps {
   patrolPoints: PatrolPoint[];
   osintAlerts?: OsintAlert[];
   canUseGeminiAi?: boolean;
+  canOperateOsint?: boolean;
+  canEditOsintAlert?: (alert: OsintAlert) => boolean;
+  canDeleteOsintAlert?: (alert: OsintAlert) => boolean;
+  canVerifyOsint?: (alert: OsintAlert) => boolean;
+  canEscalateOsint?: boolean;
   onLocateOnMainMap: (lat: number, lng: number, zoom?: number) => void;
   onOpenCreateOsint?: () => void;
+  onEditOsintAlert?: (alert: OsintAlert) => void;
+  onDeleteOsintAlert?: (alert: OsintAlert) => void;
+  onUpdateOsintVerification?: (
+    alert: OsintAlert,
+    nextStatus: OsintVerificationStatus
+  ) => Promise<void>;
+  onEscalateOsintToIncident?: (alert: OsintAlert) => void;
+  onFocusOsintOnMap?: (alert: OsintAlert) => void;
+  onOpenOsintMapLayer?: () => void;
 }
 
 const FALCON_CENTER: [number, number] = [11.22, -69.68];
@@ -403,9 +419,21 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
   gangZones,
   patrolPoints,
   osintAlerts = [],
+  canOperateOsint = false,
+  canEditOsintAlert,
+  canDeleteOsintAlert,
+  canVerifyOsint,
+  canEscalateOsint = false,
   onLocateOnMainMap,
   onOpenCreateOsint,
+  onEditOsintAlert,
+  onDeleteOsintAlert,
+  onUpdateOsintVerification,
+  onEscalateOsintToIncident,
+  onFocusOsintOnMap,
+  onOpenOsintMapLayer,
 }) => {
+  const [monitorSubTab, setMonitorSubTab] = useState<'live' | 'alerts'>('live');
   const [showTopAiBanner, setShowTopAiBanner] = useState(true);
   const [selectedAxis, setSelectedAxis] = useState<FalconMonitorAxis>('Todos');
   const [selectedCategory, setSelectedCategory] = useState<FalconMonitorCategory>('todos');
@@ -611,8 +639,54 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
       });
     }
 
+    for (const alert of osintAlerts) {
+      if (
+        alert.verificacion === 'falso_descartado' ||
+        !Number.isFinite(alert.lat) ||
+        !Number.isFinite(alert.lng)
+      ) {
+        continue;
+      }
+      const tsMs = alert.createdAt?.toMillis?.() ?? Date.now();
+      const muni = alert.municipio || 'Miranda';
+      const mappedCategory: FalconMonitorFeedItem['category'] =
+        alert.categoria === 'servicios_publicos' || alert.categoria === 'orden_publico'
+          ? 'servicios'
+          : alert.categoria === 'emergencias_clima'
+            ? 'clima'
+            : alert.categoria === 'sucesos_seguridad'
+              ? 'seguridad'
+              : 'inteligencia';
+      items.push({
+        id: `ssc_osint_${alert.id}`,
+        origin: 'osint',
+        sourceChannel:
+          alert.fuenteCategoria === 'redes_sociales' ? 'instagram' : 'prensa',
+        headline: alert.titular,
+        summary: alert.resumen || `Reporte OSINT registrado en ${alert.sector || muni}.`,
+        sourceName: alert.medioFuente || 'OSINT SSC FALCÓN',
+        sourceUrl: alert.urlFuente || undefined,
+        credibility: alert.verificacion === 'confirmado_osc' ? 98 : 78,
+        corroboration:
+          alert.verificacion === 'confirmado_osc' ? 'VERIFICADO' : 'UN SOLO MEDIO',
+        category: mappedCategory,
+        severity:
+          alert.categoria === 'sucesos_seguridad' || alert.categoria === 'orden_publico'
+            ? 'alta'
+            : 'media',
+        isAlert: true,
+        municipio: muni,
+        eje: resolveAxisFromMunicipality(muni),
+        sector: alert.sector || muni,
+        lat: alert.lat,
+        lng: alert.lng,
+        publishedLabel: formatRelativeTimeEs(tsMs),
+        timestampMs: tsMs,
+      });
+    }
+
     return items;
-  }, [incidents, liveIncidents24h, gangZones, commissions, patrolPoints, maxAgeHours]);
+  }, [incidents, liveIncidents24h, gangZones, commissions, patrolPoints, osintAlerts, maxAgeHours]);
 
   const safeParseJsonResponse = async <T extends { error?: string }>(
     resp: Response,
@@ -1399,14 +1473,14 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="font-mono text-base sm:text-lg font-bold tracking-tight text-white">
-                  Falcón Monitor
+                  Monitor HidroMeteo & OSINT
                 </h1>
                 <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold">
                   EN VIVO
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 font-mono">
-                Inteligencia Situacional · Estado Falcón · {incidents.length} novedades registradas
+                Telemetría Ambiental, Prensa en Vivo y Alertas OSINT · Estado Falcón ({osintAlerts.length} alertas registradas)
               </p>
             </div>
           </div>
@@ -1545,6 +1619,84 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
           </div>
         </div>
 
+        {/* Unified Sub-Tab Switcher: Live HidroMeteo/Press vs Registered OSINT Alerts */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-[#0A130F] p-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setMonitorSubTab('live')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-mono text-xs font-bold transition-colors cursor-pointer ${
+                monitorSubTab === 'live'
+                  ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                  : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+              }`}
+            >
+              <Radar className="w-3.5 h-3.5" />
+              <span>Monitor en Vivo (HidroMeteo & Prensa)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMonitorSubTab('alerts')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-mono text-xs font-bold transition-colors cursor-pointer ${
+                monitorSubTab === 'alerts'
+                  ? 'bg-sky-500 text-slate-950 shadow-sm'
+                  : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+              }`}
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span>Alertas OSINT Registradas</span>
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-extrabold ${
+                  monitorSubTab === 'alerts'
+                    ? 'bg-slate-950/25 text-slate-950'
+                    : 'bg-slate-800 text-sky-300'
+                }`}
+              >
+                {osintAlerts.length}
+              </span>
+            </button>
+          </div>
+
+          {canOperateOsint && onOpenCreateOsint && (
+            <button
+              type="button"
+              onClick={onOpenCreateOsint}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/50 text-sky-200 font-mono text-xs font-bold transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Registrar Alerta OSINT</span>
+            </button>
+          )}
+        </div>
+
+        {monitorSubTab === 'alerts' ? (
+          <div className="rounded-xl border border-slate-800 bg-[#0B1117] overflow-hidden">
+            <OsintMonitorView
+              alerts={osintAlerts}
+              canOperate={canOperateOsint}
+              canEditAlert={canEditOsintAlert ?? (() => false)}
+              canDeleteAlert={canDeleteOsintAlert ?? (() => false)}
+              canVerifyOsint={canVerifyOsint}
+              canEscalateOsint={canEscalateOsint}
+              onOpenCreate={onOpenCreateOsint ?? (() => {})}
+              onEditAlert={onEditOsintAlert ?? (() => {})}
+              onDeleteAlert={onDeleteOsintAlert ?? (() => {})}
+              onUpdateVerification={
+                onUpdateOsintVerification ?? (async () => {})
+              }
+              onEscalateToIncident={onEscalateOsintToIncident ?? (() => {})}
+              onFocusOnMap={
+                onFocusOsintOnMap ??
+                ((alert) => onLocateOnMainMap(alert.lat, alert.lng, 14))
+              }
+              onOpenOsintMapLayer={
+                onOpenOsintMapLayer ??
+                (() => onLocateOnMainMap(FALCON_CENTER[0], FALCON_CENTER[1], 9))
+              }
+            />
+          </div>
+        ) : (
+        <>
         {/* Axis Focus Tabs ("Principal" + 5 Falcón Ejes) */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 border-b border-slate-800/80">
           {(Object.keys(AXIS_FOCUS_CONFIG) as FalconMonitorAxis[]).map((axis) => {
@@ -2655,6 +2807,8 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
             </div>
           )}
         </section>
+        </>
+        )}
       </div>
     </div>
   );

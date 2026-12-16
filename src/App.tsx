@@ -69,22 +69,17 @@ import {
   INITIAL_ZONE_UNITS,
   UESV_DESTACAMENTO_UNIT,
 } from './data/czgnb23Structure';
-import { INITIAL_FLEET_VEHICLES } from './data/fleetSeed';
 import {
   INITIAL_PAC_CHECKPOINTS,
   ROAD_CORRIDOR_MAP,
 } from './data/roadControlData';
-import {
-  INITIAL_OSINT_ALERTS,
-  mapOsintToIncidentDefaults,
-} from './data/osintSeedData';
+import { mapOsintToIncidentDefaults } from './data/osintSeedData';
 import { INITIAL_TRUJILLO_INSTITUTIONS } from './data/trujilloInstitutions';
 import { sanitizeOvsReportPayload } from './lib/ovsPdfParser';
 import {
   AGENCY_SHORT_LABELS,
   COMMISSION_OUTCOME_LABELS,
   COMMISSION_STATUS_LABELS,
-  EMERGENCY_CALL_CONTACTS,
   FLEET_STATUS_LABELS,
   INCIDENT_SEVERITY_LABELS,
   INCIDENT_TYPE_LABELS,
@@ -220,7 +215,6 @@ import {
 } from './components/FinalizeCommissionModal';
 import { CommissionsView } from './components/CommissionsView';
 import { CrimeMapView, type CrimeViewSection } from './components/CrimeMapView';
-import { IntelligenceView } from './components/IntelligenceView';
 import { ZoneUnitsView } from './components/ZoneUnitsView';
 import type { FleetVehicleFormPayload } from './components/FleetVehicleFormModal';
 import {
@@ -307,7 +301,6 @@ import {
   PlanCandadoModal,
   type ActivatePlanCandadoPayload,
 } from './components/PlanCandadoModal';
-import { OsintMonitorView } from './components/OsintMonitorView';
 import {
   OsintAlertFormModal,
   type OsintAlertFormPayload,
@@ -851,6 +844,7 @@ export default function App() {
   const canViewOperationalOverview = !isStrictOperator;
   const canManageInfrastructure = canEditCatalogs;
   const canManageCommissions = canEditCatalogs;
+  const canDeployCommissions = !canViewOperationalOverview && canOperateField;
   const effectiveShowRightPanel = showRightPanel && canViewOperationalOverview;
   const mapColSpanClass =
     showLeftPanel && effectiveShowRightPanel
@@ -893,7 +887,6 @@ export default function App() {
   useEffect(() => {
     if (!isStrictOperator) return;
     if (
-      activeTab === 'monitor' ||
       activeTab === 'comando' ||
       activeTab === 'estadisticas' ||
       activeTab === 'criminalidad' ||
@@ -936,7 +929,6 @@ export default function App() {
       };
     });
     setDailyReportOpen(false);
-    setCommissionModal({ open: false, editing: null, prefillUnit: null });
     setZoneUnitModal({
       open: false,
       editing: null,
@@ -1016,17 +1008,7 @@ export default function App() {
   }, [commissions, effectiveZoneUnits]);
 
   const effectiveFleetVehicles = useMemo<FleetVehicle[]>(() => {
-    const byId = new Map<string, FleetVehicle>();
-    INITIAL_FLEET_VEHICLES.forEach((v) => {
-      byId.set(v.id, {
-        ...v,
-        ownerId: 'system_ref',
-      });
-    });
-    fleetVehicles.forEach((v) => {
-      byId.set(v.id, v);
-    });
-    return Array.from(byId.values());
+    return fleetVehicles.filter((v) => !v.id.startsWith('seed_fleet_'));
   }, [fleetVehicles]);
 
   const effectivePacCheckpoints = useMemo<PacCheckpoint[]>(() => {
@@ -1069,17 +1051,7 @@ export default function App() {
   }, [activePlanCandadoAlerts.length]);
 
   const effectiveOsintAlerts = useMemo<OsintAlert[]>(() => {
-    const byId = new Map<string, OsintAlert>();
-    INITIAL_OSINT_ALERTS.forEach((item) => {
-      byId.set(item.id, {
-        ...item,
-        ownerId: 'system_ref',
-      });
-    });
-    osintAlerts.forEach((item) => {
-      byId.set(item.id, item);
-    });
-    return Array.from(byId.values());
+    return osintAlerts.filter((item) => !item.id.startsWith('seed_osint_'));
   }, [osintAlerts]);
 
   const unverifiedOsintCount = useMemo(
@@ -1771,29 +1743,7 @@ export default function App() {
             logStepDiagnostic(OperationType.WRITE, 'friendlyForces', err);
           }
 
-          // 2b2. Estado Falcón OSC Fleet Readiness Baseline (Apresto Operacional)
-          try {
-            const fleetSeedSnap = await getServerDocSafe(
-              doc(db, 'fleetVehicles', 'seed_fleet_zodi_01')
-            );
-            if (fleetSeedSnap && !fleetSeedSnap.exists() && adminUser && !cancelled) {
-              const fleetBatch = writeBatch(db);
-              INITIAL_FLEET_VEHICLES.forEach((veh) => {
-                const { id, ...fields } = veh;
-                fleetBatch.set(doc(db, 'fleetVehicles', id), {
-                  ...fields,
-                  ownerId: user.uid,
-                  createdAt: serverTimestamp(),
-                  updatedAt: serverTimestamp(),
-                });
-              });
-              await fleetBatch.commit();
-            }
-          } catch (err) {
-            logStepDiagnostic(OperationType.WRITE, 'fleetVehicles', err);
-          }
-
-          // 2b3. Estado Falcón Control Vial PAC Baseline (10 Puntos Estratégicos)
+          // 2b3. Estado Falcón Control Vial PAC Baseline (10 Puntos Estratégicos reales, sin datos ficticios)
           try {
             const pacSeedSnap = await getServerDocSafe(
               doc(db, 'pacCheckpoints', 'seed_pac_mauroa')
@@ -1813,28 +1763,6 @@ export default function App() {
             }
           } catch (err) {
             logStepDiagnostic(OperationType.WRITE, 'pacCheckpoints', err);
-          }
-
-          // 2b4. Estado Falcón Monitoreo OSINT / Medios Regionales Baseline (8 Alertas)
-          try {
-            const osintSeedSnap = await getServerDocSafe(
-              doc(db, 'osintAlerts', 'seed_osint_coro_electrico')
-            );
-            if (osintSeedSnap && !osintSeedSnap.exists() && adminUser && !cancelled) {
-              const osintBatch = writeBatch(db);
-              INITIAL_OSINT_ALERTS.forEach((item) => {
-                const { id, ...fields } = item;
-                osintBatch.set(doc(db, 'osintAlerts', id), {
-                  ...fields,
-                  ownerId: user.uid,
-                  createdAt: serverTimestamp(),
-                  updatedAt: serverTimestamp(),
-                });
-              });
-              await osintBatch.commit();
-            }
-          } catch (err) {
-            logStepDiagnostic(OperationType.WRITE, 'osintAlerts', err);
           }
 
           // 2c. Clean up any legacy auto-seeded synthetic OVS report (2026_SEM_47 / TRUJILLO) so deleted weeks never reappear on refresh
@@ -3116,7 +3044,7 @@ export default function App() {
     payload: CommissionFormPayload,
     existingId?: string
   ) => {
-    if (!user || !canManageCommissions) {
+    if (!user || (!canManageCommissions && !canDeployCommissions)) {
       throw new Error('No tienes permisos para desplegar o editar comisiones.');
     }
     if (!isInsideFalconBounds(payload.lat, payload.lng)) {
@@ -6618,24 +6546,28 @@ export default function App() {
       {/* Desktop Command & Control Navigation Bar */}
       <nav aria-label="Navegación principal de escritorio" className="hidden md:flex items-center gap-1 bg-[#0E151E] border-b border-slate-800/90 px-4 py-1.5 shrink-0 overflow-x-auto z-20">
         {[
-          { id: 'mapa', label: 'Mapa Situacional', icon: MapPin },
+          { id: 'mapa', label: 'Mapa Situacional', icon: MapPin, badge: 0 },
+          {
+            id: 'monitor',
+            label: 'Monitor HidroMeteo & OSINT',
+            icon: Radar,
+            badge: unverifiedOsintCount,
+          },
           ...(canViewOperationalOverview ? [
-            { id: 'monitor', label: 'Monitor HidroMeteo', icon: Radar },
-            { id: 'comando', label: 'Comando C2', icon: BarChart3 },
-            { id: 'estadisticas', label: 'Estadísticas BI', icon: TrendingUp },
+            { id: 'comando', label: 'Comando C2', icon: BarChart3, badge: 0 },
+            { id: 'estadisticas', label: 'Estadísticas BI', icon: TrendingUp, badge: 0 },
           ] : []),
-          { id: 'unidades', label: 'Fuerza OSC & GEDO', icon: Building2 },
-          { id: 'vial', label: 'Control Vial', icon: TrafficCone },
-          { id: 'osint', label: 'Monitoreo OSINT', icon: Search },
+          { id: 'unidades', label: 'Fuerza OSC & GEDO', icon: Building2, badge: 0 },
+          { id: 'vial', label: 'Control Vial', icon: TrafficCone, badge: 0 },
           ...(canViewOperationalOverview ? [
-            { id: 'comisiones', label: 'Comisiones', icon: Radio },
+            { id: 'comisiones', label: 'Comisiones', icon: Radio, badge: 0 },
           ] : []),
-          { id: 'verificacion', label: 'Verificación SIIPOL', icon: UserCheck },
+          { id: 'verificacion', label: 'Verificación SIIPOL', icon: UserCheck, badge: 0 },
           ...(canViewOperationalOverview ? [
-            { id: 'criminalidad', label: 'Delitos & Histórico', icon: Flame },
+            { id: 'criminalidad', label: 'Delitos & Histórico', icon: Flame, badge: 0 },
           ] : []),
         ].map((tab) => {
-          const active = activeTab === tab.id;
+          const active = activeTab === tab.id || (tab.id === 'monitor' && activeTab === 'osint');
           const Icon = tab.icon;
           return (
             <button
@@ -6653,6 +6585,11 @@ export default function App() {
             >
               <Icon className={`w-3.5 h-3.5 ${active ? 'text-cyan-400' : 'text-slate-400'}`} />
               <span>{tab.label}</span>
+              {tab.badge > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 font-mono text-[10px] leading-none">
+                  {tab.badge}
+                </span>
+              )}
             </button>
           );
         })}
@@ -6665,15 +6602,14 @@ export default function App() {
             { id: 'mapa', label: 'Mapa', icon: MapPin },
             { id: 'comando', label: 'Sala C2', icon: BarChart3 },
             { id: 'estadisticas', label: 'BI', icon: TrendingUp },
-            { id: 'monitor', label: 'Clima', icon: Radar },
+            { id: 'monitor', label: 'Clima/OSINT', icon: Radar },
             { id: 'unidades', label: 'OSC & GEDO', icon: Building2 },
             { id: 'vial', label: 'Vial', icon: TrafficCone },
-            { id: 'osint', label: 'OSINT', icon: Search },
             { id: 'comisiones', label: 'Comisiones', icon: Radio },
             { id: 'verificacion', label: 'SIIPOL', icon: UserCheck },
             { id: 'criminalidad', label: 'Delitos', icon: Flame },
           ].map((tab) => {
-            const active = activeTab === tab.id;
+            const active = activeTab === tab.id || (tab.id === 'monitor' && activeTab === 'osint');
             const Icon = tab.icon;
             return (
               <button
@@ -7134,7 +7070,7 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Sala Situacional Command & Control Panel (No device GPS for fixed HQ) */}
+                {/* Sala Situacional Command & Control Panel (No device GPS or field deployment for fixed HQ) */}
                 {canViewOperationalOverview ? (
                   <div className="rounded-md border border-slate-800 bg-[#0B1117] p-3 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
@@ -7146,27 +7082,84 @@ export default function App() {
                         Mando Superior
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-400 leading-relaxed">
-                      Supervisión consolidada y control operativo de Órganos de Seguridad Ciudadana. Las comisiones y despliegues en campo son ejecutados por los operadores de cada OSC.
-                    </p>
-                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+
+                    {/* Live HQ Compact Counters */}
+                    <div className="grid grid-cols-3 gap-1.5 text-center">
+                      <div className="rounded bg-[#111822] border border-slate-800/90 px-1.5 py-1">
+                        <div className="text-[9px] uppercase text-slate-400">Nov. 24h</div>
+                        <div className="font-mono-tabular text-xs font-bold text-rose-300">
+                          {liveIncidents24h.length}
+                        </div>
+                      </div>
+                      <div className="rounded bg-[#111822] border border-slate-800/90 px-1.5 py-1">
+                        <div className="text-[9px] uppercase text-slate-400">Candado</div>
+                        <div className="font-mono-tabular text-xs font-bold text-amber-300">
+                          {activePlanCandadoAlerts.length}
+                        </div>
+                      </div>
+                      <div className="rounded bg-[#111822] border border-slate-800/90 px-1.5 py-1">
+                        <div className="text-[9px] uppercase text-slate-400">OSINT</div>
+                        <div className="font-mono-tabular text-xs font-bold text-sky-300">
+                          {effectiveOsintAlerts.length}
+                        </div>
+                      </div>
+                    </div>
+
+                    {isCommandAdmin && pendingOfficers.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => openAuditModal('usuarios')}
+                        className="w-full py-1.5 px-2.5 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-amber-200 text-[11px] font-bold flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-1.5 truncate">
+                          <UserCheck className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                          <span className="truncate">
+                            {pendingOfficers.length} acceso(s) por autorizar
+                          </span>
+                        </span>
+                        <span className="text-[10px] uppercase tracking-wider shrink-0">
+                          Revisar →
+                        </span>
+                      </button>
+                    )}
+
+                    {/* Clean 2x2 Non-Duplicated HQ Command Actions */}
+                    <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
                         onClick={() => setDirectIncidentModalOpen(true)}
                         className="py-1.5 px-2 bg-rose-950/80 hover:bg-rose-900 border border-rose-500/60 text-rose-100 rounded text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                        title="Registrar incidencia recibida por radio, teléfono o reporte externo"
+                        title="Registrar incidencia recibida en Sala Situacional"
                       >
-                        <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
-                        <span>Incidencia en Sala</span>
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                        <span className="truncate">Incidencia Sala</span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => setSitrepModalOpen(true)}
-                        className="py-1.5 px-2 bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-500/60 text-emerald-100 rounded text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                        title="Generar Parte Situacional Automatizado (SITREP)"
+                        onClick={() => setPlanCandadoModal({ open: true, liftingAlert: null })}
+                        className="py-1.5 px-2 bg-amber-950/75 hover:bg-amber-900/80 border border-amber-500/55 text-amber-100 rounded text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        title="Activar cierre perimetral Plan Candado"
                       >
-                        <FileText className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>SITREP 24h</span>
+                        <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span className="truncate">Plan Candado</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('vial')}
+                        className="py-1.5 px-2 bg-[#121D2B] hover:bg-[#1A2A3D] border border-slate-700/90 text-sky-200 rounded text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        title="Abrir Control Vial y PAC"
+                      >
+                        <TrafficCone className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                        <span className="truncate">Control Vial</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('monitor')}
+                        className="py-1.5 px-2 bg-[#10201A] hover:bg-[#163026] border border-emerald-700/70 text-emerald-200 rounded text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        title="Abrir Monitor HidroMeteo & OSINT en vivo"
+                      >
+                        <Radar className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span className="truncate">Clima & OSINT</span>
                       </button>
                     </div>
                   </div>
@@ -7279,31 +7272,6 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Direct Incident Logging in Sala Situacional (No GPS required) */}
-                {canViewOperationalOverview && (
-                  <button
-                    type="button"
-                    onClick={() => setDirectIncidentModalOpen(true)}
-                    className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-md bg-rose-950/80 hover:bg-rose-900 border border-rose-500/60 text-[11px] font-bold text-rose-100 shadow cursor-pointer transition-colors"
-                    title="Registrar incidencia recibida por teléfono, radio o reporte externo en Sala Situacional"
-                  >
-                    <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                    <span>Ingreso Directo de Novedad en Sala</span>
-                  </button>
-                )}
-
-                {canViewOperationalOverview && (
-                  <button
-                    type="button"
-                    onClick={() => setSitrepModalOpen(true)}
-                    className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-md bg-gradient-to-r from-emerald-700 to-[#0F295C] hover:from-emerald-600 hover:to-[#173A7D] border border-emerald-400/55 text-[11px] font-bold text-white shadow cursor-pointer transition-colors"
-                    title="Abrir Generador de Parte Situacional Automatizado (SITREP)"
-                  >
-                    <FileText className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                    <span>Generar Parte Situacional (24h)</span>
-                  </button>
-                )}
-
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
@@ -7384,8 +7352,12 @@ export default function App() {
                   </div>
                 ) : railCommissions.length === 0 ? (
                   <div className="p-6 text-center space-y-2">
-                    <p className="text-xs text-slate-400">No hay comisiones que coincidan.</p>
-                    {canOperateField && (
+                    <p className="text-xs text-slate-400">
+                      {canViewOperationalOverview
+                        ? 'Sin comisiones activas reportadas por los OSC.'
+                        : 'No hay comisiones que coincidan.'}
+                    </p>
+                    {canDeployCommissions && (
                       <button
                         type="button"
                         onClick={() => setCommissionModal({ open: true, editing: null })}
@@ -7669,7 +7641,7 @@ export default function App() {
                   )
                 }
                 onOpenCreateCommission={
-                  canManageCommissions
+                  canDeployCommissions
                     ? () => setCommissionModal({ open: true, editing: null })
                     : undefined
                 }
@@ -7894,7 +7866,7 @@ export default function App() {
                   canEditCatalogs ? handleRequestDeleteZoneUnit : undefined
                 }
                 onDeployCommissionAtUnit={
-                  canManageCommissions ? handleDeployCommissionFromUnit : undefined
+                  canDeployCommissions ? handleDeployCommissionFromUnit : undefined
                 }
                 onEditIncident={
                   canViewOperationalOverview && canOperateField ? handleStartEditIncident : undefined
@@ -8051,20 +8023,61 @@ export default function App() {
 
         {activeTab !== 'mapa' && (
           <div className="w-full h-full overflow-y-auto pb-16 md:pb-0">
-            {activeTab === 'monitor' && canViewOperationalOverview && (
+            {(activeTab === 'monitor' || activeTab === 'osint') && (
               <FalconMonitorView
-                incidents={incidents}
-                liveIncidents24h={liveIncidents24h}
-                commissions={commissions}
+                incidents={canViewOperationalOverview ? incidents : []}
+                liveIncidents24h={canViewOperationalOverview ? liveIncidents24h : []}
+                commissions={canViewOperationalOverview ? commissions : []}
                 gangZones={gangZones}
                 patrolPoints={patrolPoints}
+                osintAlerts={effectiveOsintAlerts}
                 canUseGeminiAi={canUseGeminiAi}
+                canOperateOsint={canOperateField}
+                canEditOsintAlert={(alert) =>
+                  canOperateField &&
+                  (canEditCatalogs || alert.ownerId === user.uid)
+                }
+                canDeleteOsintAlert={(alert) =>
+                  canDeleteRecords &&
+                  (isCommandAdmin || alert.ownerId === user.uid)
+                }
+                canVerifyOsint={() => canOperateField}
+                canEscalateOsint={canOperateField}
+                onOpenCreateOsint={() =>
+                  setOsintModal({
+                    open: true,
+                    editing: null,
+                    initialCoords: null,
+                    draft: null,
+                  })
+                }
+                onEditOsintAlert={(alert) =>
+                  setOsintModal({
+                    open: true,
+                    editing: alert,
+                    initialCoords: null,
+                    draft: null,
+                  })
+                }
+                onDeleteOsintAlert={(alert) => void handleDeleteOsintAlert(alert)}
+                onUpdateOsintVerification={handleQuickVerifyOsintAlert}
+                onEscalateOsintToIncident={handleEscalateOsintAlert}
+                onFocusOsintOnMap={(alert) => {
+                  setLayers((prev) => ({ ...prev, osintAlerts: true }));
+                  focusOnCoords(alert.lat, alert.lng, 14);
+                }}
+                onOpenOsintMapLayer={() => {
+                  setLayers((prev) => ({ ...prev, osintAlerts: true }));
+                  setActiveTab('mapa');
+                  setMobileMapPane('mapa');
+                }}
                 onLocateOnMainMap={(lat, lng, zoom) => {
                   setLayers((prev) => ({
                     ...prev,
                     boundaries: true,
-                    incidents: true,
-                    commissions: true,
+                    ...(canViewOperationalOverview
+                      ? { incidents: true, commissions: true }
+                      : {}),
                   }));
                   focusOnCoords(lat, lng, zoom ?? 13);
                 }}
@@ -8137,7 +8150,9 @@ export default function App() {
                 onSelectDestacamento={setSelectedDestacamento}
                 onLocateUnitOnMap={handleLocateZoneUnitOnMap}
                 onRelocateUnitOnMap={handleStartRelocateZoneUnit}
-                onDeployCommissionFromUnit={handleDeployCommissionFromUnit}
+                onDeployCommissionFromUnit={
+                  canDeployCommissions ? handleDeployCommissionFromUnit : undefined
+                }
                 onAddZoneUnit={(preset) => {
                   if (!canManageInfrastructure) return;
                   setZoneUnitModal({
@@ -8272,55 +8287,11 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'osint' && (
-              <OsintMonitorView
-                alerts={effectiveOsintAlerts}
-                canOperate={canOperateField}
-                canEditAlert={(alert) =>
-                  canOperateField &&
-                  (canEditCatalogs || alert.ownerId === user.uid || alert.ownerId === 'system_ref')
-                }
-                canDeleteAlert={(alert) =>
-                  canDeleteRecords &&
-                  !alert.id.startsWith('seed_osint_') &&
-                  (isCommandAdmin || alert.ownerId === user.uid)
-                }
-                onOpenCreate={() =>
-                  setOsintModal({
-                    open: true,
-                    editing: null,
-                    initialCoords: null,
-                    draft: null,
-                  })
-                }
-                onEditAlert={(alert) =>
-                  setOsintModal({
-                    open: true,
-                    editing: alert,
-                    initialCoords: null,
-                    draft: null,
-                  })
-                }
-                onDeleteAlert={(alert) => void handleDeleteOsintAlert(alert)}
-                onUpdateVerification={handleQuickVerifyOsintAlert}
-                onEscalateToIncident={handleEscalateOsintAlert}
-                onFocusOnMap={(alert) => {
-                  setLayers((prev) => ({ ...prev, osintAlerts: true }));
-                  focusOnCoords(alert.lat, alert.lng, 14);
-                }}
-                onOpenOsintMapLayer={() => {
-                  setLayers((prev) => ({ ...prev, osintAlerts: true }));
-                  setActiveTab('mapa');
-                  setMobileMapPane('mapa');
-                }}
-              />
-            )}
-
             {activeTab === 'comisiones' && canViewOperationalOverview && (
               <CommissionsView
                 commissions={commissions}
                 currentUserUid={user.uid}
-                canOperate={canManageCommissions}
+                canOperate={canDeployCommissions}
                 canEditAll={canEditCatalogs}
                 isCommandAdmin={isCommandAdmin}
                 canDelete={canDeleteRecords}
@@ -8563,26 +8534,43 @@ export default function App() {
         <button
           type="button"
           onClick={() => {
-            setActiveTab('comisiones');
-            setMobileMapPane('lista');
+            if (canViewOperationalOverview) {
+              setActiveTab('comisiones');
+              setMobileMapPane('lista');
+            } else {
+              setActiveTab('monitor');
+            }
           }}
           className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors cursor-pointer ${
-            activeTab === 'comisiones' ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
+            (canViewOperationalOverview ? activeTab === 'comisiones' : activeTab === 'monitor')
+              ? 'text-emerald-400'
+              : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          {activeTab === 'comisiones' && <span className="absolute top-0 w-7 h-0.5 rounded-full bg-emerald-400" />}
-          <Radio className="w-[21px] h-[21px]" />
-          <span>Actividad</span>
+          {(canViewOperationalOverview ? activeTab === 'comisiones' : activeTab === 'monitor') && (
+            <span className="absolute top-0 w-7 h-0.5 rounded-full bg-emerald-400" />
+          )}
+          {canViewOperationalOverview ? (
+            <>
+              <Radio className="w-[21px] h-[21px]" />
+              <span>Comisiones</span>
+            </>
+          ) : (
+            <>
+              <Radar className="w-[21px] h-[21px]" />
+              <span>Clima/OSINT</span>
+            </>
+          )}
         </button>
 
         <button
           type="button"
-          onClick={() => setActiveTab('estadisticas')}
+          onClick={() => setMobileMoreSheetOpen(true)}
           className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors cursor-pointer ${
-            activeTab === 'estadisticas' ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
+            mobileMoreSheetOpen ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          {activeTab === 'estadisticas' && <span className="absolute top-0 w-7 h-0.5 rounded-full bg-emerald-400" />}
+          {mobileMoreSheetOpen && <span className="absolute top-0 w-7 h-0.5 rounded-full bg-emerald-400" />}
           <BarChart3 className="w-[21px] h-[21px]" />
           <span>Módulos</span>
         </button>
@@ -8628,51 +8616,69 @@ export default function App() {
                 <div className="grid grid-cols-1 gap-2">
                   {(
                     [
+                      ...(canViewOperationalOverview
+                        ? [
+                            {
+                              id: 'comando' as const,
+                              title: 'Comando C2 / Sala Situacional',
+                              subtitle: 'Tablero ejecutivo, OVS semanal y libro de relevo de guardia',
+                              Icon: BarChart3,
+                              accent: 'text-amber-300 bg-amber-500/12 border-amber-500/30',
+                            },
+                            {
+                              id: 'estadisticas' as const,
+                              title: 'Estadísticas e Inteligencia BI',
+                              subtitle: 'KPIs comparativos, tendencia temporal, OSC y exportación',
+                              Icon: TrendingUp,
+                              accent: 'text-emerald-300 bg-emerald-500/12 border-emerald-500/30',
+                            },
+                            {
+                              id: 'comisiones' as const,
+                              title: 'Comisiones Activas',
+                              subtitle: 'Supervisión de despliegues terrestres, marítimos y dron',
+                              Icon: Users,
+                              accent: 'text-emerald-300 bg-emerald-500/12 border-emerald-500/30',
+                            },
+                            {
+                              id: 'criminalidad' as const,
+                              title: 'Delitos & Histórico',
+                              subtitle: 'Incidencia delictiva, siniestros viales y mapa de calor',
+                              Icon: Flame,
+                              accent: 'text-rose-300 bg-rose-500/12 border-rose-500/30',
+                            },
+                          ]
+                        : []),
                       {
-                        id: 'estadisticas',
-                        title: 'Estadísticas e Inteligencia BI',
-                        subtitle: 'KPIs comparativos, tendencia temporal, OSC y exportación ejecutiva',
-                        Icon: TrendingUp,
-                        accent: 'text-emerald-300 bg-emerald-500/12 border-emerald-500/30',
+                        id: 'monitor' as const,
+                        title: 'Monitor HidroMeteo & OSINT',
+                        subtitle: 'Telemetría Open-Meteo, prensa en vivo y alertas OSINT',
+                        Icon: Radar,
+                        accent: 'text-cyan-300 bg-cyan-500/12 border-cyan-500/30',
                       },
                       {
-                        id: 'comisiones',
-                        title: 'Comisiones Activas',
-                        subtitle: 'Despliegues terrestres, marítimos y patrullaje dron',
-                        Icon: Users,
-                        accent: 'text-emerald-300 bg-emerald-500/12 border-emerald-500/30',
-                      },
-                      {
-                        id: 'unidades',
+                        id: 'unidades' as const,
                         title: 'Fuerza OSC & GEDO',
-                        subtitle: 'Despliegue táctico OSC, amenazas GEDO, salud y apresto operacional',
+                        subtitle: 'Despliegue táctico OSC, amenazas GEDO, salud y apresto',
                         Icon: Building2,
                         accent: 'text-emerald-400 bg-emerald-500/12 border-emerald-500/30',
                       },
                       {
-                        id: 'vial',
+                        id: 'vial' as const,
                         title: 'Control Vial, PAC y Plan Candado',
                         subtitle: 'Troncales 003/004, Corredor Paraguaná, Costa Oriental y cierres',
                         Icon: TrafficCone,
                         accent: 'text-sky-400 bg-sky-500/12 border-sky-500/30',
                       },
                       {
-                        id: 'osint',
-                        title: 'Monitoreo OSINT / Medios',
-                        subtitle: 'Prensa regional, X/Instagram/Telegram y contraste con los OSC',
-                        Icon: Radio,
-                        accent: 'text-cyan-300 bg-cyan-500/12 border-cyan-500/30',
-                      },
-                      {
-                        id: 'verificacion',
+                        id: 'verificacion' as const,
                         title: 'Verificación SIIPOL',
                         subtitle: 'Chequeo de ciudadanos, vehículos y solicitados',
                         Icon: UserCheck,
                         accent: 'text-sky-400 bg-sky-500/12 border-sky-500/30',
                       },
-                    ] as const
+                    ]
                   ).map(({ id, title, subtitle, Icon, accent }) => {
-                    const isCurrent = activeTab === id;
+                    const isCurrent = activeTab === id || (id === 'monitor' && activeTab === 'osint');
                     return (
                       <button
                         key={id}
@@ -8710,7 +8716,7 @@ export default function App() {
               <div className="space-y-2 pt-2 border-t border-slate-800/90">
                 <p className="text-xs font-semibold text-slate-300">Acciones Rápidas</p>
                 <div className="grid grid-cols-2 gap-2">
-                  {canManageCommissions && (
+                  {canDeployCommissions && (
                     <button
                       type="button"
                       onClick={() => {
@@ -8721,6 +8727,20 @@ export default function App() {
                     >
                       <Plus className="w-4 h-4 text-emerald-400 shrink-0" />
                       <span className="truncate">Nueva Comisión</span>
+                    </button>
+                  )}
+
+                  {canViewOperationalOverview && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMoreSheetOpen(false);
+                        setDirectIncidentModalOpen(true);
+                      }}
+                      className="min-h-[46px] px-3 py-2 rounded-xl bg-rose-950/75 border border-rose-500/60 text-rose-100 text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.97] transition-transform cursor-pointer"
+                    >
+                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                      <span className="truncate">Incidencia en Sala</span>
                     </button>
                   )}
 
@@ -8751,15 +8771,6 @@ export default function App() {
                       <span className="truncate">Parte Situacional (24h)</span>
                     </button>
                   )}
-
-                  <a
-                    href={`tel:${sanitizePhoneForTel(EMERGENCY_CALL_CONTACTS.siipol.phone)}`}
-                    onClick={() => setMobileMoreSheetOpen(false)}
-                    className="min-h-[46px] px-3 py-2 rounded-xl bg-[#0B1117] border border-slate-800 text-sky-200 text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.97] transition-transform"
-                  >
-                    <Phone className="w-4 h-4 text-sky-400 shrink-0" />
-                    <span className="truncate">Llamar SIIPOL</span>
-                  </a>
 
                   <button
                     type="button"

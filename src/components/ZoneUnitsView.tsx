@@ -83,7 +83,7 @@ interface ZoneUnitsViewProps {
   onSelectDestacamento: (dest: DestacamentoId | 'ALL') => void;
   onLocateUnitOnMap: (unit: ZoneUnit) => void;
   onRelocateUnitOnMap?: (unit: ZoneUnit) => void;
-  onDeployCommissionFromUnit: (unit: ZoneUnit) => void;
+  onDeployCommissionFromUnit?: (unit: ZoneUnit) => void;
   onAddZoneUnit: (preset?: {
     destacamento?: DestacamentoId;
     nivel?: ZoneUnitLevel;
@@ -353,8 +353,8 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
 
     for (const { unit } of filteredEntries) {
       efectivos += unit.efectivosGuardia || 0;
-      patrullas += unit.patrullasActivas ?? (unit.nivel === 'puesto_pac' ? 1 : 2);
-      motos += unit.motosActivas ?? (unit.nivel === 'puesto_pac' ? 2 : 4);
+      patrullas += unit.patrullasActivas ?? 0;
+      motos += unit.motosActivas ?? 0;
       if (unit.estadoOperativo !== 'inactivo') operativas += 1;
     }
 
@@ -399,8 +399,8 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
       };
       prev.unidades += 1;
       prev.efectivos += unit.efectivosGuardia || 0;
-      prev.patrullas += unit.patrullasActivas ?? (unit.nivel === 'puesto_pac' ? 1 : 2);
-      prev.motos += unit.motosActivas ?? (unit.nivel === 'puesto_pac' ? 2 : 4);
+      prev.patrullas += unit.patrullasActivas ?? 0;
+      prev.motos += unit.motosActivas ?? 0;
       map.set(osc.id, prev);
     }
 
@@ -517,8 +517,8 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
     const deletable = canDeleteUnit(unit);
     const isRefSeed =
       unit.id.startsWith('cz23_ref_') || unit.id.startsWith('ssc_falcon_ref_');
-    const patrullas = unit.patrullasActivas ?? (unit.nivel === 'puesto_pac' ? 1 : 2);
-    const motos = unit.motosActivas ?? (unit.nivel === 'puesto_pac' ? 2 : 4);
+    const patrullas = unit.patrullasActivas ?? 0;
+    const motos = unit.motosActivas ?? 0;
 
     return (
       <div
@@ -648,7 +648,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
               <MapPin className="w-3 h-3 text-sky-400" />
               Mapa
             </button>
-            {canOperate && permissions.canManageCommissions && (
+            {canOperate && permissions.canManageCommissions && onDeployCommissionFromUnit && (
               <button
                 type="button"
                 onClick={() => onDeployCommissionFromUnit(unit)}
@@ -1412,11 +1412,11 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
             ({ osc, items }) => {
               const secEfectivos = items.reduce((s, u) => s + (u.efectivosGuardia || 0), 0);
               const secPatrullas = items.reduce(
-                (s, u) => s + (u.patrullasActivas ?? (u.nivel === 'puesto_pac' ? 1 : 2)),
+                (s, u) => s + (u.patrullasActivas ?? 0),
                 0
               );
               const secMotos = items.reduce(
-                (s, u) => s + (u.motosActivas ?? (u.nivel === 'puesto_pac' ? 2 : 4)),
+                (s, u) => s + (u.motosActivas ?? 0),
                 0
               );
 
@@ -1488,11 +1488,11 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
           ).map(({ destId, meta, items }) => {
             const secEfectivos = items.reduce((s, u) => s + (u.efectivosGuardia || 0), 0);
             const secPatrullas = items.reduce(
-              (s, u) => s + (u.patrullasActivas ?? (u.nivel === 'puesto_pac' ? 1 : 2)),
+              (s, u) => s + (u.patrullasActivas ?? 0),
               0
             );
             const secMotos = items.reduce(
-              (s, u) => s + (u.motosActivas ?? (u.nivel === 'puesto_pac' ? 2 : 4)),
+              (s, u) => s + (u.motosActivas ?? 0),
               0
             );
             return (

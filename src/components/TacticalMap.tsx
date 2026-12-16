@@ -40,11 +40,13 @@ function LeafletMarker({
     [isValidCoords, lat, lng]
   );
 
+  const markerRef = useRef<L.Marker | null>(null);
   const iconCacheRef = useRef<{ html: string; icon: L.DivIcon } | null>(null);
+  const isInteractiveNow = clickable || draggable;
   const html = children
-    ? `<div style="display:inline-block;transform:translate(-50%,-50%);${draggable ? 'cursor:grab;' : ''}">${renderToStaticMarkup(
-        <>{children}</>
-      )}</div>`
+    ? `<div style="display:inline-block;transform:translate(-50%,-50%);${
+        draggable ? 'cursor:grab;' : clickable ? 'cursor:pointer;' : 'pointer-events:none;'
+      }">${renderToStaticMarkup(<>{children}</>)}</div>`
     : '';
 
   if (!iconCacheRef.current || iconCacheRef.current.html !== html) {
@@ -63,8 +65,39 @@ function LeafletMarker({
   onClickRef.current = onClick;
   const onDragEndRef = useRef(onDragEnd);
   onDragEndRef.current = onDragEnd;
+  const clickableRef = useRef(clickable);
+  clickableRef.current = clickable;
+  const lastDragEndAtRef = useRef(0);
   const hasOnClick = Boolean(onClick);
   const hasOnDragEnd = Boolean(onDragEnd);
+
+  // Keep Leaflet's internal options.draggable, dragging handler, and DOM pointerEvents strictly
+  // synchronized across icon swaps (setIcon recreates _icon and reads options.draggable).
+  useEffect(() => {
+    const marker = markerRef.current;
+    if (!marker) return;
+
+    marker.options.interactive = true;
+    marker.options.draggable = draggable;
+
+    const el = marker.getElement();
+    if (el) {
+      el.style.pointerEvents = isInteractiveNow ? 'auto' : 'none';
+      if (isInteractiveNow) {
+        el.classList.add('leaflet-interactive');
+      } else {
+        el.classList.remove('leaflet-interactive');
+      }
+    }
+
+    if (marker.dragging) {
+      if (draggable) {
+        marker.dragging.enable();
+      } else {
+        marker.dragging.disable();
+      }
+    }
+  }, [draggable, isInteractiveNow, html, stablePosition]);
 
   const eventHandlers = useMemo(
     () =>
@@ -73,6 +106,9 @@ function LeafletMarker({
             ...(hasOnClick
               ? {
                   click: (e: L.LeafletMouseEvent) => {
+                    if (!clickableRef.current) return;
+                    // Ignore phantom click synthesized right after dragend
+                    if (Date.now() - lastDragEndAtRef.current < 260) return;
                     L.DomEvent.stopPropagation(e);
                     onClickRef.current?.();
                   },
@@ -81,6 +117,7 @@ function LeafletMarker({
             ...(hasOnDragEnd
               ? {
                   dragend: (e: L.DragEndEvent) => {
+                    lastDragEndAtRef.current = Date.now();
                     const marker = e.target as L.Marker;
                     const ll = marker.getLatLng();
                     onDragEndRef.current?.({
@@ -99,12 +136,13 @@ function LeafletMarker({
 
   return (
     <RawLeafletMarker
+      ref={markerRef}
       position={stablePosition}
       icon={iconCacheRef.current.icon}
       zIndexOffset={zIndex * 10}
       title={title}
       draggable={draggable}
-      interactive={clickable || draggable}
+      interactive={true}
       eventHandlers={eventHandlers}
     />
   );
@@ -3806,13 +3844,36 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             (!isRestrictedOperator ||
               (activePopup.kind !== 'commission' &&
                 (activePopup.kind !== 'incident' || canSeeSituationalIncidents))) &&
-            Number.isFinite(activePopup.item.lat) &&
-            Number.isFinite(activePopup.item.lng) && (
+            (() => {
+              const liveCoords =
+                activePopup.kind === 'zone_unit'
+                  ? zoneUnits.find(
+                      (z) => z.id === activePopup.item.id || z.codigo === activePopup.item.codigo
+                    ) ?? activePopup.item
+                  : activePopup.kind === 'friendly'
+                    ? friendlyForces.find((f) => f.id === activePopup.item.id) ?? activePopup.item
+                    : activePopup.kind === 'cuadrante'
+                      ? cuadrantes.find((q) => q.codigo === activePopup.item.codigo) ?? activePopup.item
+                      : activePopup.kind === 'incident'
+                        ? incidents.find((i) => i.id === activePopup.item.id) ?? activePopup.item
+                        : activePopup.kind === 'commission'
+                          ? commissions.find((c) => c.id === activePopup.item.id) ?? activePopup.item
+                          : activePopup.kind === 'gang'
+                            ? gangZones.find((g) => g.id === activePopup.item.id) ?? activePopup.item
+                            : activePopup.kind === 'patrol'
+                              ? patrolPoints.find((p) => p.id === activePopup.item.id) ?? activePopup.item
+                              : activePopup.item;
+
+              if (!Number.isFinite(liveCoords.lat) || !Number.isFinite(liveCoords.lng)) {
+                return null;
+              }
+
+              return (
             <SafeLeafletPopup
               key={activePopupKey}
               popupKey={activePopupKey}
-              lat={activePopup.item.lat}
-              lng={activePopup.item.lng}
+              lat={liveCoords.lat}
+              lng={liveCoords.lng}
               onClose={handleClosePopupKey}
             >
               <div
@@ -3942,8 +4003,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
                 {activePopup.kind === 'zone_unit' && (() => {
                   const u =
-                    zoneUnits.find((item) => item.id === activePopup.item.id) ??
-                    activePopup.item;
+                    zoneUnits.find(
+                      (item) =>
+                        item.id === activePopup.item.id ||
+                        item.codigo === activePopup.item.codigo
+                    ) ?? activePopup.item;
                   const meta = getDestacamentoMeta(u.destacamento);
                   const osc = resolveZoneUnitOsc(u);
                   const oscLabel = formatOscDisplayBadge(osc.id, u.adiDetalle);
@@ -4883,42 +4947,44 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 )}
 
                 {activePopup.kind === 'friendly' && (() => {
-                  const style = AGENCY_STYLES[activePopup.item.organismo];
+                  const forceItem =
+                    friendlyForces.find((f) => f.id === activePopup.item.id) ?? activePopup.item;
+                  const style = AGENCY_STYLES[forceItem.organismo];
                   return (
                     <>
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${style.popupAccent}`}
                         >
-                          {AGENCY_SHORT_LABELS[activePopup.item.organismo]}
+                          {AGENCY_SHORT_LABELS[forceItem.organismo]}
                         </span>
                         <span className="text-[11px] text-slate-600 font-medium">
-                          {activePopup.item.sector}
+                          {forceItem.sector}
                         </span>
                       </div>
                       <div className="font-bold text-sm text-slate-950">
-                        {activePopup.item.nombre}
+                        {forceItem.nombre}
                       </div>
-                      <div className="text-slate-700">{activePopup.item.capacidad}</div>
+                      <div className="text-slate-700">{forceItem.capacidad}</div>
                       <div className="font-mono text-[11px] text-slate-600">
-                        Radio: {activePopup.item.frecuenciaRadio || 'N/A'}
+                        Radio: {forceItem.frecuenciaRadio || 'N/A'}
                       </div>
                       <div className="pt-1 flex items-center gap-1.5 flex-wrap">
                         <a
-                          href={`tel:${sanitizePhoneForTel(activePopup.item.telefono)}`}
+                          href={`tel:${sanitizePhoneForTel(forceItem.telefono)}`}
                           className={`inline-flex items-center gap-1 px-2.5 py-1 font-semibold rounded !text-white no-underline ${style.callButton}`}
                         >
                           <Phone className="w-3 h-3" />
-                          Llamar {activePopup.item.telefono}
+                          Llamar {forceItem.telefono}
                         </a>
                         <button
                           type="button"
                           onClick={() =>
                             startRouteTo({
-                              label: activePopup.item.nombre,
-                              address: activePopup.item.sector,
-                              lat: activePopup.item.lat,
-                              lng: activePopup.item.lng,
+                              label: forceItem.nombre,
+                              address: forceItem.sector,
+                              lat: forceItem.lat,
+                              lng: forceItem.lng,
                             })
                           }
                           className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-800 text-white font-semibold rounded hover:bg-slate-700 cursor-pointer"
@@ -4930,15 +4996,12 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           canManageMapEntities &&
                           (isCommandAdmin ||
                             canModerateIntelligence ||
-                            activePopup.item.ownerId === currentUserUid) && (
+                            forceItem.ownerId === currentUserUid) && (
                           <button
                             type="button"
                             onClick={() => {
-                              const latest =
-                                friendlyForces.find((f) => f.id === activePopup.item.id) ??
-                                activePopup.item;
                               setActivePopup(null);
-                              onStartRelocateFriendlyForce(latest);
+                              onStartRelocateFriendlyForce(forceItem);
                             }}
                             className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-700 text-white font-semibold rounded hover:bg-indigo-800 cursor-pointer"
                           >
@@ -4950,15 +5013,12 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           canManageMapEntities &&
                           (isCommandAdmin ||
                             canModerateIntelligence ||
-                            activePopup.item.ownerId === currentUserUid) && (
+                            forceItem.ownerId === currentUserUid) && (
                           <button
                             type="button"
                             onClick={() => {
-                              const latest =
-                                friendlyForces.find((f) => f.id === activePopup.item.id) ??
-                                activePopup.item;
                               setActivePopup(null);
-                              onEditFriendlyForce(latest);
+                              onEditFriendlyForce(forceItem);
                             }}
                             className="inline-flex items-center gap-1 px-2.5 py-1 bg-sky-700 text-white font-semibold rounded hover:bg-sky-800 cursor-pointer"
                           >
@@ -5616,7 +5676,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 )}
               </div>
             </SafeLeafletPopup>
-          )}
+              );
+            })()}
 
           <MapSearchAndRoutePanel
             open={searchPanelOpen}

@@ -1060,16 +1060,26 @@ export async function getFalconFeedPayload(
 
     const nowMs = Date.now();
     const searchNorm = normalizeText(searchQuery);
-    const eligibleAll = allParsed
-      // Hard freshness cutoff: reject old/stale articles & invalid far-future timestamps
-      .filter((it) => it.timestampMs >= cutoffMs && it.timestampMs <= nowMs + 6 * 3600_000)
-      // Strict Estado Falcón relevance on article text ONLY (never pass national wire stories just because sourceName says NotiFalcón)
-      .filter((it) => isTrulyFalconRelated(`${it.headline} ${it.summary}`))
-      .filter((it) => {
-        if (!searchNorm) return true;
-        return normalizeText(`${it.headline} ${it.summary} ${it.sourceName}`).includes(searchNorm);
-      })
-      .sort((a, b) => b.timestampMs - a.timestampMs);
+    const filterByCutoff = (minTs: number) =>
+      allParsed
+        // Hard freshness cutoff: reject old/stale articles & invalid far-future timestamps
+        .filter((it) => it.timestampMs >= minTs && it.timestampMs <= nowMs + 6 * 3600_000)
+        // Strict Estado Falcón relevance on article text ONLY (never pass national wire stories just because sourceName says NotiFalcón)
+        .filter((it) => isTrulyFalconRelated(`${it.headline} ${it.summary}`))
+        .filter((it) => {
+          if (!searchNorm) return true;
+          return normalizeText(`${it.headline} ${it.summary} ${it.sourceName}`).includes(searchNorm);
+        })
+        .sort((a, b) => b.timestampMs - a.timestampMs);
+
+    let eligibleAll = filterByCutoff(cutoffMs);
+    // Graceful fallback: if strict 24h/48h window returned < 3 stories, include up to 7 days from already-fetched items
+    if (eligibleAll.length < 3 && maxAgeHours < 168) {
+      const fallback7d = filterByCutoff(nowMs - 168 * 3600_000);
+      if (fallback7d.length > eligibleAll.length) {
+        eligibleAll = fallback7d;
+      }
+    }
 
     // Deduplicate repeated stories across press & social networks into a single most-viral representative
     const clusteredAll = clusterAndPickMostViral(eligibleAll).sort(

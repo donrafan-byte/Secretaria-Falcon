@@ -2,16 +2,21 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  DownloadCloud,
   Edit3,
   ExternalLink,
   Flame,
   Globe,
+  Loader2,
   MapPin,
   Megaphone,
   Newspaper,
   Plus,
   Radio,
+  RefreshCw,
   Search,
   Send,
   ShieldAlert,
@@ -43,13 +48,45 @@ import {
 import { formatOscDisplayBadge } from '../data/oscCatalog';
 import { formatTraceabilityLine } from '../lib/rbac';
 
+export interface LiveOsintFeedCard {
+  id: string;
+  origin: 'osint' | 'ssc_incident' | 'ssc_gedo' | 'ssc_commission' | 'ssc_drone';
+  sourceChannel?: 'prensa' | 'instagram' | 'x' | 'facebook' | 'youtube' | 'tiktok' | 'telegram';
+  sourceAccount?: string;
+  viralCount?: number;
+  headline: string;
+  summary: string;
+  sourceName: string;
+  sourceUrl?: string;
+  credibility: number;
+  corroboration: 'VERIFICADO' | 'MULTI-FUENTE' | 'UN SOLO MEDIO';
+  category: 'seguridad' | 'inteligencia' | 'vialidad' | 'servicios' | 'clima';
+  severity: 'critica' | 'alta' | 'media' | 'baja';
+  isAlert: boolean;
+  municipio: string;
+  eje: string;
+  sector: string;
+  lat: number;
+  lng: number;
+  publishedLabel: string;
+  timestampMs?: number;
+}
+
 interface OsintMonitorViewProps {
   alerts: OsintAlert[];
+  liveNewsItems?: LiveOsintFeedCard[];
+  liveNewsLoading?: boolean;
+  liveNewsError?: string | null;
+  liveNewsUpdatedAt?: string | null;
   canOperate: boolean;
   canEditAlert: (alert: OsintAlert) => boolean;
   canDeleteAlert: (alert: OsintAlert) => boolean;
   canVerifyOsint?: (alert: OsintAlert) => boolean;
   canEscalateOsint?: boolean;
+  onRefreshLiveNews?: () => Promise<void> | void;
+  onRegisterLiveNewsItem?: (item: LiveOsintFeedCard) => Promise<void>;
+  onSyncLiveNewsBatch?: (items: LiveOsintFeedCard[]) => Promise<number>;
+  onLocateLiveCoords?: (lat: number, lng: number, zoom?: number) => void;
   onOpenCreate: () => void;
   onEditAlert: (alert: OsintAlert) => void;
   onDeleteAlert: (alert: OsintAlert) => void;
@@ -60,6 +97,16 @@ interface OsintMonitorViewProps {
   onEscalateToIncident: (alert: OsintAlert) => void;
   onFocusOnMap: (alert: OsintAlert) => void;
   onOpenOsintMapLayer: () => void;
+}
+
+function normalizeMatchKey(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .slice(0, 72);
 }
 
 function getAlertMillis(alert: OsintAlert): number {
@@ -85,11 +132,19 @@ function formatRelativeTimeEs(ms: number): string {
 
 export const OsintMonitorView: React.FC<OsintMonitorViewProps> = ({
   alerts,
+  liveNewsItems = [],
+  liveNewsLoading = false,
+  liveNewsError = null,
+  liveNewsUpdatedAt = null,
   canOperate,
   canEditAlert,
   canDeleteAlert,
   canVerifyOsint,
   canEscalateOsint,
+  onRefreshLiveNews,
+  onRegisterLiveNewsItem,
+  onSyncLiveNewsBatch,
+  onLocateLiveCoords,
   onOpenCreate,
   onEditAlert,
   onDeleteAlert,
@@ -105,6 +160,57 @@ export const OsintMonitorView: React.FC<OsintMonitorViewProps> = ({
   const [municipalityFilter, setMunicipalityFilter] = useState<string>('all');
   const [verificationFilter, setVerificationFilter] = useState<'all' | OsintVerificationStatus>('all');
   const [busyAlertId, setBusyAlertId] = useState<string | null>(null);
+  const [registeringLiveId, setRegisteringLiveId] = useState<string | null>(null);
+  const [batchSyncing, setBatchSyncing] = useState(false);
+  const [liveFeedExpanded, setLiveFeedExpanded] = useState(true);
+
+  const registeredKeySet = useMemo(() => {
+    const urls = new Set<string>();
+    const titles = new Set<string>();
+    for (const a of alerts) {
+      if (a.urlFuente?.trim()) urls.add(a.urlFuente.trim().toLowerCase());
+      if (a.titular?.trim()) titles.add(normalizeMatchKey(a.titular));
+    }
+    return { urls, titles };
+  }, [alerts]);
+
+  const isLiveItemRegistered = (item: LiveOsintFeedCard): boolean => {
+    const urlKey = item.sourceUrl?.trim().toLowerCase();
+    if (urlKey && registeredKeySet.urls.has(urlKey)) return true;
+    const titleKey = normalizeMatchKey(item.headline);
+    return Boolean(titleKey && registeredKeySet.titles.has(titleKey));
+  };
+
+  const liveOsintOnly = useMemo(
+    () => liveNewsItems.filter((item) => item.origin === 'osint'),
+    [liveNewsItems]
+  );
+
+  const unregisteredLiveItems = useMemo(
+    () => liveOsintOnly.filter((item) => !isLiveItemRegistered(item)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [liveOsintOnly, registeredKeySet]
+  );
+
+  const handleSingleLiveImport = async (item: LiveOsintFeedCard) => {
+    if (!onRegisterLiveNewsItem || registeringLiveId || batchSyncing) return;
+    try {
+      setRegisteringLiveId(item.id);
+      await onRegisterLiveNewsItem(item);
+    } finally {
+      setRegisteringLiveId(null);
+    }
+  };
+
+  const handleBatchSyncLiveNews = async () => {
+    if (!onSyncLiveNewsBatch || batchSyncing || unregisteredLiveItems.length === 0) return;
+    try {
+      setBatchSyncing(true);
+      await onSyncLiveNewsBatch(unregisteredLiveItems.slice(0, 10));
+    } finally {
+      setBatchSyncing(false);
+    }
+  };
 
   // Media Temperature KPIs (24h & overall intelligence ratios)
   const kpis = useMemo(() => {
@@ -269,6 +375,38 @@ export const OsintMonitorView: React.FC<OsintMonitorViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onRefreshLiveNews && (
+            <button
+              type="button"
+              onClick={() => void onRefreshLiveNews()}
+              disabled={liveNewsLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0E1824] hover:bg-[#152436] border border-cyan-500/45 text-xs font-bold text-cyan-200 transition-colors cursor-pointer disabled:opacity-60"
+              title="Actualizar noticias OSINT en tiempo real del Estado Falcón"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${liveNewsLoading ? 'animate-spin' : ''}`} />
+              <span>{liveNewsLoading ? 'Actualizando...' : 'Actualizar Noticias'}</span>
+            </button>
+          )}
+          {canOperate && onSyncLiveNewsBatch && unregisteredLiveItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleBatchSyncLiveNews()}
+              disabled={batchSyncing}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-800/70 text-xs font-bold text-white shadow-lg shadow-emerald-950/40 transition-colors cursor-pointer"
+              title="Importar automáticamente las últimas noticias reales de Falcón a Alertas OSINT Registradas (sin duplicar)"
+            >
+              {batchSyncing ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <DownloadCloud className="w-4 h-4" />
+              )}
+              <span>
+                {batchSyncing
+                  ? 'Sincronizando...'
+                  : `Sincronizar Noticias (${Math.min(10, unregisteredLiveItems.length)})`}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenOsintMapLayer}
@@ -284,11 +422,197 @@ export const OsintMonitorView: React.FC<OsintMonitorViewProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-xs font-bold text-white shadow-lg shadow-cyan-950/50 transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              Registrar Alerta OSINT
+              Registrar Manual
             </button>
           )}
         </div>
       </div>
+
+      {/* Live Captured Falcón OSINT Stream (Synced with /api/falcon-monitor/feed) */}
+      <section className="bg-[#0E1622] border border-cyan-500/35 rounded-xl overflow-hidden shadow-lg">
+        <div className="px-4 py-2.5 bg-[#101B2A] border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setLiveFeedExpanded((v) => !v)}
+            className="inline-flex items-center gap-2 text-left cursor-pointer"
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+            <span className="text-xs sm:text-sm font-extrabold text-white tracking-tight">
+              Noticias OSINT Captadas en Vivo — Estado Falcón
+            </span>
+            <span className="px-2 py-0.5 rounded bg-cyan-950/90 border border-cyan-500/40 text-[10px] font-mono font-bold text-cyan-200">
+              {liveOsintOnly.length} noticias
+            </span>
+            {unregisteredLiveItems.length > 0 && (
+              <span className="px-2 py-0.5 rounded bg-emerald-950/90 border border-emerald-500/40 text-[10px] font-mono font-bold text-emerald-300">
+                {unregisteredLiveItems.length} nuevas por registrar
+              </span>
+            )}
+            {liveFeedExpanded ? (
+              <ChevronUp className="w-4 h-4 text-slate-400" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-slate-400" />
+            )}
+          </button>
+
+          <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400">
+            {liveNewsUpdatedAt && (
+              <span>
+                Actualizado:{' '}
+                {new Date(liveNewsUpdatedAt).toLocaleTimeString('es-VE', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </span>
+            )}
+            {onRefreshLiveNews && (
+              <button
+                type="button"
+                onClick={() => void onRefreshLiveNews()}
+                disabled={liveNewsLoading}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] text-cyan-300 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${liveNewsLoading ? 'animate-spin' : ''}`} />
+                Refrescar
+              </button>
+            )}
+          </div>
+        </div>
+
+        {liveFeedExpanded && (
+          <div className="p-3 sm:p-4 space-y-3">
+            {liveNewsError && (
+              <div className="rounded-lg border border-amber-500/45 bg-amber-950/35 px-3 py-2 text-xs text-amber-200 flex items-center justify-between gap-2">
+                <span>{liveNewsError}</span>
+                {onRefreshLiveNews && (
+                  <button
+                    type="button"
+                    onClick={() => void onRefreshLiveNews()}
+                    className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 font-bold cursor-pointer shrink-0"
+                  >
+                    Reintentar
+                  </button>
+                )}
+              </div>
+            )}
+
+            {liveNewsLoading && liveOsintOnly.length === 0 ? (
+              <div className="py-8 flex flex-col items-center justify-center gap-2 text-slate-400">
+                <Loader2 className="w-5 h-5 text-cyan-400 animate-spin" />
+                <p className="text-xs font-mono">
+                  Consultando prensa regional y redes sociales del Estado Falcón en tiempo real...
+                </p>
+              </div>
+            ) : liveOsintOnly.length === 0 ? (
+              <div className="py-6 text-center space-y-2">
+                <p className="text-xs text-slate-400">
+                  No se han cargado noticias en vivo aún. Pulsa Actualizar Noticias para consultar NotiFalcón, Cactus24, Nuevo Día, La Mañana y redes de Falcón.
+                </p>
+                {onRefreshLiveNews && (
+                  <button
+                    type="button"
+                    onClick={() => void onRefreshLiveNews()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-xs font-bold text-white cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Cargar Noticias de Falcón Ahora
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 max-h-[380px] overflow-y-auto pr-1">
+                {liveOsintOnly.slice(0, 16).map((item) => {
+                  const alreadySaved = isLiveItemRegistered(item);
+                  const isBusyItem = registeringLiveId === item.id;
+                  const hasSafeLink = isSafeExternalHttpUrl(item.sourceUrl || '');
+                  return (
+                    <article
+                      key={item.id}
+                      className={`rounded-lg border p-3 flex flex-col justify-between gap-2 transition-colors ${
+                        alreadySaved
+                          ? 'bg-emerald-950/20 border-emerald-700/40'
+                          : 'bg-[#111926] border-slate-800 hover:border-cyan-500/50'
+                      }`}
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-cyan-300 font-bold uppercase">
+                              {item.sourceName}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-950/80 border border-emerald-500/35 text-emerald-300 font-bold">
+                              CRED {item.credibility}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                              {item.municipio}
+                            </span>
+                          </div>
+                          <span className="text-slate-400">{item.publishedLabel}</span>
+                        </div>
+                        <h3 className="text-xs sm:text-sm font-bold text-white leading-snug line-clamp-2">
+                          {item.headline}
+                        </h3>
+                        {item.summary && (
+                          <p className="text-[11px] text-slate-400 line-clamp-2 leading-relaxed">
+                            {item.summary}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-800/80">
+                        <div className="flex items-center gap-1.5">
+                          {onLocateLiveCoords && (
+                            <button
+                              type="button"
+                              onClick={() => onLocateLiveCoords(item.lat, item.lng, 13)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-200 cursor-pointer"
+                            >
+                              <MapPin className="w-3 h-3 text-sky-400" />
+                              Ubicar
+                            </button>
+                          )}
+                          {hasSafeLink && item.sourceUrl && (
+                            <a
+                              href={item.sourceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] text-cyan-300 hover:text-cyan-200"
+                            >
+                              <span>Fuente</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </div>
+
+                        {alreadySaved ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-950/70 border border-emerald-500/40 text-[11px] font-bold text-emerald-300">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Registrada
+                          </span>
+                        ) : canOperate && onRegisterLiveNewsItem ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleSingleLiveImport(item)}
+                            disabled={isBusyItem || batchSyncing}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-60 text-[11px] font-bold text-white cursor-pointer"
+                          >
+                            {isBusyItem ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Plus className="w-3 h-3" />
+                            )}
+                            Registrar Alerta
+                          </button>
+                        ) : null}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
       {/* 4 Media Temperature KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
@@ -555,14 +879,37 @@ export const OsintMonitorView: React.FC<OsintMonitorViewProps> = ({
 
       {/* Real-time OSINT Feed */}
       {filteredAlerts.length === 0 ? (
-        <div className="bg-[#111824] border border-slate-800 rounded-xl p-10 text-center space-y-2">
-          <Radio className="w-8 h-8 text-slate-600 mx-auto" />
-          <p className="text-sm font-bold text-slate-300">
-            No hay alertas OSINT que coincidan con los filtros seleccionados.
+        <div className="bg-[#111824] border border-slate-800 rounded-xl p-8 text-center space-y-3">
+          <Radio className="w-8 h-8 text-cyan-500/60 mx-auto" />
+          <p className="text-sm font-bold text-slate-200">
+            {alerts.length === 0
+              ? 'Aún no hay alertas OSINT guardadas en la base de Sala Situacional.'
+              : 'No hay alertas OSINT que coincidan con los filtros seleccionados.'}
           </p>
-          <p className="text-xs text-slate-500">
-            Ajusta los filtros o registra una nueva alerta desde prensa regional o redes sociales.
+          <p className="text-xs text-slate-400 max-w-xl mx-auto">
+            {alerts.length === 0
+              ? 'Pulsa "Sincronizar Noticias" para importar automáticamente las últimas noticias reales del Estado Falcón desde NotiFalcón, Cactus24, Nuevo Día y redes sociales, o registra una alerta individual desde el panel superior.'
+              : 'Ajusta los filtros o registra una nueva alerta desde prensa regional o redes sociales.'}
           </p>
+          {alerts.length === 0 && canOperate && onSyncLiveNewsBatch && unregisteredLiveItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleBatchSyncLiveNews()}
+              disabled={batchSyncing}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white cursor-pointer"
+            >
+              {batchSyncing ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <DownloadCloud className="w-4 h-4" />
+              )}
+              <span>
+                {batchSyncing
+                  ? 'Importando noticias reales...'
+                  : `Importar ${Math.min(10, unregisteredLiveItems.length)} Noticias en Vivo de Falcón`}
+              </span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">

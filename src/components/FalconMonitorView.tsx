@@ -159,6 +159,8 @@ interface FalconMonitorViewProps {
   onEscalateOsintToIncident?: (alert: OsintAlert) => void;
   onFocusOsintOnMap?: (alert: OsintAlert) => void;
   onOpenOsintMapLayer?: () => void;
+  onRegisterLiveOsintItem?: (item: FalconMonitorFeedItem) => Promise<void>;
+  onSyncLiveOsintBatch?: (items: FalconMonitorFeedItem[]) => Promise<number>;
 }
 
 const FALCON_CENTER: [number, number] = [11.22, -69.68];
@@ -432,8 +434,11 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
   onEscalateOsintToIncident,
   onFocusOsintOnMap,
   onOpenOsintMapLayer,
+  onRegisterLiveOsintItem,
+  onSyncLiveOsintBatch,
 }) => {
   const [monitorSubTab, setMonitorSubTab] = useState<'live' | 'alerts'>('live');
+  const [registeringFeedId, setRegisteringFeedId] = useState<string | null>(null);
   const [showTopAiBanner, setShowTopAiBanner] = useState(true);
   const [selectedAxis, setSelectedAxis] = useState<FalconMonitorAxis>('Todos');
   const [selectedCategory, setSelectedCategory] = useState<FalconMonitorCategory>('todos');
@@ -810,13 +815,57 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
     }
   }, []);
 
-  // Auto-load OSINT news + environmental/CRP telemetry once when opening Monitor Falcón
+  // Auto-load OSINT news + environmental/CRP telemetry once auth is ready when opening Monitor Falcón
   useEffect(() => {
     if (hasAutoLoadedOsintRef.current) return;
+    if (!auth.currentUser) return;
     hasAutoLoadedOsintRef.current = true;
     void fetchOsintFeed({ axis: 'Todos', category: 'todos', query: '', maxAgeHours: 48 });
     void fetchTelemetry(false);
   }, [fetchOsintFeed, fetchTelemetry]);
+
+  // If user opens "Alertas OSINT Registradas" and live feed is empty & idle, trigger a live fetch immediately
+  useEffect(() => {
+    if (monitorSubTab === 'alerts' && osintItems.length === 0 && !osintLoading && auth.currentUser) {
+      void fetchOsintFeed({ axis: 'Todos', category: 'todos', query: '', maxAgeHours: 48 });
+    }
+  }, [monitorSubTab, osintItems.length, osintLoading, fetchOsintFeed]);
+
+  const registeredOsintLookup = useMemo(() => {
+    const urls = new Set<string>();
+    const titles = new Set<string>();
+    for (const a of osintAlerts) {
+      if (a.urlFuente?.trim()) urls.add(a.urlFuente.trim().toLowerCase());
+      if (a.titular?.trim()) {
+        titles.add(
+          a.titular
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9]+/g, ' ')
+            .trim()
+            .slice(0, 72)
+        );
+      }
+    }
+    return { urls, titles };
+  }, [osintAlerts]);
+
+  const isFeedItemRegisteredAsAlert = useCallback(
+    (item: FalconMonitorFeedItem) => {
+      const urlKey = item.sourceUrl?.trim().toLowerCase();
+      if (urlKey && registeredOsintLookup.urls.has(urlKey)) return true;
+      const titleKey = item.headline
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+        .slice(0, 72);
+      return Boolean(titleKey && registeredOsintLookup.titles.has(titleKey));
+    },
+    [registeredOsintLookup]
+  );
 
   // Automatic 2-minute background refresh while tab is visible (zero AI quota, zero Firestore reads)
   useEffect(() => {
@@ -1673,11 +1722,21 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
           <div className="rounded-xl border border-slate-800 bg-[#0B1117] overflow-hidden">
             <OsintMonitorView
               alerts={osintAlerts}
+              liveNewsItems={osintItems}
+              liveNewsLoading={osintLoading}
+              liveNewsError={osintError}
+              liveNewsUpdatedAt={osintUpdatedAt}
               canOperate={canOperateOsint}
               canEditAlert={canEditOsintAlert ?? (() => false)}
               canDeleteAlert={canDeleteOsintAlert ?? (() => false)}
               canVerifyOsint={canVerifyOsint}
               canEscalateOsint={canEscalateOsint}
+              onRefreshLiveNews={() =>
+                fetchOsintFeed({ axis: 'Todos', category: 'todos', query: '', forceRefresh: true })
+              }
+              onRegisterLiveNewsItem={onRegisterLiveOsintItem}
+              onSyncLiveNewsBatch={onSyncLiveOsintBatch}
+              onLocateLiveCoords={(lat, lng, zoom) => onLocateOnMainMap(lat, lng, zoom ?? 13)}
               onOpenCreate={onOpenCreateOsint ?? (() => {})}
               onEditAlert={onEditOsintAlert ?? (() => {})}
               onDeleteAlert={onDeleteOsintAlert ?? (() => {})}
@@ -2768,6 +2827,36 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                             <span>Fuente</span>
                             <ExternalLink className="w-3 h-3" />
                           </a>
+                        )}
+                        {item.origin === 'osint' && canOperateOsint && onRegisterLiveOsintItem && (
+                          isFeedItemRegisteredAsAlert(item) ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-950/70 border border-emerald-500/45 text-[11px] font-mono font-bold text-emerald-300">
+                              <Check className="w-3 h-3" />
+                              En Alertas OSINT
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={registeringFeedId === item.id}
+                              onClick={async () => {
+                                try {
+                                  setRegisteringFeedId(item.id);
+                                  await onRegisterLiveOsintItem(item);
+                                } finally {
+                                  setRegisteringFeedId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-sky-600/90 hover:bg-sky-500 disabled:opacity-60 border border-sky-400/50 text-[11px] font-mono font-bold text-white cursor-pointer"
+                              title="Registrar esta noticia en Alertas OSINT Registradas para verificación y seguimiento en mapa"
+                            >
+                              {registeringFeedId === item.id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Plus className="w-3 h-3" />
+                              )}
+                              Registrar Alerta OSINT
+                            </button>
+                          )
                         )}
                       </div>
                       <span className="font-mono text-[11px] text-slate-400">

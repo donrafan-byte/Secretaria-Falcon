@@ -293,7 +293,10 @@ import {
   type OrphanLiveLocationFinding,
 } from './lib/dataAudit';
 import { DataAuditModal } from './components/DataAuditModal';
-import { FalconMonitorView } from './components/FalconMonitorView';
+import {
+  FalconMonitorView,
+  type FalconMonitorFeedItem,
+} from './components/FalconMonitorView';
 import { PlanCandadoBanner } from './components/PlanCandadoBanner';
 import { RoadControlView } from './components/RoadControlView';
 import {
@@ -4680,6 +4683,11 @@ export default function App() {
       return;
     }
     const isPersisted = friendlyForces.some((f) => f.id === target.id);
+    // Clear relocation mode immediately before Firestore write so optimistic snapshot renders in interactive inspect mode
+    setRelocatingFriendly(null);
+    if (mapMode === 'relocate_friendly') {
+      setMapMode('inspect');
+    }
     try {
       if (isPersisted) {
         await updateDoc(doc(db, 'friendlyForces', target.id), {
@@ -4688,20 +4696,23 @@ export default function App() {
           updatedAt: serverTimestamp(),
         });
       } else {
-        const { id, createdAt: _c, updatedAt: _u, ...fields } = target;
-        void _c;
-        void _u;
-        await setDoc(
-          doc(db, 'friendlyForces', id),
-          stripUndefined({
-            ...fields,
-            lat: clamped.lat,
-            lng: clamped.lng,
-            ownerId: user.uid,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          })
-        );
+        const cleanPhone = /^\+?[0-9\-\s]{7,20}$/.test((target.telefono || '').trim())
+          ? target.telefono.trim()
+          : '+58 268-2511911';
+        await setDoc(doc(db, 'friendlyForces', target.id), {
+          ownerId: user.uid,
+          nombre: (target.nombre || 'Organismo OSC').trim().slice(0, 120),
+          organismo: target.organismo,
+          sector: (target.sector || 'Estado Falcón').trim().slice(0, 100),
+          telefono: cleanPhone,
+          frecuenciaRadio: (target.frecuenciaRadio || '').trim().slice(0, 40),
+          capacidad: (target.capacidad || 'Operativo').trim().slice(0, 150),
+          lat: clamped.lat,
+          lng: clamped.lng,
+          disponible: target.disponible !== false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
       }
       void writeAuditLog({
         accion: 'editar',
@@ -4710,10 +4721,6 @@ export default function App() {
         resumen: `Reubicó en mapa organismo "${target.nombre}" (${target.organismo}) a ${formatCoords(clamped.lat, clamped.lng)}.`,
         severidad: 'normal',
       });
-      setRelocatingFriendly(null);
-      if (mapMode === 'relocate_friendly') {
-        setMapMode('inspect');
-      }
       showNotice(
         `Organismo "${target.nombre}" reubicado a ${formatCoords(clamped.lat, clamped.lng)}.`
       );
@@ -5210,6 +5217,11 @@ export default function App() {
     const docId = isRefUnit
       ? `unit_${target.codigo.replace(/[^a-zA-Z0-9_-]/g, '_')}`
       : target.id;
+    // Clear relocation mode immediately before Firestore write so optimistic snapshot renders in interactive inspect mode
+    setRelocatingUnit(null);
+    if (mapMode === 'relocate_unit') {
+      setMapMode('inspect');
+    }
     try {
       if (isRefUnit) {
         const { id: _ignoreId, createdAt: _c, updatedAt: _u, ...fields } = target;
@@ -5241,10 +5253,6 @@ export default function App() {
         resumen: `Reubicó en mapa ${target.codigo} (${target.nombre}) a ${formatCoords(coords.lat, coords.lng)}.`,
         severidad: 'normal',
       });
-      setRelocatingUnit(null);
-      if (mapMode === 'relocate_unit') {
-        setMapMode('inspect');
-      }
       showNotice(`${target.codigo} (${target.nombre}) reubicada y actualizada para toda la SSC Falcón.`);
     } catch (err) {
       showNotice(logFirestoreError(err, OperationType.UPDATE, `zoneUnits/${docId}`));
@@ -5755,6 +5763,259 @@ export default function App() {
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `osintAlerts/${targetId}`);
       throw err;
+    }
+  };
+
+  const buildOsintDocFromLiveItem = (
+    item: FalconMonitorFeedItem,
+    sequenceIndex = 0
+  ) => {
+    const rawTitular = (item.headline || '').replace(/\s+/g, ' ').trim();
+    const titular = (
+      rawTitular.length >= 5 ? rawTitular : `${rawTitular || 'Noticia OSINT'} — Falcón`
+    ).slice(0, 200);
+
+    const rawResumen = (item.summary || '').replace(/\s+/g, ' ').trim();
+    const resumen = (
+      rawResumen.length >= 5
+        ? rawResumen
+        : `${titular} · Reportado en ${item.municipio || 'Estado Falcón'}.`
+    ).slice(0, 600);
+
+    let urlFuente = '';
+    const candidateUrl = (item.sourceUrl || '').trim();
+    if (/^https?:\/\/.+/i.test(candidateUrl)) {
+      if (candidateUrl.length <= 400) {
+        urlFuente = candidateUrl;
+      } else {
+        try {
+          urlFuente = new URL(candidateUrl).origin.slice(0, 400);
+        } catch {
+          urlFuente = '';
+        }
+      }
+    }
+
+    const fuenteCategoria: 'prensa_regional' | 'redes_sociales' | 'reporte_ciudadano' =
+      item.sourceChannel && item.sourceChannel !== 'prensa'
+        ? 'redes_sociales'
+        : 'prensa_regional';
+
+    const rawMedio = (item.sourceName || 'Prensa Regional Falcón').replace(/\s+/g, ' ').trim();
+    const medioFuente = (rawMedio.length >= 2 ? rawMedio : 'Prensa Falcón').slice(0, 100);
+
+    const autorCuenta =
+      item.sourceAccount === 'gerardo_moron'
+        ? '@version_moron_gerardo'
+        : item.sourceAccount === 'notivelita'
+          ? '@notivelita'
+          : '';
+
+    const normalizedText = `${titular} ${resumen}`
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+
+    const categoria:
+      | 'sucesos_seguridad'
+      | 'orden_publico'
+      | 'servicios_publicos'
+      | 'emergencias_clima'
+      | 'rumor_desinformacion' =
+      item.category === 'clima'
+        ? 'emergencias_clima'
+        : item.category === 'servicios'
+          ? 'servicios_publicos'
+          : item.category === 'vialidad'
+            ? /\b(protesta|manifestacion|tranca|cierre vial|cerraron el paso)\b/.test(normalizedText)
+              ? 'orden_publico'
+              : 'emergencias_clima'
+            : /\b(protesta|manifestacion|tranca|cierre de via)\b/.test(normalizedText)
+              ? 'orden_publico'
+              : 'sucesos_seguridad';
+
+    const rawMuni = (item.municipio || 'Miranda').replace(/\s+/g, ' ').trim();
+    const municipio = (rawMuni.length >= 2 ? rawMuni : 'Miranda').slice(0, 80);
+
+    const rawSector = (item.sector || municipio || 'Santa Ana de Coro').replace(/\s+/g, ' ').trim();
+    const sector = (rawSector.length >= 2 ? rawSector : 'Centro').slice(0, 120);
+
+    const validCoords =
+      typeof item.lat === 'number' &&
+      typeof item.lng === 'number' &&
+      Number.isFinite(item.lat) &&
+      Number.isFinite(item.lng) &&
+      item.lat >= 8.5 &&
+      item.lat <= 12.6 &&
+      item.lng >= -72.2 &&
+      item.lng <= -67.8;
+
+    const lat = validCoords ? Number(item.lat.toFixed(5)) : 11.4045;
+    const lng = validCoords ? Number(item.lng.toFixed(5)) : -69.6734;
+
+    const oscAsignado =
+      categoria === 'emergencias_clima'
+        ? 'Protección Civil'
+        : categoria === 'servicios_publicos'
+          ? 'SSC Falcón'
+          : 'Polifalcón';
+
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const suffix = `${String(sequenceIndex + 1).padStart(2, '0')}${Math.random()
+      .toString(36)
+      .slice(2, 5)
+      .toUpperCase()}`;
+    const codigo = `OSINT-${stamp}-${suffix}`.slice(0, 40);
+
+    const mencionesEstimadas = Math.max(
+      1,
+      Math.min(100000, Math.floor(Number(item.viralCount) || 1))
+    );
+
+    const rawReporter = (myOfficerDisplayLabel || user?.email || 'Monitor OSINT Falcón')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const reportadoPor = (rawReporter.length >= 2 ? rawReporter : 'Monitor OSINT').slice(0, 120);
+
+    return {
+      codigo,
+      titular,
+      resumen,
+      urlFuente,
+      fuenteCategoria,
+      medioFuente,
+      autorCuenta,
+      categoria,
+      municipio,
+      sector,
+      lat,
+      lng,
+      verificacion: 'sin_verificar' as const,
+      oscAsignado,
+      notaVerificacion: '',
+      escalatedIncidentId: '',
+      mencionesEstimadas,
+      reportadoPor,
+    };
+  };
+
+  const handleRegisterLiveOsintItem = async (item: FalconMonitorFeedItem) => {
+    if (!user || !canOperateField) {
+      showNotice('No tienes permisos para registrar alertas OSINT.');
+      return;
+    }
+    const normalizeTitle = (raw: string) =>
+      raw
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+        .slice(0, 72);
+    const urlLower = (item.sourceUrl || '').trim().toLowerCase();
+    const titleNorm = normalizeTitle(item.headline);
+    const duplicate = osintAlerts.some(
+      (a) =>
+        (urlLower && a.urlFuente?.trim().toLowerCase() === urlLower) ||
+        (titleNorm && normalizeTitle(a.titular) === titleNorm)
+    );
+    if (duplicate) {
+      showNotice('Esta noticia ya está registrada en Alertas OSINT.');
+      return;
+    }
+
+    const docFields = buildOsintDocFromLiveItem(item, 0);
+    const targetId = makeSafeId('osint');
+    try {
+      await setDoc(doc(db, 'osintAlerts', targetId), {
+        ...docFields,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'crear',
+        entidad: 'osintAlert',
+        entidadId: targetId,
+        resumen: `Importó alerta OSINT en vivo ${docFields.codigo} (${docFields.medioFuente} · ${docFields.municipio}): "${docFields.titular}".`.slice(
+          0,
+          300
+        ),
+        severidad: 'normal',
+      });
+      setLayers((prev) => ({ ...prev, osintAlerts: true }));
+      showNotice(`Noticia registrada en Alertas OSINT (${docFields.codigo}).`);
+    } catch (err) {
+      showNotice(logFirestoreError(err, OperationType.CREATE, `osintAlerts/${targetId}`));
+    }
+  };
+
+  const handleSyncLiveOsintBatch = async (items: FalconMonitorFeedItem[]): Promise<number> => {
+    if (!user || !canOperateField) {
+      showNotice('No tienes permisos para sincronizar alertas OSINT.');
+      return 0;
+    }
+    const normalizeTitle = (raw: string) =>
+      raw
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+        .slice(0, 72);
+
+    const existingUrls = new Set(
+      osintAlerts.map((a) => a.urlFuente?.trim().toLowerCase()).filter(Boolean)
+    );
+    const existingTitles = new Set(
+      osintAlerts.map((a) => normalizeTitle(a.titular)).filter(Boolean)
+    );
+
+    const toCreate: FalconMonitorFeedItem[] = [];
+    for (const item of items) {
+      if (toCreate.length >= 10) break;
+      if (item.origin !== 'osint') continue;
+      const urlKey = (item.sourceUrl || '').trim().toLowerCase();
+      const titleKey = normalizeTitle(item.headline);
+      if ((urlKey && existingUrls.has(urlKey)) || (titleKey && existingTitles.has(titleKey))) {
+        continue;
+      }
+      if (urlKey) existingUrls.add(urlKey);
+      if (titleKey) existingTitles.add(titleKey);
+      toCreate.push(item);
+    }
+
+    if (toCreate.length === 0) {
+      showNotice('Todas las noticias OSINT recientes ya están registradas.');
+      return 0;
+    }
+
+    try {
+      const batch = writeBatch(db);
+      toCreate.forEach((item, idx) => {
+        const docFields = buildOsintDocFromLiveItem(item, idx);
+        const targetId = makeSafeId('osint');
+        batch.set(doc(db, 'osintAlerts', targetId), {
+          ...docFields,
+          ownerId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+      void writeAuditLog({
+        accion: 'crear',
+        entidad: 'osintAlert',
+        entidadId: 'osint_sync_batch',
+        resumen: `Sincronizó ${toCreate.length} noticias OSINT reales del Estado Falcón en Alertas OSINT Registradas.`,
+        severidad: 'normal',
+      });
+      setLayers((prev) => ({ ...prev, osintAlerts: true }));
+      showNotice(`${toCreate.length} noticias reales de Falcón sincronizadas en Alertas OSINT.`);
+      return toCreate.length;
+    } catch (err) {
+      showNotice(logFirestoreError(err, OperationType.CREATE, 'osintAlerts'));
+      return 0;
     }
   };
 
@@ -8262,6 +8523,8 @@ export default function App() {
                   setActiveTab('mapa');
                   setMobileMapPane('mapa');
                 }}
+                onRegisterLiveOsintItem={handleRegisterLiveOsintItem}
+                onSyncLiveOsintBatch={handleSyncLiveOsintBatch}
                 onLocateOnMainMap={(lat, lng, zoom) => {
                   setLayers((prev) => ({
                     ...prev,

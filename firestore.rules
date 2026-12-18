@@ -736,7 +736,7 @@ service cloud.firestore {
         && data.entidad in [
           'sesion', 'perfil', 'commission', 'incident', 'patrolPoint',
           'gangZone', 'friendlyForce', 'zoneUnit', 'fleetVehicle', 'wantedRecord', 'verificationLog',
-          'shiftHandover', 'ovsWeeklyReport', 'cuadrantePaz', 'pacCheckpoint', 'planCandado', 'osintAlert', 'acceso', 'codigo_secreto'
+          'shiftHandover', 'ovsWeeklyReport', 'cuadrantePaz', 'pacCheckpoint', 'planCandado', 'osintAlert', 'preventionActivity', 'acceso', 'codigo_secreto'
         ]
         && data.entidadId is string && data.entidadId.size() <= 128
         && data.resumen is string && data.resumen.size() >= 2 && data.resumen.size() <= 300
@@ -968,6 +968,45 @@ service cloud.firestore {
         && data.mencionesEstimadas is int && data.mencionesEstimadas >= 1 && data.mencionesEstimadas <= 100000
         && data.reportadoPor is string && data.reportadoPor.size() >= 2 && data.reportadoPor.size() <= 120
         && (!('verificadoPor' in data) || (data.verificadoPor is string && data.verificadoPor.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPreventionActivity(data) {
+      return data.keys().hasAll([
+          'ownerId', 'tipoActividad', 'organismos', 'municipio', 'cuadrantePaz',
+          'efectivos', 'unidades', 'motos', 'personasAbordadas', 'duracionHoras',
+          'observacion', 'lat', 'lng', 'fechaActividad', 'registradoPor',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'tipoActividad', 'organismos', 'municipio', 'cuadrantePaz',
+          'efectivos', 'unidades', 'motos', 'personasAbordadas', 'duracionHoras',
+          'observacion', 'lat', 'lng', 'fechaActividad', 'registradoPor',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.tipoActividad in [
+          'despliegue', 'patrullaje', 'jornada_prevencion',
+          'charla_comunitaria', 'dispositivo_vial'
+        ]
+        && data.organismos is list
+        && data.organismos.size() >= 1 && data.organismos.size() <= 15
+        && data.organismos[0] is string && data.organismos[0].size() >= 2 && data.organismos[0].size() <= 80
+        && data.organismos[data.organismos.size() - 1] is string
+        && data.organismos[data.organismos.size() - 1].size() >= 2
+        && data.organismos[data.organismos.size() - 1].size() <= 80
+        && data.municipio is string && data.municipio.size() >= 2 && data.municipio.size() <= 80
+        && data.cuadrantePaz is string && data.cuadrantePaz.size() <= 60
+        && data.efectivos is int && data.efectivos >= 0 && data.efectivos <= 5000
+        && data.unidades is int && data.unidades >= 0 && data.unidades <= 500
+        && data.motos is int && data.motos >= 0 && data.motos <= 500
+        && data.personasAbordadas is int && data.personasAbordadas >= 0 && data.personasAbordadas <= 100000
+        && data.duracionHoras is number && data.duracionHoras >= 0.1 && data.duracionHoras <= 720
+        && data.observacion is string && data.observacion.size() <= 600
+        && isValidGeoCoords(data.lat, data.lng)
+        && data.fechaActividad is string && data.fechaActividad.size() == 10 && data.fechaActividad.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.registradoPor is string && data.registradoPor.size() >= 2 && data.registradoPor.size() <= 120
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1909,6 +1948,36 @@ service cloud.firestore {
         && isValidId(alertId)
         && canEditCatalogs()
         && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Crime Prevention Activities (Overview roles: global read | Operador: create + own read | Admin/Supervisor: edit & delete)
+    match /preventionActivities/{activityId} {
+      allow get: if isVerified() && isValidId(activityId) && isAuthorizedOfficer() && (canViewOperationalOverview() || existing().ownerId == request.auth.uid);
+      allow list: if isVerified() && isAuthorizedOfficer() && (canViewOperationalOverview() || resource.data.ownerId == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(activityId)
+        && isValidPreventionActivity(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && canOperateField();
+      allow update: if isVerified()
+        && isValidId(activityId)
+        && isValidPreventionActivity(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && canEditCatalogs()
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'tipoActividad', 'organismos', 'municipio', 'cuadrantePaz',
+            'efectivos', 'unidades', 'motos', 'personasAbordadas',
+            'duracionHoras', 'observacion', 'lat', 'lng', 'fechaActividad',
+            'registradoPor', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerified() && isValidId(activityId) && canEditCatalogs();
     }
   }
 }

@@ -664,6 +664,7 @@
             "pacCheckpoint",
             "planCandado",
             "osintAlert",
+            "preventionActivity",
             "acceso",
             "codigo_secreto"
           ]
@@ -1017,6 +1018,52 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PreventionActivity": {
+      "title": "PreventionActivity",
+      "description": "Georeferenced crime prevention deployment, preventive patrol, community talk, prevention campaign, or road safety device registered across Estado Falcón.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tipoActividad": {
+          "type": "string",
+          "enum": ["despliegue", "patrullaje", "jornada_prevencion", "charla_comunitaria", "dispositivo_vial"]
+        },
+        "organismos": { "type": "array", "items": { "type": "string", "minLength": 2, "maxLength": 80 } },
+        "municipio": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "cuadrantePaz": { "type": "string", "maxLength": 60 },
+        "efectivos": { "type": "integer", "minimum": 0, "maximum": 5000 },
+        "unidades": { "type": "integer", "minimum": 0, "maximum": 500 },
+        "motos": { "type": "integer", "minimum": 0, "maximum": 500 },
+        "personasAbordadas": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "duracionHoras": { "type": "number", "minimum": 0.1, "maximum": 720 },
+        "observacion": { "type": "string", "maxLength": 600 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "fechaActividad": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "registradoPor": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "tipoActividad",
+        "organismos",
+        "municipio",
+        "cuadrantePaz",
+        "efectivos",
+        "unidades",
+        "motos",
+        "personasAbordadas",
+        "duracionHoras",
+        "observacion",
+        "lat",
+        "lng",
+        "fechaActividad",
+        "registradoPor",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1103,6 +1150,10 @@
     "/osintAlerts/{alertId}": {
       "schema": { "$ref": "#/entities/OsintAlert" },
       "description": "Georeferenced regional press, social media, and citizen OSINT alerts monitored and verified by Sala Situacional SSC Falcón."
+    },
+    "/preventionActivities/{activityId}": {
+      "schema": { "$ref": "#/entities/PreventionActivity" },
+      "description": "Crime prevention activities (deployments, patrols, community talks, prevention campaigns, road safety devices) registered by field operators and analyzed/managed by Command Administration."
     }
   }
 }

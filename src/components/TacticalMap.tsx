@@ -227,6 +227,7 @@ import {
   Send,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   Skull,
   Star,
   Sun,
@@ -270,6 +271,9 @@ import {
   PAC_TYPE_LABELS,
   PATROL_CONDITION_LABELS,
   PLAN_CANDADO_EVENT_LABELS,
+  PREVENTION_ACTIVITY_TYPE_LABELS,
+  PREVENTION_ACTIVITY_TYPE_META,
+  PREVENTION_ACTIVITY_TYPE_SHORT_LABELS,
   ROAD_ACCESS_STATUS_LABELS,
   ROAD_CORRIDOR_LABELS,
   ROAD_TRAFFIC_STATUS_LABELS,
@@ -301,6 +305,7 @@ import {
   type PacCheckpoint,
   type PatrolPoint,
   type PlanCandadoAlert,
+  type PreventionActivity,
   type RoadTrafficStatus,
   type ZoneUnit,
 } from '../types/operations';
@@ -401,6 +406,7 @@ export interface MapLayerVisibility {
   incidents: boolean;
   heatmap: boolean;
   patrolPoints: boolean;
+  preventionActivities: boolean;
   dronePatrols: boolean;
   liveUsers: boolean;
   crimeZones: boolean;
@@ -526,6 +532,11 @@ interface TacticalMapProps {
   canVerifyOsintRecord?: (alert: OsintAlert) => boolean;
   canEscalateOsint?: boolean;
   canLiftPlanCandadoRecord?: (alert: PlanCandadoAlert) => boolean;
+  preventionActivities?: PreventionActivity[];
+  onOpenCreatePrevention?: () => void;
+  onEditPreventionActivity?: (activity: PreventionActivity) => void;
+  onDeletePreventionActivity?: (activity: PreventionActivity) => void;
+  canManagePrevention?: boolean;
 }
 
 const DEFAULT_CENTER = { lat: 11.24, lng: -69.72 };
@@ -548,6 +559,7 @@ type ActivePopup =
   | { kind: 'municipality'; item: MunicipalityBoundary & { lat: number; lng: number } }
   | { kind: 'incident'; item: Incident }
   | { kind: 'patrol'; item: PatrolPoint }
+  | { kind: 'prevention'; item: PreventionActivity }
   | { kind: 'live_user'; item: LiveLocation }
   | { kind: 'gang'; item: GangZone }
   | { kind: 'friendly'; item: FriendlyForce }
@@ -1285,6 +1297,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   canVerifyOsintRecord,
   canEscalateOsint,
   canLiftPlanCandadoRecord,
+  preventionActivities = [],
+  onOpenCreatePrevention,
+  onEditPreventionActivity,
+  onDeletePreventionActivity,
+  canManagePrevention = false,
 }) => {
   const [mapTypeId, setMapTypeId] = useState<TacticalBaseMapStyle>('roadmap');
   const [activePopup, setActivePopup] = useState<ActivePopup>(null);
@@ -2020,6 +2037,18 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 {mapMode === 'mark_patrol' ? 'Cancelar Patrullaje' : 'Punto Patrullado'}
               </button>
 
+              {onOpenCreatePrevention && (
+                <button
+                  type="button"
+                  onClick={onOpenCreatePrevention}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-lime-950/85 text-lime-200 hover:bg-lime-900/90 border border-lime-500/50"
+                  title="Registrar actividad preventiva (despliegue, patrullaje, jornada de prevención, charla o dispositivo vial)"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-lime-300" />
+                  + Prevención
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() =>
@@ -2220,6 +2249,13 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 { key: 'sectorGeofence', label: 'Geocerca' },
                 { key: 'liveUsers', label: isRestrictedOperator ? 'Mi GPS' : 'GPS Vivo' },
                 { key: 'patrolPoints', label: 'Patrullaje' },
+                {
+                  key: 'preventionActivities',
+                  label:
+                    preventionActivities.length > 0
+                      ? `Prevención (${preventionActivities.length})`
+                      : 'Prevención',
+                },
                 { key: 'dronePatrols', label: 'Drones (VANT)' },
                 {
                   key: 'incidents',
@@ -2252,7 +2288,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                             : 'bg-teal-700 text-white'
                         : item.key === 'osintAlerts'
                         ? 'bg-gradient-to-r from-cyan-600 to-purple-600 text-white'
-                        : item.key === 'roadControl'
+                        : item.key === 'preventionActivities'
+                          ? 'bg-lime-700/90 text-lime-50'
+                          : item.key === 'roadControl'
                           ? 'bg-sky-700/90 text-white'
                           : item.key === 'heatmap'
                             ? 'bg-orange-600/90 text-white'
@@ -3363,6 +3401,46 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 );
               })}
 
+          {/* Crime Prevention Activities Layer (Distinct Lime/Teal Shield Markers) */}
+          {layers.preventionActivities &&
+            preventionActivities.map((act) => {
+              const isSelectedPopup =
+                activePopup?.kind === 'prevention' && activePopup.item.id === act.id;
+              const isSpecificRelocate =
+                mapMode.startsWith('relocate_') && mapMode !== 'relocate_any';
+              const meta = PREVENTION_ACTIVITY_TYPE_META[act.tipoActividad];
+              const renderPinOnly = !isSelectedPopup && useCompactFieldPins;
+
+              return (
+                <LeafletMarker
+                  key={`prev-${act.id}`}
+                  position={{ lat: act.lat, lng: act.lng }}
+                  zIndex={isSelectedPopup ? 85 : 36}
+                  clickable={!isSpecificRelocate}
+                  onClick={() => setActivePopup({ kind: 'prevention', item: act })}
+                  title={`Prevención: ${PREVENTION_ACTIVITY_TYPE_LABELS[act.tipoActividad]} — ${act.municipio}`}
+                >
+                  {renderPinOnly ? (
+                    <div className="w-7 h-7 rounded-xl rotate-45 bg-lime-950/95 border-2 border-lime-400 text-lime-200 flex items-center justify-center shadow-lg hover:scale-110 transition-transform">
+                      <ShieldCheck className="w-3.5 h-3.5 -rotate-45 text-lime-300" />
+                    </div>
+                  ) : (
+                    <div
+                      className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border-2 shadow-lg hover:scale-105 transition-transform bg-[#0C1D1A]/95 border-lime-400/90 text-lime-100 ${
+                        isSelectedPopup ? 'ring-2 ring-lime-300 scale-105' : ''
+                      }`}
+                    >
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${meta.dotClass}`} />
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-lime-300" />
+                      <span className="text-[10px] font-bold whitespace-nowrap max-w-[130px] truncate">
+                        {PREVENTION_ACTIVITY_TYPE_SHORT_LABELS[act.tipoActividad]} · {act.municipio}
+                      </span>
+                    </div>
+                  )}
+                </LeafletMarker>
+              );
+            })}
+
           {/* Cuadrantes de Paz del Estado Falcón */}
           {layers.cuadrantesPaz &&
             cuadrantes.map((q) => {
@@ -3862,7 +3940,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                             ? gangZones.find((g) => g.id === activePopup.item.id) ?? activePopup.item
                             : activePopup.kind === 'patrol'
                               ? patrolPoints.find((p) => p.id === activePopup.item.id) ?? activePopup.item
-                              : activePopup.item;
+                              : activePopup.kind === 'prevention'
+                                ? preventionActivities.find((a) => a.id === activePopup.item.id) ?? activePopup.item
+                                : activePopup.item;
 
               if (!Number.isFinite(liveCoords.lat) || !Number.isFinite(liveCoords.lng)) {
                 return null;
@@ -4641,6 +4721,85 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         </button>
                       )}
                     </>
+                  );
+                })()}
+
+                {activePopup.kind === 'prevention' && (() => {
+                  const act =
+                    preventionActivities.find((item) => item.id === activePopup.item.id) ??
+                    activePopup.item;
+                  return (
+                    <div className="min-w-[230px] max-w-[280px] space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-lime-100 text-lime-900 border border-lime-300 text-[10px] font-bold uppercase">
+                          <ShieldCheck className="w-3 h-3 text-lime-700" />
+                          Prevención
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-500">
+                          {act.fechaActividad}
+                        </span>
+                      </div>
+                      <div className="font-bold text-sm text-slate-950 leading-snug">
+                        {PREVENTION_ACTIVITY_TYPE_LABELS[act.tipoActividad]}
+                      </div>
+                      <div className="text-[11px] text-slate-700">
+                        <strong>Municipio:</strong> {act.municipio}
+                        {act.cuadrantePaz ? ` · ${act.cuadrantePaz}` : ''}
+                      </div>
+                      <div className="text-[11px] text-slate-700">
+                        <strong>Organismo(s):</strong> {(act.organismos || []).join(', ')}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1 bg-slate-100 rounded-md p-1.5 text-[10px] text-slate-800">
+                        <div>
+                          <strong>Efectivos:</strong> {act.efectivos}
+                        </div>
+                        <div>
+                          <strong>Und / Motos:</strong> {act.unidades} / {act.motos}
+                        </div>
+                        <div>
+                          <strong>Abordados:</strong> {act.personasAbordadas}
+                        </div>
+                        <div>
+                          <strong>Duración:</strong> {act.duracionHoras} h
+                        </div>
+                      </div>
+                      {act.observacion && (
+                        <p className="text-[11px] text-slate-600 leading-snug">
+                          {act.observacion}
+                        </p>
+                      )}
+                      <div className="text-[10px] text-slate-500">
+                        Registrado por: {act.registradoPor} · {act.lat.toFixed(4)}, {act.lng.toFixed(4)}
+                      </div>
+                      {canManagePrevention && (
+                        <div className="pt-1 border-t border-slate-200 flex items-center gap-1.5">
+                          {onEditPreventionActivity && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActivePopup(null);
+                                onEditPreventionActivity(act);
+                              }}
+                              className="flex-1 py-1 px-2 rounded bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Editar
+                            </button>
+                          )}
+                          {onDeletePreventionActivity && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActivePopup(null);
+                                onDeletePreventionActivity(act);
+                              }}
+                              className="py-1 px-2.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Eliminar
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   );
                 })()}
 
@@ -6414,6 +6573,20 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                         <span>Punto Patrullado</span>
                       </button>
 
+                      {onOpenCreatePrevention && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileFabOpen(false);
+                            onOpenCreatePrevention();
+                          }}
+                          className="min-h-[44px] inline-flex items-center gap-2.5 pl-3.5 pr-4 py-2 rounded-2xl bg-[#101824]/95 border border-lime-500/65 text-lime-100 text-xs font-semibold shadow-xl active:scale-[0.97] transition-transform cursor-pointer"
+                        >
+                          <ShieldCheck className="w-4 h-4 text-lime-400 shrink-0" />
+                          <span>+ Prevención</span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => {
@@ -6667,6 +6840,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                       { key: 'osintAlerts', label: 'Capa OSINT / Medios', accent: 'bg-purple-400' },
                       { key: 'cuadrantesPaz', label: 'Cuadrantes de Paz', accent: 'bg-teal-400' },
                       { key: 'patrolPoints', label: 'Puntos Patrullados', accent: 'bg-cyan-400' },
+                      { key: 'preventionActivities', label: 'Prevención', accent: 'bg-lime-400' },
                       { key: 'dronePatrols', label: 'Drones (VANT)', accent: 'bg-violet-400' },
                       {
                         key: 'liveUsers',

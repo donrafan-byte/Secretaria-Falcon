@@ -1841,6 +1841,7 @@ export type AuditEntity =
   | 'pacCheckpoint'
   | 'planCandado'
   | 'osintAlert'
+  | 'preventionActivity'
   | 'acceso'
   | 'codigo_secreto';
 
@@ -1945,6 +1946,7 @@ export const AUDIT_ENTITY_LABELS: Record<AuditEntity, string> = {
   pacCheckpoint: 'PAC / Control Vial',
   planCandado: 'Plan Candado Digital',
   osintAlert: 'Alerta OSINT / Medios',
+  preventionActivity: 'Actividad de Prevención',
   acceso: 'Control de Acceso',
   codigo_secreto: 'Código Secreto',
 };
@@ -2314,6 +2316,104 @@ export interface OsintAlert {
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
+
+// =============================================================================
+// Prevención del Delito y Despliegue Preventivo — SSC Estado Falcón
+// =============================================================================
+
+export type PreventionActivityType =
+  | 'despliegue'
+  | 'patrullaje'
+  | 'jornada_prevencion'
+  | 'charla_comunitaria'
+  | 'dispositivo_vial';
+
+export const PREVENTION_ACTIVITY_TYPE_LABELS: Record<PreventionActivityType, string> = {
+  despliegue: 'Despliegue Preventivo',
+  patrullaje: 'Patrullaje Preventivo',
+  jornada_prevencion: 'Jornada de Prevención del Delito',
+  charla_comunitaria: 'Charla Comunitaria / Escolar',
+  dispositivo_vial: 'Dispositivo Vial Preventivo',
+};
+
+export const PREVENTION_ACTIVITY_TYPE_SHORT_LABELS: Record<PreventionActivityType, string> = {
+  despliegue: 'Despliegue',
+  patrullaje: 'Patrullaje',
+  jornada_prevencion: 'Jornada Prev.',
+  charla_comunitaria: 'Charla Com.',
+  dispositivo_vial: 'Disp. Vial',
+};
+
+export const PREVENTION_ACTIVITY_TYPE_META: Record<
+  PreventionActivityType,
+  { badgeClass: string; colorHex: string; dotClass: string }
+> = {
+  despliegue: {
+    badgeClass: 'bg-teal-950/90 text-teal-200 border border-teal-500/50',
+    colorHex: '#14b8a6',
+    dotClass: 'bg-teal-400',
+  },
+  patrullaje: {
+    badgeClass: 'bg-emerald-950/90 text-emerald-200 border border-emerald-500/50',
+    colorHex: '#10b981',
+    dotClass: 'bg-emerald-400',
+  },
+  jornada_prevencion: {
+    badgeClass: 'bg-cyan-950/90 text-cyan-200 border border-cyan-500/50',
+    colorHex: '#06b6d4',
+    dotClass: 'bg-cyan-400',
+  },
+  charla_comunitaria: {
+    badgeClass: 'bg-violet-950/90 text-violet-200 border border-violet-500/50',
+    colorHex: '#8b5cf6',
+    dotClass: 'bg-violet-400',
+  },
+  dispositivo_vial: {
+    badgeClass: 'bg-amber-950/90 text-amber-200 border border-amber-500/50',
+    colorHex: '#f59e0b',
+    dotClass: 'bg-amber-400',
+  },
+};
+
+export const PREVENTION_ORGANISM_OPTIONS: string[] = [
+  'Polifalcón',
+  'GNB',
+  'PNB',
+  'CICPC',
+  'CONAS',
+  'Polimiranda',
+  'Policarirubana',
+  'ZODI-12 Falcón',
+  'SSC Falcón',
+  'DPD (Prevención del Delito)',
+  'Protección Civil',
+  'Bomberos',
+  'VEN-911',
+  'Guardacostas',
+  'INTT',
+];
+
+export interface PreventionActivity {
+  id: string;
+  ownerId: string;
+  tipoActividad: PreventionActivityType;
+  organismos: string[];
+  municipio: string;
+  cuadrantePaz: string;
+  efectivos: number;
+  unidades: number;
+  motos: number;
+  personasAbordadas: number;
+  duracionHoras: number;
+  observacion: string;
+  lat: number;
+  lng: number;
+  fechaActividad: string; // YYYY-MM-DD
+  registradoPor: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
 
 
 

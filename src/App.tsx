@@ -50,6 +50,7 @@ import {
   Search,
   Settings,
   Shield,
+  ShieldCheck,
   TrafficCone,
   TrendingUp,
   Truck,
@@ -88,6 +89,7 @@ import {
   OPERATION_MODE_LABELS,
   OSINT_VERIFICATION_SHORT_LABELS,
   PLAN_CANDADO_EVENT_LABELS,
+  PREVENTION_ACTIVITY_TYPE_LABELS,
   ROAD_ACCESS_STATUS_LABELS,
   ROAD_TRAFFIC_STATUS_LABELS,
   TRUJILLO_BOUNDS,
@@ -128,6 +130,7 @@ import {
   type PacCheckpoint,
   type PatrolPoint,
   type PlanCandadoAlert,
+  type PreventionActivity,
   type RoadCorridorId,
   type RoadTrafficStatus,
   type ShiftHandover,
@@ -313,12 +316,18 @@ import {
 } from './components/OsintAlertFormModal';
 import { BiIntelligenceDashboardView } from './components/BiIntelligenceDashboardView';
 import { DirectIncidentModal } from './components/DirectIncidentModal';
+import { PreventionView } from './components/PreventionView';
+import {
+  PreventionActivityFormModal,
+  type PreventionActivityFormData,
+} from './components/PreventionActivityFormModal';
 
 type AppTab =
   | 'mapa'
   | 'monitor'
   | 'comando'
   | 'estadisticas'
+  | 'prevencion'
   | 'unidades'
   | 'vial'
   | 'osint'
@@ -403,6 +412,7 @@ export default function App() {
   const [commissions, setCommissions] = useState<Commission[]>([]);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [patrolPoints, setPatrolPoints] = useState<PatrolPoint[]>([]);
+  const [preventionActivities, setPreventionActivities] = useState<PreventionActivity[]>([]);
   const [liveLocations, setLiveLocations] = useState<LiveLocation[]>([]);
   const [gangZones, setGangZones] = useState<GangZone[]>([]);
   const [friendlyForces, setFriendlyForces] = useState<FriendlyForce[]>([]);
@@ -470,6 +480,11 @@ export default function App() {
   const [showRightPanel, setShowRightPanel] = useState(true);
   const [directIncidentModalOpen, setDirectIncidentModalOpen] = useState(false);
   const [mobileFieldReportOpen, setMobileFieldReportOpen] = useState(false);
+  const [preventionModal, setPreventionModal] = useState<{
+    open: boolean;
+    editing: PreventionActivity | null;
+    initialCoords: { lat: number; lng: number } | null;
+  }>({ open: false, editing: null, initialCoords: null });
 
   useEffect(() => {
     const readNativeFs = (): boolean => {
@@ -573,6 +588,7 @@ export default function App() {
       incidents: false,
       heatmap: false,
       patrolPoints: false,
+      preventionActivities: false,
       dronePatrols: false,
       liveUsers: false,
       crimeZones: false,
@@ -2149,6 +2165,20 @@ export default function App() {
       (err) => console.error('Snapshot patrolPoints error:', err)
     );
 
+    // Crime Prevention Activities: Operador sees ONLY their own registrations; Overview roles see all
+    const unsubPrevention = onSnapshot(
+      isStrictOperator
+        ? query(collection(db, 'preventionActivities'), where('ownerId', '==', user.uid), limit(200))
+        : query(collection(db, 'preventionActivities'), orderBy('createdAt', 'desc'), limit(400)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<PreventionActivity, 'id'>) }))
+          .sort((a, b) => toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt));
+        setPreventionActivities(list);
+      },
+      (err) => console.error('Snapshot preventionActivities error:', err)
+    );
+
     // Live GPS locations: Operador sees ONLY their own GPS beacon (never other users' routes/locations)
     const unsubLiveUsers = onSnapshot(
       isStrictOperator
@@ -2322,6 +2352,7 @@ export default function App() {
       unsubOsintAlerts();
       unsubCuadrantes();
       unsubPatrols();
+      unsubPrevention();
       unsubLiveUsers();
       unsubWanted();
       unsubVerifications();
@@ -4108,6 +4139,90 @@ export default function App() {
       showNotice(logFirestoreError(err, OperationType.DELETE, `patrolPoints/${pt.id}`));
     }
   };
+
+  const handleSavePreventionActivity = async (
+    payload: PreventionActivityFormData,
+    existingId?: string
+  ) => {
+    if (!user || !canOperateField) {
+      throw new Error('Tu nivel de acceso no permite registrar actividades de prevención.');
+    }
+
+    if (existingId) {
+      if (!canEditCatalogs) {
+        throw new Error('Solo el Administrador o Mando Superior puede editar registros de prevención.');
+      }
+      try {
+        await updateDoc(doc(db, 'preventionActivities', existingId), {
+          ...payload,
+          updatedAt: serverTimestamp(),
+        });
+        void writeAuditLog({
+          accion: 'editar',
+          entidad: 'preventionActivity',
+          entidadId: existingId,
+          resumen: `Editó actividad preventiva (${PREVENTION_ACTIVITY_TYPE_LABELS[payload.tipoActividad]}) en ${payload.municipio}.`,
+          severidad: 'normal',
+        });
+        setLayers((prev) => ({ ...prev, preventionActivities: true }));
+        showNotice(`Actividad de prevención actualizada en ${payload.municipio}.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `preventionActivities/${existingId}`);
+      }
+      return;
+    }
+
+    const id = makeSafeId('prev');
+    try {
+      await setDoc(doc(db, 'preventionActivities', id), {
+        ...payload,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'crear',
+        entidad: 'preventionActivity',
+        entidadId: id,
+        resumen: `Registró ${PREVENTION_ACTIVITY_TYPE_LABELS[payload.tipoActividad]} en ${payload.municipio} (${payload.efectivos} efectivos, ${payload.personasAbordadas} abordados).`,
+        severidad: 'normal',
+      });
+      setLayers((prev) => ({ ...prev, preventionActivities: true }));
+      showNotice(`Actividad preventiva registrada en ${payload.municipio}.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `preventionActivities/${id}`);
+    }
+  };
+
+  const handleDeletePreventionActivity = async (act: PreventionActivity) => {
+    if (!user || !canEditCatalogs) {
+      showNotice('Solo el Administrador o Mando Superior puede eliminar registros de prevención.');
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, 'preventionActivities', act.id));
+      void writeAuditLog({
+        accion: 'eliminar',
+        entidad: 'preventionActivity',
+        entidadId: act.id,
+        resumen: `Eliminó actividad preventiva (${PREVENTION_ACTIVITY_TYPE_LABELS[act.tipoActividad]}) en ${act.municipio}.`,
+        severidad: 'sensible',
+      });
+      showNotice('Registro de prevención eliminado.');
+    } catch (err) {
+      showNotice(logFirestoreError(err, OperationType.DELETE, `preventionActivities/${act.id}`));
+    }
+  };
+
+  const handleLocatePreventionOnMap = useCallback(
+    (act: PreventionActivity) => {
+      setLayers((prev) => ({ ...prev, preventionActivities: true }));
+      setFocusTarget({ lat: act.lat, lng: act.lng, zoom: 14, seq: Date.now() });
+      setActiveTab('mapa');
+      setMobileMapPane('mapa');
+    },
+    []
+  );
 
   const handleSaveCuadrante = async (
     payload: CuadrantePazFormPayload,
@@ -6864,8 +6979,9 @@ export default function App() {
             { id: 'comando', label: 'Comando C2', icon: BarChart3, badge: 0 },
             { id: 'estadisticas', label: 'Estadísticas BI', icon: TrendingUp, badge: 0 },
           ] : []),
-          { id: 'unidades', label: 'Fuerza OSC & GEDO', icon: Building2, badge: 0 },
+          { id: 'prevencion', label: 'Prevención', icon: ShieldCheck, badge: 0 },
           { id: 'vial', label: 'Control Vial', icon: TrafficCone, badge: 0 },
+          { id: 'unidades', label: 'Fuerza OSC & GEDO', icon: Building2, badge: 0 },
           ...(canViewOperationalOverview ? [
             { id: 'comisiones', label: 'Comisiones', icon: Radio, badge: 0 },
           ] : []),
@@ -6909,9 +7025,10 @@ export default function App() {
             { id: 'mapa', label: 'Mapa', icon: MapPin },
             { id: 'comando', label: 'Sala C2', icon: BarChart3 },
             { id: 'estadisticas', label: 'BI', icon: TrendingUp },
+            { id: 'prevencion', label: 'Prevención', icon: ShieldCheck },
+            { id: 'vial', label: 'Vial', icon: TrafficCone },
             { id: 'monitor', label: 'Clima/OSINT', icon: Radar },
             { id: 'unidades', label: 'OSC & GEDO', icon: Building2 },
-            { id: 'vial', label: 'Vial', icon: TrafficCone },
             { id: 'comisiones', label: 'Comisiones', icon: Radio },
             { id: 'verificacion', label: 'SIIPOL', icon: UserCheck },
             { id: 'criminalidad', label: 'Delitos', icon: Flame },
@@ -7280,6 +7397,36 @@ export default function App() {
                         <span className="w-3 h-3 rounded-full bg-white shadow" />
                       </span>
                     </button>
+
+                    {/* Capa Prevención Toggle in Left Sidebar (Operador) */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLayers((prev) => ({
+                          ...prev,
+                          preventionActivities: !prev.preventionActivities,
+                        }))
+                      }
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer ${
+                        layers.preventionActivities
+                          ? 'bg-lime-950/80 border-lime-500/70 text-lime-100'
+                          : 'bg-[#0B1117] border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 text-lime-400 shrink-0" />
+                        <span>Capa Prevención ({preventionActivities.length})</span>
+                      </span>
+                      <span
+                        className={`w-8 h-4 rounded-full p-0.5 transition-colors flex items-center ${
+                          layers.preventionActivities
+                            ? 'bg-lime-500 justify-end'
+                            : 'bg-slate-700 justify-start'
+                        }`}
+                      >
+                        <span className="w-3 h-3 rounded-full bg-white shadow" />
+                      </span>
+                    </button>
                   </div>
 
                   {/* Operator's Own Recent Patrol & Drone Reports */}
@@ -7422,6 +7569,39 @@ export default function App() {
                   <span
                     className={`w-8 h-4 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
                       layers.cuadrantesPaz ? 'bg-teal-500 justify-end' : 'bg-slate-700 justify-start'
+                    }`}
+                  >
+                    <span className="w-3 h-3 rounded-full bg-white shadow" />
+                  </span>
+                </button>
+
+                {/* Dedicated Prevención Map Layer Switch */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLayers((prev) => ({
+                      ...prev,
+                      preventionActivities: !prev.preventionActivities,
+                    }))
+                  }
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer ${
+                    layers.preventionActivities
+                      ? 'bg-lime-950/80 border-lime-500/70 text-lime-100'
+                      : 'bg-[#0B1117] border-slate-800 text-slate-300 hover:border-slate-700'
+                  }`}
+                  title="Activar o desactivar la capa georreferenciada de Prevención en el mapa"
+                >
+                  <span className="inline-flex items-center gap-1.5 truncate">
+                    <ShieldCheck className="w-3.5 h-3.5 text-lime-400 shrink-0" />
+                    <span className="truncate">
+                      Capa Prevención ({preventionActivities.length})
+                    </span>
+                  </span>
+                  <span
+                    className={`w-8 h-4 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
+                      layers.preventionActivities
+                        ? 'bg-lime-500 justify-end'
+                        : 'bg-slate-700 justify-start'
                     }`}
                   >
                     <span className="w-3 h-3 rounded-full bg-white shadow" />
@@ -8026,6 +8206,31 @@ export default function App() {
                   canViewOperationalOverview ? handleOpenIncidentHistory : undefined
                 }
                 patrolPoints={patrolPoints}
+                preventionActivities={preventionActivities}
+                onOpenCreatePrevention={
+                  canOperateField
+                    ? () =>
+                        setPreventionModal({
+                          open: true,
+                          editing: null,
+                          initialCoords: null,
+                        })
+                    : undefined
+                }
+                onEditPreventionActivity={
+                  canEditCatalogs
+                    ? (act) =>
+                        setPreventionModal({
+                          open: true,
+                          editing: act,
+                          initialCoords: null,
+                        })
+                    : undefined
+                }
+                onDeletePreventionActivity={
+                  canEditCatalogs ? (act) => void handleDeletePreventionActivity(act) : undefined
+                }
+                canManagePrevention={canEditCatalogs}
                 liveLocations={liveLocations}
                 gangZones={gangZones}
                 friendlyForces={effectiveFriendlyForces}
@@ -8587,6 +8792,33 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'prevencion' && (
+              <PreventionView
+                activities={preventionActivities}
+                incidents={canViewOperationalOverview ? incidents : []}
+                isStrictOperator={isStrictOperator}
+                canCreate={canOperateField}
+                canManage={canEditCatalogs}
+                canViewGlobalStats={canViewOperationalOverview}
+                onOpenCreate={() =>
+                  setPreventionModal({
+                    open: true,
+                    editing: null,
+                    initialCoords: null,
+                  })
+                }
+                onEdit={(act) =>
+                  setPreventionModal({
+                    open: true,
+                    editing: act,
+                    initialCoords: null,
+                  })
+                }
+                onDelete={handleDeletePreventionActivity}
+                onLocateOnMap={handleLocatePreventionOnMap}
+              />
+            )}
+
             {(activeTab === 'unidades' || activeTab === 'inteligencia') && (
               <ZoneUnitsView
                 zoneUnits={effectiveZoneUnits}
@@ -9118,6 +9350,13 @@ export default function App() {
                         subtitle: 'Despliegue táctico OSC, amenazas GEDO, salud y apresto',
                         Icon: Building2,
                         accent: 'text-emerald-400 bg-emerald-500/12 border-emerald-500/30',
+                      },
+                      {
+                        id: 'prevencion' as const,
+                        title: 'Prevención del Delito',
+                        subtitle: 'Despliegues, patrullajes, jornadas preventivas, KPIs y exportación',
+                        Icon: ShieldCheck,
+                        accent: 'text-lime-300 bg-lime-500/12 border-lime-500/30',
                       },
                       {
                         id: 'vial' as const,
@@ -9893,6 +10132,25 @@ export default function App() {
               modalidad: 'terrestre',
             });
           }}
+        />
+      )}
+      {preventionModal.open && (
+        <PreventionActivityFormModal
+          open={preventionModal.open}
+          editing={preventionModal.editing}
+          initialCoords={preventionModal.initialCoords}
+          liveGpsCoords={(() => {
+            const mine = liveLocations.find((l) => l.uid === user.uid || l.ownerId === user.uid);
+            return mine && Number.isFinite(mine.lat) && Number.isFinite(mine.lng)
+              ? { lat: mine.lat, lng: mine.lng }
+              : null;
+          })()}
+          cuadrantes={effectiveCuadrantes}
+          defaultReporterName={myOfficerDisplayLabel}
+          onClose={() =>
+            setPreventionModal({ open: false, editing: null, initialCoords: null })
+          }
+          onSubmit={handleSavePreventionActivity}
         />
       )}
     </div>

@@ -37,22 +37,18 @@ import {
   type FriendlyForce,
   type GangZone,
   type Incident,
-  type OvsMetricFilterKey,
   type OvsWeeklyReport,
   type PatrolPoint,
+  type PreventionActivity,
   type ShiftHandover,
   type ShiftTurnType,
   type VerificationLog,
   type ZoneUnit,
 } from '../types/operations';
 import type { CommissionInactivityInfo } from '../hooks/useCommissionInactivity';
-import { buildDailyCommandSummary } from '../lib/dailyCommandReport';
-import {
-  printDailyCommandReportOfficial,
-  printShiftHandoverActaOfficial,
-} from '../lib/officialPrint';
+import { printShiftHandoverActaOfficial } from '../lib/officialPrint';
 import { SectorResponseAnalytics } from './SectorResponseAnalytics';
-import { OvsStatsPanel } from './OvsStatsPanel';
+import { resolveSubregionFromMunicipioAndDest } from '../lib/biAnalytics';
 
 export interface ShiftHandoverCreatePayload {
   destacamento: DestacamentoId;
@@ -75,6 +71,7 @@ interface CommandDashboardViewProps {
   incidents: Incident[];
   zoneUnits: ZoneUnit[];
   patrolPoints: PatrolPoint[];
+  preventionActivities?: PreventionActivity[];
   verificationLogs: VerificationLog[];
   gangZones: GangZone[];
   friendlyForces: FriendlyForce[];
@@ -95,15 +92,8 @@ interface CommandDashboardViewProps {
   onRunDataAudit?: () => void;
   onLocateCoords?: (lat: number, lng: number, zoom?: number) => void;
   ovsReports?: OvsWeeklyReport[];
-  selectedOvsYear?: number;
-  selectedOvsReportId?: string;
-  onSelectOvsYear?: (year: number) => void;
-  onSelectOvsReportId?: (reportId: string) => void;
-  canUploadOvs?: boolean;
-  onOpenOvsUploadModal?: () => void;
-  onDeleteOvsReport?: (report: OvsWeeklyReport) => Promise<void>;
-  onOpenOvsMap?: (metric: OvsMetricFilterKey) => void;
-  onFocusOvsMunicipality?: (municipioId: string, metric: OvsMetricFilterKey) => void;
+  onOpenOvsSection?: () => void;
+  onOpenPreventionModule?: () => void;
 }
 
 function formatDateVE(date?: Date | null): string {
@@ -127,6 +117,7 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
   incidents,
   zoneUnits,
   patrolPoints,
+  preventionActivities = [],
   verificationLogs,
   gangZones,
   friendlyForces,
@@ -147,15 +138,8 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
   onRunDataAudit,
   onLocateCoords,
   ovsReports = [],
-  selectedOvsYear = new Date().getFullYear(),
-  selectedOvsReportId = '',
-  onSelectOvsYear,
-  onSelectOvsReportId,
-  canUploadOvs = false,
-  onOpenOvsUploadModal,
-  onDeleteOvsReport,
-  onOpenOvsMap,
-  onFocusOvsMunicipality,
+  onOpenOvsSection,
+  onOpenPreventionModule,
 }) => {
   const [presentationMode, setPresentationMode] = useState(false);
   const [clockNow, setClockNow] = useState(() => new Date());
@@ -217,10 +201,19 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
     ).length;
     const activePersonnel = active.reduce((acc, c) => acc + c.efectivos.length, 0);
     const activeWeapons = active.reduce((acc, c) => acc + c.armamento.length, 0);
-    const totalDetenidos = finalized.reduce(
-      (acc, c) => acc + (c.detenidosCount ?? 0),
+    const incidentDetenidos = scopedIncidents.reduce(
+      (acc, i) => acc + (i.detenidosCount ?? 0),
       0
     );
+    const linkedCommIdsWithDet = new Set(
+      scopedIncidents
+        .filter((i) => i.commissionId && (i.detenidosCount ?? 0) > 0)
+        .map((i) => i.commissionId as string)
+    );
+    const commDetenidos = finalized
+      .filter((c) => !linkedCommIdsWithDet.has(c.id))
+      .reduce((acc, c) => acc + (c.detenidosCount ?? 0), 0);
+    const totalDetenidos = incidentDetenidos + commDetenidos;
     const openIncidents = scopedIncidents.filter((i) => i.estado !== 'cerrada').length;
     const criticalIncidents = scopedIncidents.filter(
       (i) => i.severidad === 'critica' && i.estado !== 'cerrada'
@@ -233,7 +226,13 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
     const vistoBuenoRate =
       finalized.length > 0
         ? Math.round((withVistoBueno.length / finalized.length) * 100)
-        : 100;
+        : null;
+
+    const preventionCount = preventionActivities.length;
+    const preventionCitizens = preventionActivities.reduce(
+      (acc, p) => acc + (p.personasAbordadas ?? 0),
+      0
+    );
 
     return {
       activeCount: active.length,
@@ -251,6 +250,8 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
       criticalIncidents,
       activeGangs,
       wantedHits,
+      preventionCount,
+      preventionCitizens,
       unitsOperative: zoneUnits.filter((u) => u.estadoOperativo !== 'inactivo').length,
       friendlyCount: friendlyForces.filter((f) => f.disponible).length,
     };
@@ -260,12 +261,20 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
     inactivityMap,
     gangZones,
     verificationLogs,
+    preventionActivities,
     zoneUnits,
     friendlyForces,
   ]);
 
-  // Chart 1: Operational Performance by Region / Direction
+  // Chart 1: Operational Performance by Region / Direction (Real Commissions + Incidents + Prevention)
   const destacamentoChartData = useMemo(() => {
+    const subregionToDest: Record<string, DestacamentoId> = {
+      CENTRO: 'REG-CENTRAL',
+      PARAGUANA: 'REG-PARAGUANA',
+      COSTA_ORIENTAL: 'REG-COSTA',
+      SIERRA: 'REG-SIERRA',
+      OCCIDENTE: 'REG-OCCIDENTE',
+    };
     const destIds: DestacamentoId[] = [
       'REG-CENTRAL',
       'REG-PARAGUANA',
@@ -278,18 +287,22 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
     return destIds.map((d) => {
       const list = commissions.filter((c) => (c.destacamento || 'REG-CENTRAL') === d);
       const activas = list.filter((c) => c.estado !== 'finalizada').length;
-      const finalizadas = list.filter((c) => c.estado === 'finalizada').length;
-      const efectivos = list
-        .filter((c) => c.estado !== 'finalizada')
-        .reduce((acc, c) => acc + c.efectivos.length, 0);
+      const novedades = incidents.filter((i) => (i.destacamento || 'REG-CENTRAL') === d).length;
+      const prevencion = preventionActivities.filter((p) => {
+        if (d === 'VIAL-FALCON') return p.tipoActividad === 'dispositivo_vial';
+        if (d === 'SSC-FALCON') return false;
+        const sub = resolveSubregionFromMunicipioAndDest(p.municipio, null);
+        return subregionToDest[sub] === d;
+      }).length;
+      const patrullas = patrolPoints.filter((pt) => (pt.destacamento || 'REG-CENTRAL') === d).length;
       return {
         name: getDestacamentoMeta(d).shortLabel,
-        Activas: activas,
-        Finalizadas: finalizadas,
-        Efectivos: efectivos,
+        Novedades: novedades,
+        Prevencion: prevencion + patrullas,
+        Comisiones: activas,
       };
     });
-  }, [commissions]);
+  }, [commissions, incidents, preventionActivities, patrolPoints]);
 
   // Chart 2: Last 14 days incident trend
   const incidentTrendData = useMemo(() => {
@@ -391,17 +404,10 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
     }
   };
 
-  const handlePrintBriefingPdf = () => {
-    const summary = buildDailyCommandSummary({
-      commissions,
-      incidents,
-      patrolPoints,
-      verificationLogs,
-      window: '24h',
-      destacamento: selectedDestacamento,
-    });
-    printDailyCommandReportOfficial(summary, commissions, incidents, officerLabel);
-  };
+  const latestOvsReport = useMemo(() => {
+    if (ovsReports.length === 0) return null;
+    return [...ovsReports].sort((a, b) => (b.year - a.year) || (b.weekNumber - a.weekNumber))[0];
+  }, [ovsReports]);
 
   const wrapperClass = presentationMode
     ? 'fixed inset-0 z-50 bg-[#070B10] overflow-y-auto p-5 md:p-8 space-y-6'
@@ -482,18 +488,10 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
             type="button"
             onClick={onOpenDailyReport}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-[#192332] hover:bg-[#233248] border border-slate-700 text-slate-200 rounded-md cursor-pointer"
+            title="Ver parte consolidado de comisiones y exportar PDF oficial"
           >
-            <FileBarChart2 className="w-3.5 h-3.5 text-emerald-400" />
-            Parte Comisiones
-          </button>
-
-          <button
-            type="button"
-            onClick={handlePrintBriefingPdf}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-[#7A142B] hover:bg-[#931834] border border-rose-400/50 text-white rounded-md cursor-pointer"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            PDF Oficial
+            <Printer className="w-3.5 h-3.5 text-emerald-400" />
+            Parte Diario / PDF
           </button>
 
           {isCommandAdmin && onExportFullBackup && !presentationMode && (
@@ -566,10 +564,12 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
             <ShieldCheck className="w-4 h-4 text-sky-400" />
           </div>
           <div className="font-mono-tabular text-2xl font-bold text-sky-300">
-            {metrics.vistoBuenoRate}%
+            {metrics.vistoBuenoRate !== null ? `${metrics.vistoBuenoRate}%` : '—'}
           </div>
           <div className="text-[11px] text-slate-400">
-            {metrics.withVistoBuenoCount}/{metrics.finalizedCount} firmadas ({metrics.pendingVistoBueno} pend.)
+            {metrics.finalizedCount > 0
+              ? `${metrics.withVistoBuenoCount}/${metrics.finalizedCount} firmadas (${metrics.pendingVistoBueno} pend.)`
+              : 'Sin comisiones cerradas aún'}
           </div>
         </div>
 
@@ -601,14 +601,14 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
 
         <div className="bg-[#111822] border border-slate-800 rounded-lg p-3.5 space-y-1">
           <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-            <span>Unidades / Aliados</span>
-            <Truck className="w-4 h-4 text-indigo-400" />
+            <span>Prevención / Unidades</span>
+            <Truck className="w-4 h-4 text-teal-400" />
           </div>
-          <div className="font-mono-tabular text-2xl font-bold text-indigo-300">
-            {metrics.unitsOperative}
+          <div className="font-mono-tabular text-2xl font-bold text-teal-300">
+            {metrics.preventionCount}
           </div>
           <div className="text-[11px] text-slate-400">
-            {metrics.friendlyCount} aliados · {metrics.activeGangs} zonas GEDO
+            {metrics.preventionCitizens.toLocaleString('es-VE')} abord. · {metrics.unitsOperative} sedes OSC
           </div>
         </div>
 
@@ -647,21 +647,43 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
         onLocateCoords={onLocateCoords}
       />
 
-      {/* Official Weekly OVS Statistics Panel (Strictly Partitioned by Annual Cycle) */}
-      {onSelectOvsYear && onSelectOvsReportId && onOpenOvsUploadModal && (
-        <OvsStatsPanel
-          reports={ovsReports}
-          selectedYear={selectedOvsYear}
-          selectedReportId={selectedOvsReportId}
-          onSelectYear={onSelectOvsYear}
-          onSelectReportId={onSelectOvsReportId}
-          canUpload={canUploadOvs}
-          canDelete={Boolean(onDeleteOvsReport)}
-          onOpenUploadModal={onOpenOvsUploadModal}
-          onDeleteReport={onDeleteOvsReport}
-          onOpenOvsMap={onOpenOvsMap}
-          onFocusMunicipality={onFocusOvsMunicipality}
-        />
+      {/* Compact Cross-Module Access Bar (Avoids duplicating full OVS Panel that lives in Delitos & Histórico) */}
+      {(onOpenOvsSection || onOpenPreventionModule) && !presentationMode && (
+        <div className="bg-[#111822] border border-slate-800 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <FileBarChart2 className="w-4 h-4 text-sky-400 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-white">
+                Observatorio Venezolano de Seguridad (OVS) y Gestión Preventiva
+              </div>
+              <div className="text-[11px] text-slate-400">
+                {latestOvsReport
+                  ? `Último boletín OVS cargado: Semana ${latestOvsReport.weekNumber} (${latestOvsReport.year}) · ${ovsReports.length} reporte(s) registrados`
+                  : 'Consulta los boletines semanales OVS en Delitos & Histórico o el balance preventivo territorial'}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenPreventionModule && (
+              <button
+                type="button"
+                onClick={onOpenPreventionModule}
+                className="px-3 py-1.5 text-xs font-semibold rounded-md bg-teal-950/70 hover:bg-teal-900/80 border border-teal-500/45 text-teal-200 cursor-pointer whitespace-nowrap transition-colors"
+              >
+                Ver Prevención ({metrics.preventionCount}) →
+              </button>
+            )}
+            {onOpenOvsSection && (
+              <button
+                type="button"
+                onClick={onOpenOvsSection}
+                className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[#192332] hover:bg-[#233248] border border-slate-700 text-sky-200 cursor-pointer whitespace-nowrap transition-colors"
+              >
+                Abrir Boletines OVS →
+              </button>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Charts Row */}
@@ -671,10 +693,10 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
             <div>
               <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
                 <BarChart3 className="w-4 h-4 text-emerald-400" />
-                Despliegue Operativo OSC por Eje Territorial
+                Actividad Operativa y Preventiva por Eje Territorial
               </h2>
               <p className="text-[11px] text-slate-400">
-                Comisiones activas, cerradas y efectivos desplegados actualmente
+                Incidencias registradas, despliegues/patrullajes preventivos y comisiones activas por eje
               </p>
             </div>
           </div>
@@ -696,9 +718,9 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
                   }}
                 />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="Activas" fill="#10B981" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="Finalizadas" fill="#38BDF8" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="Efectivos" fill="#F59E0B" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="Prevencion" name="Prevención / Patrullaje" fill="#14B8A6" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="Novedades" name="Novedades" fill="#F59E0B" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="Comisiones" name="Comisiones Activas" fill="#38BDF8" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>

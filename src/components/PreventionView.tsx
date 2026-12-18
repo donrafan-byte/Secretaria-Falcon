@@ -70,7 +70,7 @@ function getIncidentDateMs(inc: Incident): number {
   if (inc.createdAt && typeof inc.createdAt.toMillis === 'function') {
     return inc.createdAt.toMillis();
   }
-  return Date.now();
+  return 0;
 }
 
 function toIsoDate(ms: number): string {
@@ -123,7 +123,7 @@ export const PreventionView: React.FC<PreventionViewProps> = ({
   const [pendingDelete, setPendingDelete] = useState<PreventionActivity | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const nowMs = Date.now();
+  const [nowMs] = useState<number>(() => Date.now());
 
   const availableOrganisms = useMemo(() => {
     const set = new Set<string>(PREVENTION_ORGANISM_OPTIONS);

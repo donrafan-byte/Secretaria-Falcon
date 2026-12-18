@@ -60,8 +60,6 @@ import {
 import { formatCoords, sanitizePhoneForTel } from '../lib/geo';
 import { FleetReadinessView } from './FleetReadinessView';
 import type { FleetVehicleFormPayload } from './FleetVehicleFormModal';
-import { HydroMeteoRiskPanel } from './HydroMeteoRiskPanel';
-import type { HydroMeteoNodeReading } from '../lib/hydroMeteo';
 import { IntelligenceView } from './IntelligenceView';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -113,14 +111,7 @@ interface ZoneUnitsViewProps {
   ) => Promise<void>;
   onDeleteFleetVehicle?: (vehicle: FleetVehicle) => Promise<void>;
   friendlyForces?: FriendlyForce[];
-  hydroMeteoNodes?: HydroMeteoNodeReading[];
-  hydroMeteoLoading?: boolean;
-  hydroMeteoError?: string | null;
-  hydroMeteoUpdatedAtMs?: number | null;
-  hydroMeteoFromCache?: boolean;
-  onRefreshHydroMeteo?: () => void;
-  onFocusHydroNodeOnMap?: (reading: HydroMeteoNodeReading) => void;
-  onDeployHydroPreventive?: (reading: HydroMeteoNodeReading) => void;
+  onOpenHydroMonitor?: () => void;
   gangZones?: GangZone[];
   onAddGangZone?: () => void;
   onEditGangZone?: (zone: GangZone) => void;
@@ -180,14 +171,7 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
   onQuickFleetStatus,
   onDeleteFleetVehicle,
   friendlyForces = [],
-  hydroMeteoNodes = [],
-  hydroMeteoLoading = false,
-  hydroMeteoError = null,
-  hydroMeteoUpdatedAtMs = null,
-  hydroMeteoFromCache = false,
-  onRefreshHydroMeteo,
-  onFocusHydroNodeOnMap,
-  onDeployHydroPreventive,
+  onOpenHydroMonitor,
   gangZones = [],
   onAddGangZone,
   onEditGangZone,
@@ -1231,26 +1215,33 @@ export const ZoneUnitsView: React.FC<ZoneUnitsViewProps> = ({
         </div>
       </div>
 
-      {/* 2B. Monitor Hidrometeorológico y Alertas Preventivas PC / Bomberos */}
-      <HydroMeteoRiskPanel
-        nodes={hydroMeteoNodes}
-        loading={hydroMeteoLoading}
-        error={hydroMeteoError}
-        updatedAtMs={hydroMeteoUpdatedAtMs}
-        fromCache={hydroMeteoFromCache}
-        zoneUnits={zoneUnits}
-        friendlyForces={friendlyForces}
-        isRiskManagementFocused={
-          permissions.isRiskFocused ||
+      {/* 2B. Acceso directo al Monitor HidroMeteo & OSINT unificado (evita duplicidad de paneles) */}
+      {onOpenHydroMonitor &&
+        (permissions.isRiskFocused ||
           selectedCategory === 'gestion_riesgo' ||
           selectedAgency === 'PROTECCION_CIVIL' ||
-          selectedAgency === 'BOMBEROS'
-        }
-        canOperate={canOperate}
-        onRefresh={onRefreshHydroMeteo ?? (() => {})}
-        onFocusMapWeatherNode={onFocusHydroNodeOnMap ?? (() => {})}
-        onDeployPreventiveUnit={onDeployHydroPreventive ?? (() => {})}
-      />
+          selectedAgency === 'BOMBEROS') && (
+          <div className="rounded-xl bg-[#0E1622] border border-cyan-500/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Activity className="w-4 h-4 text-cyan-400 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-white">
+                  Telemetría Hidrometeorológica y Alertas de Riesgo (PC / Bomberos)
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  El monitoreo climático en vivo y las estaciones de riesgo se gestionan de forma centralizada en el Monitor HidroMeteo &amp; OSINT.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenHydroMonitor}
+              className="px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/45 text-cyan-200 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              Abrir Monitor HidroMeteo &amp; OSINT →
+            </button>
+          </div>
+        )}
 
       {/* 3. KPI Summary Cards (Consolidated or Filtered by Selected OSC/Component) */}
       <div className="space-y-2">

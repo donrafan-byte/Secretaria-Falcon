@@ -37,6 +37,7 @@ interface PreventionActivityFormModalProps {
   open: boolean;
   editing?: PreventionActivity | null;
   initialCoords?: { lat: number; lng: number } | null;
+  defaultMunicipio?: string | null;
   liveGpsCoords?: { lat: number; lng: number } | null;
   cuadrantes: CuadrantePaz[];
   defaultReporterName: string;
@@ -72,6 +73,7 @@ export const PreventionActivityFormModal: React.FC<PreventionActivityFormModalPr
   open,
   editing,
   initialCoords,
+  defaultMunicipio,
   liveGpsCoords,
   cuadrantes,
   defaultReporterName,
@@ -175,9 +177,13 @@ export const PreventionActivityFormModal: React.FC<PreventionActivityFormModalPr
     }
 
     // New record defaults
+    const targetMunicipio =
+      defaultMunicipio && FALCON_MUNICIPALITIES.includes(defaultMunicipio)
+        ? defaultMunicipio
+        : 'Miranda';
     setTipoActividad('despliegue');
     setOrganismos(['Polifalcón']);
-    setMunicipio('Miranda');
+    setMunicipio(targetMunicipio);
     setCuadrantePaz('');
     setEfectivos('6');
     setUnidades('1');
@@ -188,9 +194,33 @@ export const PreventionActivityFormModal: React.FC<PreventionActivityFormModalPr
     setFechaActividad(getTodayIsoDate());
 
     if (initialCoords) {
-      applyCoordsAndSuggestTerritory(initialCoords, true);
+      applyCoordsAndSuggestTerritory(initialCoords, !defaultMunicipio);
+      if (defaultMunicipio) {
+        const matchC = cuadrantes.find(
+          (c) => c.municipio.toLowerCase() === targetMunicipio.toLowerCase()
+        );
+        if (matchC) {
+          setCuadrantePaz(`${getCuadranteShortCode(matchC)} — ${matchC.nombre}`.slice(0, 60));
+        }
+      }
       setGpsStatus('captured');
-      setGpsHint('Coordenadas tomadas del Mapa Situacional');
+      setGpsHint(
+        defaultMunicipio
+          ? `Coordenadas precargadas para Municipio ${targetMunicipio}`
+          : 'Coordenadas tomadas del Mapa Situacional'
+      );
+    } else if (defaultMunicipio) {
+      const fallback = getMunicipalityFallbackCoords(targetMunicipio);
+      setLat(fallback.lat.toFixed(5));
+      setLng(fallback.lng.toFixed(5));
+      const matchC = cuadrantes.find(
+        (c) => c.municipio.toLowerCase() === targetMunicipio.toLowerCase()
+      );
+      if (matchC) {
+        setCuadrantePaz(`${getCuadranteShortCode(matchC)} — ${matchC.nombre}`.slice(0, 60));
+      }
+      setGpsStatus('captured');
+      setGpsHint(`Ubicación base del Municipio ${targetMunicipio} (editable)`);
     } else if (liveGpsCoords) {
       applyCoordsAndSuggestTerritory(liveGpsCoords, true);
       setGpsStatus('captured');
@@ -202,7 +232,7 @@ export const PreventionActivityFormModal: React.FC<PreventionActivityFormModalPr
       captureBrowserGps(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, editing]);
+  }, [open, editing, defaultMunicipio]);
 
   if (!open) return null;
 

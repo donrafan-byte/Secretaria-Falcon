@@ -484,7 +484,8 @@ export default function App() {
     open: boolean;
     editing: PreventionActivity | null;
     initialCoords: { lat: number; lng: number } | null;
-  }>({ open: false, editing: null, initialCoords: null });
+    defaultMunicipio?: string | null;
+  }>({ open: false, editing: null, initialCoords: null, defaultMunicipio: null });
 
   useEffect(() => {
     const readNativeFs = (): boolean => {
@@ -8749,6 +8750,7 @@ export default function App() {
                 incidents={incidents}
                 zoneUnits={effectiveZoneUnits}
                 patrolPoints={patrolPoints}
+                preventionActivities={preventionActivities}
                 verificationLogs={verificationLogs}
                 gangZones={gangZones}
                 friendlyForces={effectiveFriendlyForces}
@@ -8769,15 +8771,11 @@ export default function App() {
                 onRunDataAudit={isCommandAdmin ? () => void handleRunDataAudit() : undefined}
                 onLocateCoords={focusOnCoords}
                 ovsReports={effectiveOvsReports}
-                selectedOvsYear={selectedOvsYear}
-                selectedOvsReportId={selectedOvsReportId}
-                onSelectOvsYear={handleSelectOvsYear}
-                onSelectOvsReportId={handleSelectOvsReportId}
-                canUploadOvs={canEditCatalogs}
-                onOpenOvsUploadModal={() => setOvsUploadModalOpen(true)}
-                onDeleteOvsReport={canEditCatalogs ? handleDeleteOvsReport : undefined}
-                onOpenOvsMap={handleOpenOvsMap}
-                onFocusOvsMunicipality={handleFocusOvsMunicipality}
+                onOpenOvsSection={() => {
+                  setActiveTab('criminalidad');
+                  setCrimeSectionRequest({ section: 'ovs', seq: Date.now() });
+                }}
+                onOpenPreventionModule={() => setActiveTab('prevencion')}
               />
             )}
 
@@ -8786,9 +8784,35 @@ export default function App() {
                 incidents={incidents}
                 commissions={commissions}
                 patrolPoints={patrolPoints}
+                preventionActivities={preventionActivities}
                 verificationLogs={verificationLogs}
                 zoneUnits={effectiveZoneUnits}
+                pacCheckpoints={effectivePacCheckpoints}
+                fleetVehicles={effectiveFleetVehicles}
                 officerLabel={myOfficerDisplayLabel}
+                canCreatePrevention={canOperateField}
+                onDeployPreventionForMunicipality={(municipio, coords) =>
+                  setPreventionModal({
+                    open: true,
+                    editing: null,
+                    initialCoords: coords,
+                    defaultMunicipio: municipio,
+                  })
+                }
+                onOpenCreateIncident={
+                  canOperateField ? () => setDirectIncidentModalOpen(true) : undefined
+                }
+                onOpenCreatePrevention={
+                  canOperateField
+                    ? () =>
+                        setPreventionModal({
+                          open: true,
+                          editing: null,
+                          initialCoords: null,
+                          defaultMunicipio: null,
+                        })
+                    : undefined
+                }
               />
             )}
 
@@ -8908,17 +8932,7 @@ export default function App() {
                   focusOnCoords(lat, lng, zoom);
                 }}
                 initialSubTab={activeTab === 'inteligencia' ? 'gedo' : undefined}
-                hydroMeteoNodes={hydroDataset?.nodes ?? []}
-                hydroMeteoLoading={hydroLoading}
-                hydroMeteoError={hydroError}
-                hydroMeteoUpdatedAtMs={hydroDataset?.fetchedAtMs ?? null}
-                hydroMeteoFromCache={hydroDataset?.fromCache ?? false}
-                onRefreshHydroMeteo={() => void loadHydroMeteo(true)}
-                onFocusHydroNodeOnMap={(reading) => {
-                  setLayers((prev) => ({ ...prev, weatherRisk: true }));
-                  focusOnCoords(reading.station.lat, reading.station.lng, 11);
-                }}
-                onDeployHydroPreventive={handleDeployHydroPreventive}
+                onOpenHydroMonitor={() => setActiveTab('monitor')}
               />
             )}
 
@@ -10139,6 +10153,7 @@ export default function App() {
           open={preventionModal.open}
           editing={preventionModal.editing}
           initialCoords={preventionModal.initialCoords}
+          defaultMunicipio={preventionModal.defaultMunicipio}
           liveGpsCoords={(() => {
             const mine = liveLocations.find((l) => l.uid === user.uid || l.ownerId === user.uid);
             return mine && Number.isFinite(mine.lat) && Number.isFinite(mine.lng)
@@ -10148,7 +10163,12 @@ export default function App() {
           cuadrantes={effectiveCuadrantes}
           defaultReporterName={myOfficerDisplayLabel}
           onClose={() =>
-            setPreventionModal({ open: false, editing: null, initialCoords: null })
+            setPreventionModal({
+              open: false,
+              editing: null,
+              initialCoords: null,
+              defaultMunicipio: null,
+            })
           }
           onSubmit={handleSavePreventionActivity}
         />

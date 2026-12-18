@@ -1,10 +1,14 @@
 import {
   getDestacamentoMeta,
   getIncidentCategory,
+  TRUJILLO_SECTORS,
   type Commission,
   type DestacamentoId,
+  type FleetVehicle,
   type Incident,
+  type PacCheckpoint,
   type PatrolPoint,
+  type PreventionActivity,
   type VerificationLog,
   type ZoneUnit,
 } from '../types/operations';
@@ -24,15 +28,12 @@ export type BiSubregionId =
   | 'OCCIDENTE'
   | 'SIERRA';
 
-export type BiDataMode = 'consolidado' | 'en_vivo';
-
 export interface BiFilterState {
   timeRange: BiTimeRangePreset;
   customStartDate: string; // YYYY-MM-DD
   customEndDate: string; // YYYY-MM-DD
   subregion: BiSubregionId;
   organismo: string; // 'ALL' or normalized OSC id
-  dataMode: BiDataMode;
 }
 
 export interface BiSubregionMeta {
@@ -140,26 +141,33 @@ export type BiCrimeDomain =
   | 'propiedad'
   | 'personas'
   | 'vial'
-  | 'emergencia';
+  | 'emergencia'
+  | 'prevencion';
 
 export type BiTypologyDomain =
   | 'seguridad_ciudadana'
   | 'orden_publico'
   | 'gestion_riesgo'
-  | 'transito_terrestre';
+  | 'transito_terrestre'
+  | 'prevencion_comunitaria';
 
 export type BiTimeSlotId = 'madrugada' | 'manana' | 'tarde' | 'noche';
 
+export type BiPreventiveGapStatus =
+  | 'brecha_critica'
+  | 'reforzar'
+  | 'equilibrado'
+  | 'preventivo';
+
 export interface BiKpiMetric {
-  id: 'incidencia' | 'efectividad' | 'emergencias' | 'respuesta';
+  id: 'incidencia' | 'efectividad' | 'prevencion' | 'respuesta';
   label: string;
   valueDisplay: string;
   rawValue: number;
   previousDisplay: string;
-  deltaPct: number;
+  deltaPct: number | null;
   deltaLabel: string;
-  /** Semantic tone considering directionality (lower crime / faster response = positive) */
-  tone: 'positive' | 'info' | 'warning' | 'negative';
+  tone: 'positive' | 'info' | 'warning' | 'negative' | 'neutral';
   subtext: string;
 }
 
@@ -172,6 +180,7 @@ export interface BiMunicipalityChartRow {
   personas: number;
   vial: number;
   emergencia: number;
+  prevencion: number;
   total: number;
 }
 
@@ -184,7 +193,6 @@ export interface BiOscEffectivenessRow {
   recuperados: number;
   armas: number;
   preventivos: number;
-  /** Normalized 0..100 values for optional Radar chart comparison */
   radarProcedimientos: number;
   radarAprehendidos: number;
   radarRecuperados: number;
@@ -198,6 +206,7 @@ export interface BiTrendPoint {
   isWeekendOrQuincena: boolean;
   incidencia: number;
   procedimientos: number;
+  prevencion: number;
   emergencias: number;
   vial: number;
 }
@@ -231,10 +240,43 @@ export interface BiPerformanceTableRow {
   incidencias: number;
   procedimientos: number;
   aprehendidos: number;
+  preventivos: number;
   emergenciasPcBomberos: number;
-  tiempoRespuestaMin: number;
-  efectividadPct: number;
+  tiempoRespuestaMin: number | null;
+  efectividadPct: number | null;
   actividadSharePct: number;
+}
+
+export interface BiPreventiveGapRow {
+  municipio: string;
+  subregionId: Exclude<BiSubregionId, 'ALL'>;
+  subregionLabel: string;
+  incidencias: number;
+  incidenciasCriticas: number;
+  actividadesPrevencion: number;
+  patrullajes: number;
+  pacsActivos: number;
+  sedesOsc: number;
+  coberturaTotal: number;
+  ciudadanosAbordados: number;
+  horasPatrullaje: number;
+  ratioCobertura: number | null;
+  prioridad: BiPreventiveGapStatus;
+  lat: number;
+  lng: number;
+}
+
+export interface BiOperationalSnapshot {
+  fleetTotal: number;
+  fleetOperative: number;
+  fleetReadinessPct: number | null;
+  pacsActivos: number;
+  pacsConNovedadVial: number;
+  emergenciasPcBomberos: number;
+  ciudadanosAbordados: number;
+  horasPatrullaje: number;
+  sedesOperativas: number;
+  detenidosPeriodo: number;
 }
 
 export interface BiDashboardAnalytics {
@@ -245,6 +287,7 @@ export interface BiDashboardAnalytics {
   totalLiveMatched: number;
   totalBaselineMatched: number;
   kpis: BiKpiMetric[];
+  operationalSnapshot: BiOperationalSnapshot;
   byMunicipality: BiMunicipalityChartRow[];
   byOrganism: BiOscEffectivenessRow[];
   temporalTrend: BiTrendPoint[];
@@ -254,6 +297,9 @@ export interface BiDashboardAnalytics {
   criticalTimeSlot: BiTimeSlotSummary | null;
   typologyDistribution: BiTypologySlice[];
   performanceTable: BiPerformanceTableRow[];
+  preventiveGapMatrix: BiPreventiveGapRow[];
+  filteredIncidentsPeriod: Incident[];
+  filteredPreventionPeriod: PreventionActivity[];
 }
 
 interface NormalizedBiEvent {
@@ -264,15 +310,22 @@ interface NormalizedBiEvent {
   organismoId: string;
   crimeDomain: BiCrimeDomain;
   typology: BiTypologyDomain;
+  isIncidentRecord: boolean;
+  isIncidentResolved: boolean;
   isCrimeIncident: boolean;
+  isHighCriticalIncident: boolean;
   isPositiveProcedure: boolean;
   isEmergencyService: boolean;
+  isPreventionRecord: boolean;
+  isPatrolRecord: boolean;
   aprehendidos: number;
   recuperados: number;
   armas: number;
   preventivos: number;
-  responseTimeMin: number;
-  source: 'live' | 'baseline';
+  ciudadanosAbordados: number;
+  horasPatrullaje: number;
+  /** Strictly real elapsed minutes from incident creation to attention/closure, or null if unavailable */
+  responseTimeMin: number | null;
 }
 
 const MUNICIPALITY_TO_SUBREGION: Record<string, Exclude<BiSubregionId, 'ALL'>> = {
@@ -371,7 +424,10 @@ export function resolveSubregionFromMunicipioAndDest(
   return 'CENTRO';
 }
 
-function canonicalMunicipalityName(raw?: string | null, subregionFallback: Exclude<BiSubregionId, 'ALL'> = 'CENTRO'): string {
+function canonicalMunicipalityName(
+  raw?: string | null,
+  subregionFallback: Exclude<BiSubregionId, 'ALL'> = 'CENTRO'
+): string {
   const key = (raw || '').trim().toLowerCase();
   if (key && CANONICAL_MUNICIPALITY_NAME[key]) {
     return CANONICAL_MUNICIPALITY_NAME[key];
@@ -397,6 +453,14 @@ function getSubregionLabel(id: Exclude<BiSubregionId, 'ALL'>): string {
     case 'SIERRA':
       return 'Eje Sierra';
   }
+}
+
+function getMunicipalityCentroid(municipio: string): { lat: number; lng: number } {
+  const match = TRUJILLO_SECTORS.find(
+    (s) => s.municipio.toLowerCase() === municipio.toLowerCase()
+  );
+  if (match) return { lat: match.lat, lng: match.lng };
+  return { lat: 11.4045, lng: -69.6734 };
 }
 
 function toTimestampMs(doc: {
@@ -425,6 +489,18 @@ function toTimestampMs(doc: {
   return 0;
 }
 
+function toPreventionTimestampMs(act: PreventionActivity): number {
+  if (act.createdAt) {
+    const created = toTimestampMs({ createdAt: act.createdAt });
+    if (created > 0) return created;
+  }
+  if (act.fechaActividad && /^\d{4}-\d{2}-\d{2}$/.test(act.fechaActividad)) {
+    const parsed = Date.parse(`${act.fechaActividad}T12:00:00`);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
 function inferOrganismFromText(raw?: string | null, fallback = 'POLIFALCON'): string {
   if (!raw || !raw.trim()) return fallback;
   const upper = raw.toUpperCase();
@@ -439,479 +515,16 @@ function inferOrganismFromText(raw?: string | null, fallback = 'POLIFALCON'): st
   if (upper.includes('GOES')) return 'GOES';
   if (upper.includes('SIPEF')) return 'SIPEF';
   if (upper.includes('BOMBERO')) return 'BOMBEROS';
-  if (upper.includes('PROTECCIÓN CIVIL') || upper.includes('PROTECCION CIVIL') || upper.includes('ZOEDAN') || /\bPC\b/.test(upper)) {
+  if (
+    upper.includes('PROTECCIÓN CIVIL') ||
+    upper.includes('PROTECCION CIVIL') ||
+    upper.includes('ZOEDAN') ||
+    /\bPC\b/.test(upper)
+  ) {
     return 'PROTECCION_CIVIL';
   }
   if (upper.includes('POLIFALC') || upper.includes('CPEF')) return 'POLIFALCON';
   return normalizeOscAgencyId(raw);
-}
-
-// Deterministic pseudo-random generator for reproducible 180-day Falcón historical baseline
-function seededHash(seed: number): number {
-  let x = (seed ^ 0x9e3779b9) >>> 0;
-  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b) >>> 0;
-  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35) >>> 0;
-  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
-}
-
-interface MunicipalitySeedProfile {
-  municipio: string;
-  subregion: Exclude<BiSubregionId, 'ALL'>;
-  weight: number;
-  baseResponseMin: number;
-  oscWeights: Array<[string, number]>;
-}
-
-const FALCON_MUNICIPALITY_PROFILES: MunicipalitySeedProfile[] = [
-  {
-    municipio: 'Carirubana',
-    subregion: 'PARAGUANA',
-    weight: 1.45,
-    baseResponseMin: 6.4,
-    oscWeights: [
-      ['POLIFALCON', 26],
-      ['POLICARIRUBANA', 24],
-      ['PNB', 14],
-      ['GNB', 11],
-      ['CICPC', 8],
-      ['CONAS', 4],
-      ['GOES', 4],
-      ['SIPEF', 3],
-      ['BOMBEROS', 3],
-      ['PROTECCION_CIVIL', 3],
-    ],
-  },
-  {
-    municipio: 'Miranda',
-    subregion: 'CENTRO',
-    weight: 1.32,
-    baseResponseMin: 6.8,
-    oscWeights: [
-      ['POLIFALCON', 28],
-      ['POLIMIRANDA', 21],
-      ['PNB', 14],
-      ['GNB', 10],
-      ['CICPC', 7],
-      ['SIPEF', 5],
-      ['GOES', 4],
-      ['ZODI', 3],
-      ['PROTECCION_CIVIL', 4],
-      ['BOMBEROS', 4],
-    ],
-  },
-  {
-    municipio: 'José Laurencio Silva',
-    subregion: 'COSTA_ORIENTAL',
-    weight: 0.92,
-    baseResponseMin: 8.6,
-    oscWeights: [
-      ['POLIFALCON', 28],
-      ['GNB', 20],
-      ['PNB', 14],
-      ['PROTECCION_CIVIL', 14],
-      ['BOMBEROS', 11],
-      ['CICPC', 5],
-      ['ADI', 4],
-      ['CONAS', 4],
-    ],
-  },
-  {
-    municipio: 'Los Taques',
-    subregion: 'PARAGUANA',
-    weight: 0.72,
-    baseResponseMin: 7.9,
-    oscWeights: [
-      ['POLIFALCON', 32],
-      ['PNB', 20],
-      ['GNB', 16],
-      ['POLICARIRUBANA', 8],
-      ['CICPC', 8],
-      ['CONAS', 6],
-      ['PROTECCION_CIVIL', 5],
-      ['BOMBEROS', 5],
-    ],
-  },
-  {
-    municipio: 'Mauroa',
-    subregion: 'OCCIDENTE',
-    weight: 0.62,
-    baseResponseMin: 10.4,
-    oscWeights: [
-      ['GNB', 30],
-      ['POLIFALCON', 28],
-      ['PNB', 14],
-      ['CONAS', 8],
-      ['ADI', 7],
-      ['CICPC', 5],
-      ['PROTECCION_CIVIL', 5],
-      ['BOMBEROS', 3],
-    ],
-  },
-  {
-    municipio: 'Colina',
-    subregion: 'CENTRO',
-    weight: 0.56,
-    baseResponseMin: 8.1,
-    oscWeights: [
-      ['POLIFALCON', 34],
-      ['PNB', 22],
-      ['GNB', 14],
-      ['SIPEF', 8],
-      ['BOMBEROS', 10],
-      ['PROTECCION_CIVIL', 8],
-      ['CICPC', 4],
-    ],
-  },
-  {
-    municipio: 'Zamora',
-    subregion: 'CENTRO',
-    weight: 0.50,
-    baseResponseMin: 8.8,
-    oscWeights: [
-      ['POLIFALCON', 35],
-      ['GNB', 20],
-      ['PNB', 16],
-      ['PROTECCION_CIVIL', 10],
-      ['BOMBEROS', 9],
-      ['CICPC', 5],
-      ['ADI', 5],
-    ],
-  },
-  {
-    municipio: 'Dabajuro',
-    subregion: 'OCCIDENTE',
-    weight: 0.52,
-    baseResponseMin: 9.6,
-    oscWeights: [
-      ['POLIFALCON', 30],
-      ['GNB', 26],
-      ['PNB', 14],
-      ['PROTECCION_CIVIL', 10],
-      ['CONAS', 7],
-      ['ADI', 7],
-      ['BOMBEROS', 6],
-    ],
-  },
-  {
-    municipio: 'Monseñor Iturriza',
-    subregion: 'COSTA_ORIENTAL',
-    weight: 0.48,
-    baseResponseMin: 9.2,
-    oscWeights: [
-      ['POLIFALCON', 28],
-      ['GNB', 22],
-      ['PROTECCION_CIVIL', 18],
-      ['BOMBEROS', 14],
-      ['PNB', 10],
-      ['ADI', 8],
-    ],
-  },
-  {
-    municipio: 'Federación',
-    subregion: 'SIERRA',
-    weight: 0.46,
-    baseResponseMin: 11.2,
-    oscWeights: [
-      ['POLIFALCON', 30],
-      ['GNB', 20],
-      ['BOMBEROS', 16],
-      ['PROTECCION_CIVIL', 14],
-      ['ADI', 10],
-      ['PNB', 6],
-      ['CONAS', 4],
-    ],
-  },
-  {
-    municipio: 'Falcón',
-    subregion: 'PARAGUANA',
-    weight: 0.42,
-    baseResponseMin: 9.5,
-    oscWeights: [
-      ['POLIFALCON', 34],
-      ['GNB', 24],
-      ['PNB', 14],
-      ['PROTECCION_CIVIL', 12],
-      ['ZODI', 8],
-      ['BOMBEROS', 8],
-    ],
-  },
-  {
-    municipio: 'Buchivacoa',
-    subregion: 'OCCIDENTE',
-    weight: 0.36,
-    baseResponseMin: 11.4,
-    oscWeights: [
-      ['GNB', 30],
-      ['POLIFALCON', 30],
-      ['ADI', 16],
-      ['PNB', 10],
-      ['PROTECCION_CIVIL', 8],
-      ['CONAS', 6],
-    ],
-  },
-  {
-    municipio: 'Acosta',
-    subregion: 'COSTA_ORIENTAL',
-    weight: 0.34,
-    baseResponseMin: 10.6,
-    oscWeights: [
-      ['POLIFALCON', 32],
-      ['GNB', 24],
-      ['PROTECCION_CIVIL', 16],
-      ['BOMBEROS', 12],
-      ['ADI', 8],
-      ['PNB', 8],
-    ],
-  },
-  {
-    municipio: 'Petit',
-    subregion: 'SIERRA',
-    weight: 0.30,
-    baseResponseMin: 12.1,
-    oscWeights: [
-      ['POLIFALCON', 32],
-      ['PROTECCION_CIVIL', 22],
-      ['BOMBEROS', 16],
-      ['GNB', 16],
-      ['ADI', 14],
-    ],
-  },
-  {
-    municipio: 'Bolívar',
-    subregion: 'SIERRA',
-    weight: 0.28,
-    baseResponseMin: 11.8,
-    oscWeights: [
-      ['POLIFALCON', 34],
-      ['GNB', 22],
-      ['PROTECCION_CIVIL', 18],
-      ['ADI', 14],
-      ['BOMBEROS', 12],
-    ],
-  },
-  {
-    municipio: 'Urumaco',
-    subregion: 'OCCIDENTE',
-    weight: 0.25,
-    baseResponseMin: 11.0,
-    oscWeights: [
-      ['GNB', 32],
-      ['POLIFALCON', 32],
-      ['PNB', 16],
-      ['ADI', 10],
-      ['PROTECCION_CIVIL', 10],
-    ],
-  },
-  {
-    municipio: 'Democracia',
-    subregion: 'OCCIDENTE',
-    weight: 0.24,
-    baseResponseMin: 12.2,
-    oscWeights: [
-      ['POLIFALCON', 36],
-      ['GNB', 26],
-      ['ADI', 18],
-      ['PROTECCION_CIVIL', 10],
-      ['CONAS', 10],
-    ],
-  },
-  {
-    municipio: 'Unión',
-    subregion: 'SIERRA',
-    weight: 0.22,
-    baseResponseMin: 12.6,
-    oscWeights: [
-      ['POLIFALCON', 36],
-      ['GNB', 24],
-      ['PROTECCION_CIVIL', 20],
-      ['ADI', 20],
-    ],
-  },
-];
-
-function pickWeightedIndex(weights: number[], r: number): number {
-  const total = weights.reduce((a, b) => a + b, 0);
-  if (total <= 0) return 0;
-  let acc = 0;
-  const target = r * total;
-  for (let i = 0; i < weights.length; i++) {
-    acc += weights[i];
-    if (target <= acc) return i;
-  }
-  return weights.length - 1;
-}
-
-function generateRealisticFalconBaselineEvents(
-  startMs: number,
-  endMs: number
-): NormalizedBiEvent[] {
-  const events: NormalizedBiEvent[] = [];
-  const startDay = new Date(startMs);
-  startDay.setHours(0, 0, 0, 0);
-  const endDay = new Date(endMs);
-  endDay.setHours(23, 59, 59, 999);
-
-  const dayCount = Math.max(
-    1,
-    Math.min(200, Math.ceil((endDay.getTime() - startDay.getTime()) / 86_400_000))
-  );
-
-  // Recent trend factor: gradually lower crime incidents & faster response in newer days
-  // so period-over-period comparisons naturally show operational gains when filters change.
-  const nowAnchor = endDay.getTime();
-  const muniWeights = FALCON_MUNICIPALITY_PROFILES.map((m) => m.weight);
-
-  for (let d = 0; d < dayCount; d++) {
-    const dayDate = new Date(startDay.getTime() + d * 86_400_000);
-    const dayNumber = Math.floor(dayDate.getTime() / 86_400_000);
-    const dow = dayDate.getDay(); // 0=Sun, 5=Fri, 6=Sat
-    const dom = dayDate.getDate();
-
-    const isWeekend = dow === 0 || dow === 5 || dow === 6;
-    const isQuincena = (dom >= 14 && dom <= 16) || dom >= 29 || dom <= 2;
-
-    const daysFromNow = Math.max(0, (nowAnchor - dayDate.getTime()) / 86_400_000);
-    const recencyWave = Math.sin(dayNumber * 0.45) * 0.08;
-
-    // 13-24 events per day across Falcón, higher on weekends & quincena
-    const baseDaily = 14 + Math.floor(seededHash(dayNumber * 17) * 5);
-    const multiplier = (isWeekend ? 1.28 : 1) * (isQuincena ? 1.15 : 1) * (1 + recencyWave);
-    const dailyEventsCount = Math.max(8, Math.round(baseDaily * multiplier));
-
-    for (let i = 0; i < dailyEventsCount; i++) {
-      const seed = dayNumber * 997 + i * 37;
-      const r1 = seededHash(seed + 1);
-      const r2 = seededHash(seed + 2);
-      const r3 = seededHash(seed + 3);
-      const r4 = seededHash(seed + 4);
-      const r5 = seededHash(seed + 5);
-
-      const muniIdx = pickWeightedIndex(muniWeights, r1);
-      const profile = FALCON_MUNICIPALITY_PROFILES[muniIdx];
-
-      const oscIdx = pickWeightedIndex(
-        profile.oscWeights.map(([, w]) => w),
-        r2
-      );
-      const organismoId = profile.oscWeights[oscIdx]?.[0] ?? 'POLIFALCON';
-
-      // Hour distribution weighted toward afternoon & night peaks (tarde/noche)
-      const hourBucket = r3;
-      let hour = 14;
-      if (hourBucket < 0.14) {
-        hour = Math.floor(r4 * 6); // 00..05 Madrugada
-      } else if (hourBucket < 0.37) {
-        hour = 6 + Math.floor(r4 * 6); // 06..11 Mañana
-      } else if (hourBucket < 0.67) {
-        hour = 12 + Math.floor(r4 * 6); // 12..17 Tarde
-      } else {
-        hour = 18 + Math.floor(r4 * 6); // 18..23 Noche
-      }
-      const minute = Math.floor(seededHash(seed + 9) * 60);
-      const tsMs = new Date(
-        dayDate.getFullYear(),
-        dayDate.getMonth(),
-        dayDate.getDate(),
-        hour,
-        minute,
-        0,
-        0
-      ).getTime();
-
-      if (tsMs < startMs || tsMs > endMs) continue;
-
-      // Classify event domain & typology coherently by OSC
-      const isRiskAgency =
-        organismoId === 'PROTECCION_CIVIL' || organismoId === 'BOMBEROS';
-
-      let crimeDomain: BiCrimeDomain = 'propiedad';
-      let typology: BiTypologyDomain = 'seguridad_ciudadana';
-      let isCrimeIncident = false;
-
-      if (isRiskAgency) {
-        crimeDomain = r5 < 0.25 ? 'vial' : 'emergencia';
-        typology = r5 < 0.2 ? 'transito_terrestre' : 'gestion_riesgo';
-        isCrimeIncident = false;
-      } else if (r5 < 0.34) {
-        crimeDomain = 'propiedad';
-        typology = 'seguridad_ciudadana';
-        // Slight reduction in recent days reflects improved patrols
-        isCrimeIncident = daysFromNow > 30 ? seededHash(seed + 13) < 0.88 : seededHash(seed + 13) < 0.76;
-      } else if (r5 < 0.50) {
-        crimeDomain = 'personas';
-        typology = 'seguridad_ciudadana';
-        isCrimeIncident = daysFromNow > 30 ? seededHash(seed + 14) < 0.82 : seededHash(seed + 14) < 0.70;
-      } else if (r5 < 0.68) {
-        crimeDomain = 'vial';
-        typology = 'transito_terrestre';
-        isCrimeIncident = false;
-      } else if (r5 < 0.80) {
-        crimeDomain = 'emergencia';
-        typology = 'orden_publico';
-        isCrimeIncident = false;
-      } else {
-        crimeDomain = 'emergencia';
-        typology = 'gestion_riesgo';
-        isCrimeIncident = false;
-      }
-
-      // Operational outcomes (recent days slightly higher operational efficiency)
-      const effBonus = daysFromNow <= 30 ? 0.09 : 0;
-      const isPositiveProcedure =
-        !isRiskAgency && seededHash(seed + 19) < 0.56 + effBonus;
-      const isEmergencyService =
-        isRiskAgency || typology === 'gestion_riesgo' || (crimeDomain === 'vial' && seededHash(seed + 21) < 0.45);
-
-      const aprehendidos =
-        isPositiveProcedure && seededHash(seed + 23) < 0.44
-          ? 1 + (seededHash(seed + 24) < 0.28 ? 1 : 0)
-          : 0;
-      const recuperados =
-        isPositiveProcedure && seededHash(seed + 27) < 0.22 ? 1 : 0;
-      const armas =
-        isPositiveProcedure &&
-        (organismoId === 'GNB' ||
-          organismoId === 'POLIFALCON' ||
-          organismoId === 'CONAS' ||
-          organismoId === 'GOES' ||
-          organismoId === 'CICPC' ||
-          organismoId === 'PNB') &&
-        seededHash(seed + 31) < 0.14
-          ? 1
-          : 0;
-      const preventivos =
-        isRiskAgency || seededHash(seed + 33) < 0.42 ? 1 : 0;
-
-      // Response time in minutes (recent period faster)
-      const jitter = (seededHash(seed + 37) - 0.5) * 3.4;
-      const responseSpeedup = daysFromNow <= 30 ? -0.9 : 0;
-      const responseTimeMin = Math.max(
-        3.2,
-        Number((profile.baseResponseMin + jitter + responseSpeedup).toFixed(1))
-      );
-
-      events.push({
-        id: `base_${dayNumber}_${i}`,
-        timestampMs: tsMs,
-        municipio: profile.municipio,
-        subregion: profile.subregion,
-        organismoId,
-        crimeDomain,
-        typology,
-        isCrimeIncident,
-        isPositiveProcedure,
-        isEmergencyService,
-        aprehendidos,
-        recuperados,
-        armas,
-        preventivos,
-        responseTimeMin,
-        source: 'baseline',
-      });
-    }
-  }
-
-  return events;
 }
 
 function classifyIncidentDomains(inc: Incident): {
@@ -954,7 +567,6 @@ function classifyIncidentDomains(inc: Incident): {
       isEmergencyService: true,
     };
   }
-  // seguridad
   const isPerson =
     inc.tipo === 'violencia_genero' ||
     inc.tipo === 'lesiones_personales' ||
@@ -971,6 +583,7 @@ function normalizeLiveOperationalEvents(params: {
   incidents: Incident[];
   commissions: Commission[];
   patrolPoints: PatrolPoint[];
+  preventionActivities: PreventionActivity[];
   verificationLogs: VerificationLog[];
   zoneUnits: ZoneUnit[];
   startMs: number;
@@ -980,6 +593,7 @@ function normalizeLiveOperationalEvents(params: {
     incidents,
     commissions,
     patrolPoints,
+    preventionActivities,
     verificationLogs,
     zoneUnits,
     startMs,
@@ -1016,13 +630,15 @@ function normalizeLiveOperationalEvents(params: {
     const domains = classifyIncidentDomains(inc);
     const isResolved = inc.estado === 'cerrada' || inc.estado === 'en_atencion';
 
-    let respMin = 8.5;
-    const createdMs = toTimestampMs({ createdAt: inc.createdAt });
-    const updatedMs = toTimestampMs({ updatedAt: inc.updatedAt });
-    if (createdMs && updatedMs && updatedMs > createdMs) {
-      const diffMin = (updatedMs - createdMs) / 60_000;
-      if (diffMin >= 1 && diffMin <= 60) {
-        respMin = Number(diffMin.toFixed(1));
+    let respMin: number | null = null;
+    if (isResolved) {
+      const createdMs = toTimestampMs({ createdAt: inc.createdAt });
+      const updatedMs = toTimestampMs({ updatedAt: inc.updatedAt });
+      if (createdMs > 0 && updatedMs >= createdMs) {
+        const diffMin = Math.max(1, (updatedMs - createdMs) / 60_000);
+        if (diffMin <= 1440) {
+          respMin = Number(diffMin.toFixed(1));
+        }
       }
     }
 
@@ -1041,19 +657,63 @@ function normalizeLiveOperationalEvents(params: {
       organismoId: orgId,
       crimeDomain: domains.crimeDomain,
       typology: domains.typology,
+      isIncidentRecord: true,
+      isIncidentResolved: isResolved,
       isCrimeIncident: domains.isCrimeIncident,
+      isHighCriticalIncident: inc.severidad === 'alta' || inc.severidad === 'critica',
       isPositiveProcedure:
         isResolved ||
         (inc.detenidosCount ?? 0) > 0 ||
         Boolean(inc.armaTipo || inc.armaSerial) ||
         hasRecoveredVehicle,
       isEmergencyService: domains.isEmergencyService,
+      isPreventionRecord: false,
+      isPatrolRecord: false,
       aprehendidos: inc.detenidosCount ?? 0,
       recuperados: hasRecoveredVehicle ? 1 : 0,
       armas: inc.armaTipo || inc.armaSerial ? 1 : 0,
-      preventivos: inc.estado === 'cerrada' ? 1 : 0,
+      preventivos: 0,
+      ciudadanosAbordados: 0,
+      horasPatrullaje: 0,
       responseTimeMin: respMin,
-      source: 'live',
+    });
+  }
+
+  for (const act of preventionActivities) {
+    const tsMs = toPreventionTimestampMs(act);
+    if (!tsMs || tsMs < startMs || tsMs > endMs) continue;
+
+    const subregion = resolveSubregionFromMunicipioAndDest(act.municipio, null);
+    const municipio = canonicalMunicipalityName(act.municipio, subregion);
+    const primaryOrg =
+      act.organismos && act.organismos.length > 0
+        ? inferOrganismFromText(act.organismos[0], 'POLIFALCON')
+        : 'POLIFALCON';
+    const isRoad = act.tipoActividad === 'dispositivo_vial';
+
+    events.push({
+      id: `prev_${act.id}`,
+      timestampMs: tsMs,
+      municipio,
+      subregion,
+      organismoId: primaryOrg,
+      crimeDomain: isRoad ? 'vial' : 'prevencion',
+      typology: isRoad ? 'transito_terrestre' : 'prevencion_comunitaria',
+      isIncidentRecord: false,
+      isIncidentResolved: false,
+      isCrimeIncident: false,
+      isHighCriticalIncident: false,
+      isPositiveProcedure: false,
+      isEmergencyService: false,
+      isPreventionRecord: true,
+      isPatrolRecord: act.tipoActividad === 'patrullaje',
+      aprehendidos: 0,
+      recuperados: 0,
+      armas: 0,
+      preventivos: 1,
+      ciudadanosAbordados: Number(act.personasAbordadas || 0),
+      horasPatrullaje: Number(act.duracionHoras || 0),
+      responseTimeMin: null,
     });
   }
 
@@ -1080,24 +740,30 @@ function normalizeLiveOperationalEvents(params: {
       municipio,
       subregion,
       organismoId: orgId,
-      crimeDomain: comm.modalidad === 'lacustre' ? 'emergencia' : 'propiedad',
+      crimeDomain: comm.modalidad === 'lacustre' ? 'emergencia' : 'prevencion',
       typology:
         orgId === 'PROTECCION_CIVIL' || orgId === 'BOMBEROS'
           ? 'gestion_riesgo'
           : 'seguridad_ciudadana',
+      isIncidentRecord: false,
+      isIncidentResolved: false,
       isCrimeIncident: false,
+      isHighCriticalIncident: false,
       isPositiveProcedure:
         comm.estado === 'finalizada' ||
         comm.resultadoCategoria === 'con_detenidos' ||
         comm.resultadoCategoria === 'incautacion_retencion' ||
         comm.resultadoCategoria === 'apoyo_prestado',
       isEmergencyService: orgId === 'PROTECCION_CIVIL' || orgId === 'BOMBEROS',
+      isPreventionRecord: false,
+      isPatrolRecord: false,
       aprehendidos: comm.detenidosCount ?? 0,
       recuperados: hasVeh ? 1 : 0,
       armas: hasArma ? 1 : 0,
       preventivos: 1,
-      responseTimeMin: 7.4,
-      source: 'live',
+      ciudadanosAbordados: 0,
+      horasPatrullaje: 0,
+      responseTimeMin: null,
     });
   }
 
@@ -1110,7 +776,8 @@ function normalizeLiveOperationalEvents(params: {
       `${pt.compania || ''} ${pt.patrulladoPor}`,
       'POLIFALCON'
     );
-    const isRoad = pt.condicionSector === 'control_vial' || pt.condicionSector === 'via_obstruida';
+    const isRoad =
+      pt.condicionSector === 'control_vial' || pt.condicionSector === 'via_obstruida';
     const isPublicOrder = pt.condicionSector === 'manifestacion_cierre';
 
     events.push({
@@ -1119,21 +786,27 @@ function normalizeLiveOperationalEvents(params: {
       municipio,
       subregion,
       organismoId: orgId,
-      crimeDomain: isRoad ? 'vial' : 'emergencia',
+      crimeDomain: isRoad ? 'vial' : 'prevencion',
       typology: isRoad
         ? 'transito_terrestre'
         : isPublicOrder
           ? 'orden_publico'
-          : 'seguridad_ciudadana',
+          : 'prevencion_comunitaria',
+      isIncidentRecord: false,
+      isIncidentResolved: false,
       isCrimeIncident: false,
+      isHighCriticalIncident: false,
       isPositiveProcedure: false,
       isEmergencyService: false,
+      isPreventionRecord: false,
+      isPatrolRecord: true,
       aprehendidos: 0,
       recuperados: 0,
       armas: 0,
       preventivos: 1,
-      responseTimeMin: 6.9,
-      source: 'live',
+      ciudadanosAbordados: 0,
+      horasPatrullaje: 0,
+      responseTimeMin: null,
     });
   }
 
@@ -1151,17 +824,23 @@ function normalizeLiveOperationalEvents(params: {
       municipio,
       subregion,
       organismoId: orgId,
-      crimeDomain: v.tipo === 'vehiculo' ? 'vial' : 'propiedad',
+      crimeDomain: v.tipo === 'vehiculo' ? 'vial' : 'prevencion',
       typology: 'seguridad_ciudadana',
+      isIncidentRecord: false,
+      isIncidentResolved: false,
       isCrimeIncident: false,
+      isHighCriticalIncident: false,
       isPositiveProcedure: isHit,
       isEmergencyService: false,
+      isPreventionRecord: false,
+      isPatrolRecord: false,
       aprehendidos: v.resultado === 'retenido' ? 1 : 0,
       recuperados: v.tipo === 'vehiculo' && isHit ? 1 : 0,
       armas: 0,
       preventivos: 1,
-      responseTimeMin: 6.2,
-      source: 'live',
+      ciudadanosAbordados: 0,
+      horasPatrullaje: 0,
+      responseTimeMin: null,
     });
   }
 
@@ -1255,7 +934,6 @@ function formatTrendBucketKey(tsMs: number, spanDays: number, hourly: boolean): 
     return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${hr}`;
   }
   if (spanDays > 45) {
-    // Group by ISO week start (Monday)
     const copy = new Date(d);
     copy.setHours(0, 0, 0, 0);
     const day = copy.getDay();
@@ -1270,15 +948,20 @@ function formatTrendBucketKey(tsMs: number, spanDays: number, hourly: boolean): 
   ).padStart(2, '0')}`;
 }
 
-function calcDeltaPct(curr: number, prev: number): number {
-  if (prev <= 0 && curr <= 0) return 0;
-  if (prev <= 0) return 100;
-  return Number((((curr - prev) / prev) * 100).toFixed(1));
-}
-
-function formatSignedPct(val: number, suffix: string): string {
-  const sign = val > 0 ? '+' : '';
-  return `${sign}${val}% ${suffix}`;
+function calcRealDelta(
+  curr: number,
+  prev: number,
+  suffix: string
+): { deltaPct: number | null; deltaLabel: string } {
+  if (prev <= 0 && curr <= 0) {
+    return { deltaPct: null, deltaLabel: 'Sin variación en el período' };
+  }
+  if (prev <= 0 && curr > 0) {
+    return { deltaPct: null, deltaLabel: `Nuevo registro (${curr}) sin base previa` };
+  }
+  const pct = Number((((curr - prev) / prev) * 100).toFixed(1));
+  const sign = pct > 0 ? '+' : '';
+  return { deltaPct: pct, deltaLabel: `${sign}${pct}% ${suffix}` };
 }
 
 export function buildBiIntelligenceDashboard(params: {
@@ -1286,8 +969,11 @@ export function buildBiIntelligenceDashboard(params: {
   incidents: Incident[];
   commissions: Commission[];
   patrolPoints: PatrolPoint[];
+  preventionActivities?: PreventionActivity[];
   verificationLogs: VerificationLog[];
   zoneUnits: ZoneUnit[];
+  pacCheckpoints?: PacCheckpoint[];
+  fleetVehicles?: FleetVehicle[];
   now?: Date;
 }): BiDashboardAnalytics {
   const {
@@ -1295,8 +981,11 @@ export function buildBiIntelligenceDashboard(params: {
     incidents,
     commissions,
     patrolPoints,
+    preventionActivities = [],
     verificationLogs,
     zoneUnits,
+    pacCheckpoints = [],
+    fleetVehicles = [],
     now = new Date(),
   } = params;
 
@@ -1307,16 +996,12 @@ export function buildBiIntelligenceDashboard(params: {
     incidents,
     commissions,
     patrolPoints,
+    preventionActivities,
     verificationLogs,
     zoneUnits,
     startMs: prevStartMs,
     endMs,
   });
-
-  const baselineAll =
-    filter.dataMode === 'consolidado'
-      ? generateRealisticFalconBaselineEvents(prevStartMs, endMs)
-      : [];
 
   const matchesScope = (ev: NormalizedBiEvent): boolean => {
     if (filter.subregion !== 'ALL' && ev.subregion !== filter.subregion) {
@@ -1328,91 +1013,227 @@ export function buildBiIntelligenceDashboard(params: {
     return true;
   };
 
-  const combined = [...liveAll, ...baselineAll].filter(matchesScope);
-  const currentEvents = combined.filter(
+  const scopedAll = liveAll.filter(matchesScope);
+  const currentEvents = scopedAll.filter(
     (e) => e.timestampMs >= startMs && e.timestampMs <= endMs
   );
-  const previousEvents = combined.filter(
+  const previousEvents = scopedAll.filter(
     (e) => e.timestampMs >= prevStartMs && e.timestampMs <= prevEndMs
   );
 
-  // 1. Comparative KPIs
+  // Scoped raw records for Excel export
+  const filteredIncidentsPeriod = incidents.filter((inc) => {
+    const ts = toTimestampMs(inc);
+    if (!ts || ts < startMs || ts > endMs) return false;
+    const sub = resolveSubregionFromMunicipioAndDest(inc.municipio, inc.destacamento);
+    if (filter.subregion !== 'ALL' && sub !== filter.subregion) return false;
+    if (filter.organismo !== 'ALL') {
+      const orgId = inc.organismo
+        ? normalizeOscAgencyId(inc.organismo)
+        : inferOrganismFromText(inc.reportadoPor, 'POLIFALCON');
+      if (orgId !== filter.organismo) return false;
+    }
+    return true;
+  });
+
+  const filteredPreventionPeriod = preventionActivities.filter((act) => {
+    const ts = toPreventionTimestampMs(act);
+    if (!ts || ts < startMs || ts > endMs) return false;
+    const sub = resolveSubregionFromMunicipioAndDest(act.municipio, null);
+    if (filter.subregion !== 'ALL' && sub !== filter.subregion) return false;
+    if (filter.organismo !== 'ALL') {
+      const matchesOrg = (act.organismos || []).some(
+        (o) => inferOrganismFromText(o, 'POLIFALCON') === filter.organismo
+      );
+      if (!matchesOrg) return false;
+    }
+    return true;
+  });
+
+  // 1. Strictly Real Comparative KPIs
+  const currIncidentsAll = currentEvents.filter((e) => e.isIncidentRecord);
+  const prevIncidentsAll = previousEvents.filter((e) => e.isIncidentRecord);
+  const currIncResolved = currIncidentsAll.filter((e) => e.isIncidentResolved).length;
+
   const currCrime = currentEvents.filter((e) => e.isCrimeIncident).length;
   const prevCrime = previousEvents.filter((e) => e.isCrimeIncident).length;
-  const crimeDelta = calcDeltaPct(currCrime, prevCrime);
+  const crimeDeltaInfo = calcRealDelta(currCrime, prevCrime, 'vs. período anterior');
 
   const currProc = currentEvents.filter((e) => e.isPositiveProcedure).length;
   const prevProc = previousEvents.filter((e) => e.isPositiveProcedure).length;
-  const procDelta = calcDeltaPct(currProc, prevProc);
+  const procDeltaInfo = calcRealDelta(currProc, prevProc, 'en procedimientos');
 
   const currDet = currentEvents.reduce((a, b) => a + b.aprehendidos, 0);
   const currRec = currentEvents.reduce((a, b) => a + b.recuperados, 0);
-  const currEffectivenessPct =
-    currentEvents.length > 0
-      ? Number(((currProc / Math.max(1, currCrime + currProc * 0.45)) * 100).toFixed(1))
-      : 0;
+  const currResolutionPct =
+    currIncidentsAll.length > 0
+      ? Number(((currIncResolved / currIncidentsAll.length) * 100).toFixed(1))
+      : null;
 
+  const currPrevActions = currentEvents.filter(
+    (e) => e.isPreventionRecord || e.isPatrolRecord
+  ).length;
+  const prevPrevActions = previousEvents.filter(
+    (e) => e.isPreventionRecord || e.isPatrolRecord
+  ).length;
+  const prevDeltaInfo = calcRealDelta(currPrevActions, prevPrevActions, 'en gestión preventiva');
+  const currCiudadanos = currentEvents.reduce((a, b) => a + b.ciudadanosAbordados, 0);
+  const currHorasPatrullaje = Number(
+    currentEvents.reduce((a, b) => a + b.horasPatrullaje, 0).toFixed(1)
+  );
   const currEmerg = currentEvents.filter((e) => e.isEmergencyService).length;
-  const prevEmerg = previousEvents.filter((e) => e.isEmergencyService).length;
-  const emergDelta = calcDeltaPct(currEmerg, prevEmerg);
 
-  const avgResp = (list: NormalizedBiEvent[]): number => {
-    if (list.length === 0) return 0;
-    const sum = list.reduce((a, b) => a + b.responseTimeMin, 0);
-    return Number((sum / list.length).toFixed(1));
+  const avgRealResponse = (
+    list: NormalizedBiEvent[]
+  ): { avg: number | null; samples: number } => {
+    const valid = list.filter(
+      (e) => e.responseTimeMin !== null && Number.isFinite(e.responseTimeMin)
+    );
+    if (valid.length === 0) return { avg: null, samples: 0 };
+    const sum = valid.reduce((a, b) => a + (b.responseTimeMin ?? 0), 0);
+    return { avg: Number((sum / valid.length).toFixed(1)), samples: valid.length };
   };
-  const currResp = avgResp(currentEvents);
-  const prevResp = avgResp(previousEvents);
-  const respDelta = calcDeltaPct(currResp, prevResp);
+  const currRespObj = avgRealResponse(currentEvents);
+  const prevRespObj = avgRealResponse(previousEvents);
+  const respDeltaInfo =
+    currRespObj.avg !== null && prevRespObj.avg !== null
+      ? calcRealDelta(currRespObj.avg, prevRespObj.avg, 'en tiempo de respuesta')
+      : {
+          deltaPct: null,
+          deltaLabel:
+            currRespObj.samples > 0
+              ? `Basado en ${currRespObj.samples} incidencia(s) atendida(s)`
+              : 'Sin incidencias atendidas o cerradas',
+        };
 
   const kpis: BiKpiMetric[] = [
     {
       id: 'incidencia',
-      label: 'Índice de Incidencia Delictiva Total',
+      label: 'Incidencia Delictiva Registrada',
       valueDisplay: currCrime.toLocaleString('es-VE'),
       rawValue: currCrime,
       previousDisplay: `${prevCrime.toLocaleString('es-VE')} (${previousPeriodLabel})`,
-      deltaPct: crimeDelta,
-      deltaLabel: formatSignedPct(crimeDelta, 'en incidencia delictiva'),
-      tone: crimeDelta <= 0 ? 'positive' : 'negative',
-      subtext: `Sobre ${currentEvents.length.toLocaleString('es-VE')} eventos analizados en el período`,
+      deltaPct: crimeDeltaInfo.deltaPct,
+      deltaLabel: crimeDeltaInfo.deltaLabel,
+      tone:
+        crimeDeltaInfo.deltaPct === null
+          ? 'neutral'
+          : crimeDeltaInfo.deltaPct <= 0
+            ? 'positive'
+            : 'negative',
+      subtext: `${currIncidentsAll.length} novedades totales · ${currEmerg} emergencias PC/B`,
     },
     {
       id: 'efectividad',
-      label: 'Tasa de Efectividad Operativa',
-      valueDisplay: `${Math.min(98.5, currEffectivenessPct).toFixed(1)}%`,
+      label: 'Tasa de Atención y Resolución',
+      valueDisplay: currResolutionPct !== null ? `${currResolutionPct.toFixed(1)}%` : '—',
       rawValue: currProc,
       previousDisplay: `${prevProc.toLocaleString('es-VE')} proc. (${previousPeriodLabel})`,
-      deltaPct: procDelta,
-      deltaLabel: formatSignedPct(procDelta, 'en procedimientos'),
-      tone: procDelta >= 0 ? 'info' : 'warning',
-      subtext: `${currProc.toLocaleString('es-VE')} proc. positivos · ${currDet} detenidos · ${currRec} recup.`,
+      deltaPct: procDeltaInfo.deltaPct,
+      deltaLabel: procDeltaInfo.deltaLabel,
+      tone:
+        procDeltaInfo.deltaPct === null
+          ? 'neutral'
+          : procDeltaInfo.deltaPct >= 0
+            ? 'info'
+            : 'warning',
+      subtext: `${currIncResolved}/${currIncidentsAll.length} atendidas · ${currDet} det. · ${currRec} veh.`,
     },
     {
-      id: 'emergencias',
-      label: 'Emergencias y Servicios Asistenciales',
-      valueDisplay: currEmerg.toLocaleString('es-VE'),
-      rawValue: currEmerg,
-      previousDisplay: `${prevEmerg.toLocaleString('es-VE')} (${previousPeriodLabel})`,
-      deltaPct: emergDelta,
-      deltaLabel: formatSignedPct(emergDelta, 'en atenciones PC/Bomberos'),
-      tone: 'warning',
-      subtext: 'Protección Civil, Bomberos, rescate, prehospitalaria y mitigación',
+      id: 'prevencion',
+      label: 'Gestión Preventiva y Patrullaje',
+      valueDisplay: currPrevActions.toLocaleString('es-VE'),
+      rawValue: currPrevActions,
+      previousDisplay: `${prevPrevActions.toLocaleString('es-VE')} (${previousPeriodLabel})`,
+      deltaPct: prevDeltaInfo.deltaPct,
+      deltaLabel: prevDeltaInfo.deltaLabel,
+      tone:
+        prevDeltaInfo.deltaPct === null
+          ? 'neutral'
+          : prevDeltaInfo.deltaPct >= 0
+            ? 'positive'
+            : 'warning',
+      subtext: `${currCiudadanos.toLocaleString('es-VE')} ciudadanos · ${currHorasPatrullaje} h patrullaje`,
     },
     {
       id: 'respuesta',
-      label: 'Tiempo Promedio de Respuesta en Cuadrantes',
-      valueDisplay: currResp > 0 ? `${currResp.toFixed(1)} min` : '—',
-      rawValue: currResp,
-      previousDisplay: prevResp > 0 ? `${prevResp.toFixed(1)} min (${previousPeriodLabel})` : 'Sin base',
-      deltaPct: respDelta,
-      deltaLabel: formatSignedPct(respDelta, 'en tiempo de respuesta'),
-      tone: respDelta <= 0 ? 'positive' : 'warning',
-      subtext: 'Despacho y llegada de unidades en Cuadrantes de Paz',
+      label: 'Tiempo Promedio de Respuesta Real',
+      valueDisplay: currRespObj.avg !== null ? `${currRespObj.avg.toFixed(1)} min` : '—',
+      rawValue: currRespObj.avg ?? 0,
+      previousDisplay:
+        prevRespObj.avg !== null
+          ? `${prevRespObj.avg.toFixed(1)} min (${previousPeriodLabel})`
+          : 'Sin muestras previas',
+      deltaPct: respDeltaInfo.deltaPct,
+      deltaLabel: respDeltaInfo.deltaLabel,
+      tone:
+        respDeltaInfo.deltaPct === null
+          ? 'neutral'
+          : respDeltaInfo.deltaPct <= 0
+            ? 'positive'
+            : 'warning',
+      subtext:
+        currRespObj.samples > 0
+          ? `Creación → atención/cierre (${currRespObj.samples} muestra${currRespObj.samples === 1 ? '' : 's'})`
+          : 'Se calcula al atender o cerrar novedades reales',
     },
   ];
 
-  // 2. Gráfico 1: Incidencia Delictiva y Emergencias por Municipio
+  // Operational Snapshot (Fleet Readiness + PACs + Active Units in Scope)
+  const scopedFleet = fleetVehicles.filter((v) => {
+    const sub = resolveSubregionFromMunicipioAndDest(v.municipio, v.destacamento);
+    if (filter.subregion !== 'ALL' && sub !== filter.subregion) return false;
+    if (filter.organismo !== 'ALL' && normalizeOscAgencyId(v.organismo) !== filter.organismo) {
+      return false;
+    }
+    return true;
+  });
+  const fleetOperative = scopedFleet.filter((v) => v.estatus === 'operativa').length;
+  const fleetReadinessPct =
+    scopedFleet.length > 0
+      ? Number(((fleetOperative / scopedFleet.length) * 100).toFixed(1))
+      : null;
+
+  const scopedPacs = pacCheckpoints.filter((p) => {
+    if (!p.activo) return false;
+    const sub = resolveSubregionFromMunicipioAndDest(p.municipio, null);
+    if (filter.subregion !== 'ALL' && sub !== filter.subregion) return false;
+    if (
+      filter.organismo !== 'ALL' &&
+      !(p.organismos || []).some((o) => inferOrganismFromText(o, '') === filter.organismo)
+    ) {
+      return false;
+    }
+    return true;
+  });
+  const pacsConNovedadVial = scopedPacs.filter(
+    (p) => p.estatusVia === 'restringido' || p.estatusVia === 'cerrado'
+  ).length;
+
+  const scopedUnits = zoneUnits.filter((u) => {
+    if (u.estadoOperativo === 'inactivo') return false;
+    const sub = resolveSubregionFromMunicipioAndDest(u.municipio, u.destacamento);
+    if (filter.subregion !== 'ALL' && sub !== filter.subregion) return false;
+    if (filter.organismo !== 'ALL' && resolveZoneUnitOsc(u).id !== filter.organismo) {
+      return false;
+    }
+    return true;
+  });
+
+  const operationalSnapshot: BiOperationalSnapshot = {
+    fleetTotal: scopedFleet.length,
+    fleetOperative,
+    fleetReadinessPct,
+    pacsActivos: scopedPacs.length,
+    pacsConNovedadVial,
+    emergenciasPcBomberos: currEmerg,
+    ciudadanosAbordados: currCiudadanos,
+    horasPatrullaje: currHorasPatrullaje,
+    sedesOperativas: scopedUnits.length,
+    detenidosPeriodo: currDet,
+  };
+
+  // 2. Gráfico 1 & Tabla Municipal: Real Breakdown by Municipality
   const muniMap = new Map<
     string,
     {
@@ -1422,8 +1243,16 @@ export function buildBiIntelligenceDashboard(params: {
       personas: number;
       vial: number;
       emergencia: number;
+      prevencion: number;
+      incidenciasTotal: number;
+      incidenciasAtendidas: number;
+      incidenciasCriticas: number;
       procedimientos: number;
       aprehendidos: number;
+      actividadesPrevencion: number;
+      patrullajes: number;
+      ciudadanosAbordados: number;
+      horasPatrullaje: number;
       emergenciasPcBomberos: number;
       respSum: number;
       respCount: number;
@@ -1431,31 +1260,59 @@ export function buildBiIntelligenceDashboard(params: {
     }
   >();
 
-  for (const ev of currentEvents) {
-    let entry = muniMap.get(ev.municipio);
+  const ensureMuniEntry = (
+    rawMunicipio: string,
+    subregionId: Exclude<BiSubregionId, 'ALL'>
+  ) => {
+    const municipio = canonicalMunicipalityName(rawMunicipio, subregionId);
+    let entry = muniMap.get(municipio);
     if (!entry) {
       entry = {
-        municipio: ev.municipio,
-        subregionId: ev.subregion,
+        municipio,
+        subregionId,
         propiedad: 0,
         personas: 0,
         vial: 0,
         emergencia: 0,
+        prevencion: 0,
+        incidenciasTotal: 0,
+        incidenciasAtendidas: 0,
+        incidenciasCriticas: 0,
         procedimientos: 0,
         aprehendidos: 0,
+        actividadesPrevencion: 0,
+        patrullajes: 0,
+        ciudadanosAbordados: 0,
+        horasPatrullaje: 0,
         emergenciasPcBomberos: 0,
         respSum: 0,
         respCount: 0,
         orgCounts: new Map(),
       };
-      muniMap.set(ev.municipio, entry);
+      muniMap.set(municipio, entry);
     }
+    return entry;
+  };
+
+  for (const ev of currentEvents) {
+    const entry = ensureMuniEntry(ev.municipio, ev.subregion);
     entry[ev.crimeDomain] += 1;
+    if (ev.isIncidentRecord) {
+      entry.incidenciasTotal += 1;
+      if (ev.isIncidentResolved) entry.incidenciasAtendidas += 1;
+      if (ev.isHighCriticalIncident) entry.incidenciasCriticas += 1;
+    }
     if (ev.isPositiveProcedure) entry.procedimientos += 1;
     entry.aprehendidos += ev.aprehendidos;
+    if (ev.isPreventionRecord) entry.actividadesPrevencion += 1;
+    if (ev.isPatrolRecord && !ev.isPreventionRecord) entry.patrullajes += 1;
+    entry.ciudadanosAbordados += ev.ciudadanosAbordados;
+    entry.horasPatrullaje += ev.horasPatrullaje;
     if (ev.isEmergencyService) entry.emergenciasPcBomberos += 1;
-    entry.respSum += ev.responseTimeMin;
-    entry.respCount += 1;
+    if (ev.responseTimeMin !== null && Number.isFinite(ev.responseTimeMin)) {
+      entry.respSum += ev.responseTimeMin;
+      entry.respCount += 1;
+    }
     entry.orgCounts.set(ev.organismoId, (entry.orgCounts.get(ev.organismoId) || 0) + 1);
   }
 
@@ -1471,12 +1328,13 @@ export function buildBiIntelligenceDashboard(params: {
       personas: m.personas,
       vial: m.vial,
       emergencia: m.emergencia,
-      total: m.propiedad + m.personas + m.vial + m.emergencia,
+      prevencion: m.prevencion,
+      total: m.propiedad + m.personas + m.vial + m.emergencia + m.prevencion,
     }))
     .sort((a, b) => b.total - a.total)
     .slice(0, 12);
 
-  // 3. Gráfico 2: Efectividad Operativa por Organismo / OSC
+  // 3. Gráfico 2: Real Operational Effectiveness by OSC
   const orgMap = new Map<
     string,
     {
@@ -1487,35 +1345,6 @@ export function buildBiIntelligenceDashboard(params: {
       preventivos: number;
     }
   >();
-
-  const defaultOrgsToTrack =
-    filter.organismo === 'ALL'
-      ? [
-          'POLIFALCON',
-          'GNB',
-          'PNB',
-          'POLICARIRUBANA',
-          'POLIMIRANDA',
-          'CICPC',
-          'CONAS',
-          'GOES',
-          'SIPEF',
-          'ZODI',
-          'ADI',
-          'PROTECCION_CIVIL',
-          'BOMBEROS',
-        ]
-      : [filter.organismo];
-
-  defaultOrgsToTrack.forEach((id) =>
-    orgMap.set(id, {
-      procedimientos: 0,
-      aprehendidos: 0,
-      recuperados: 0,
-      armas: 0,
-      preventivos: 0,
-    })
-  );
 
   for (const ev of currentEvents) {
     let row = orgMap.get(ev.organismoId);
@@ -1549,10 +1378,10 @@ export function buildBiIntelligenceDashboard(params: {
           stats.aprehendidos * 1.4 +
           stats.recuperados * 2 +
           stats.armas * 3 +
-          stats.preventivos * 0.6,
+          stats.preventivos,
       };
     })
-    .filter((o) => filter.organismo !== 'ALL' || o.score > 0 || o.preventivos > 0)
+    .filter((o) => o.score > 0 || o.preventivos > 0)
     .sort((a, b) => b.score - a.score);
 
   const maxProc = Math.max(1, ...rawOrgList.map((o) => o.procedimientos));
@@ -1577,7 +1406,7 @@ export function buildBiIntelligenceDashboard(params: {
     radarPreventivos: Math.round((o.preventivos / maxPrev) * 100),
   }));
 
-  // 4. Gráfico 3: Tendencia Temporal y Franja Horaria Crítica
+  // 4. Gráfico 3: Temporal Trend (with Real Prevention Series)
   const spanDays = Math.max(1, Math.round((endMs - startMs) / 86_400_000));
   const isHourly = spanDays <= 2;
   const trendMap = new Map<
@@ -1586,12 +1415,12 @@ export function buildBiIntelligenceDashboard(params: {
       tsSample: number;
       incidencia: number;
       procedimientos: number;
+      prevencion: number;
       emergencias: number;
       vial: number;
     }
   >();
 
-  // Pre-seed buckets so timeline has zero missing gaps
   if (isHourly) {
     const stepMs = 3_600_000;
     for (let t = startMs; t <= endMs; t += stepMs) {
@@ -1601,6 +1430,7 @@ export function buildBiIntelligenceDashboard(params: {
           tsSample: t,
           incidencia: 0,
           procedimientos: 0,
+          prevencion: 0,
           emergencias: 0,
           vial: 0,
         });
@@ -1615,6 +1445,7 @@ export function buildBiIntelligenceDashboard(params: {
           tsSample: t,
           incidencia: 0,
           procedimientos: 0,
+          prevencion: 0,
           emergencias: 0,
           vial: 0,
         });
@@ -1630,6 +1461,7 @@ export function buildBiIntelligenceDashboard(params: {
         tsSample: ev.timestampMs,
         incidencia: 0,
         procedimientos: 0,
+        prevencion: 0,
         emergencias: 0,
         vial: 0,
       };
@@ -1637,6 +1469,7 @@ export function buildBiIntelligenceDashboard(params: {
     }
     if (ev.isCrimeIncident) b.incidencia += 1;
     if (ev.isPositiveProcedure) b.procedimientos += 1;
+    if (ev.isPreventionRecord || ev.isPatrolRecord) b.prevencion += 1;
     if (ev.isEmergencyService) b.emergencias += 1;
     if (ev.crimeDomain === 'vial') b.vial += 1;
   }
@@ -1668,6 +1501,7 @@ export function buildBiIntelligenceDashboard(params: {
         isWeekendOrQuincena,
         incidencia: b.incidencia,
         procedimientos: b.procedimientos,
+        prevencion: b.prevencion,
         emergencias: b.emergencias,
         vial: b.vial,
       };
@@ -1676,7 +1510,7 @@ export function buildBiIntelligenceDashboard(params: {
   let peakDayLabel = '—';
   let peakDayCount = 0;
   for (const pt of temporalTrend) {
-    const totalPt = pt.incidencia + pt.emergencias + pt.vial;
+    const totalPt = pt.incidencia + pt.emergencias + pt.vial + pt.prevencion;
     if (totalPt > peakDayCount) {
       peakDayCount = totalPt;
       peakDayLabel = pt.label;
@@ -1722,21 +1556,25 @@ export function buildBiIntelligenceDashboard(params: {
       eventos: c.eventos,
       delitos: c.delitos,
       vialEmergencias: c.vialEmergencias,
-      sharePct: Number(((c.eventos / totalSlotsEvents) * 100).toFixed(1)),
+      sharePct:
+        currentEvents.length > 0
+          ? Number(((c.eventos / totalSlotsEvents) * 100).toFixed(1))
+          : 0,
     };
   });
 
   const criticalTimeSlot =
-    timeSlots.length > 0
+    currentEvents.length > 0
       ? [...timeSlots].sort((a, b) => b.eventos - a.eventos)[0]
       : null;
 
-  // 5. Gráfico 4: Distribución Tipológica (Dona)
+  // 5. Gráfico 4: Typology Distribution (Including Prevention)
   const typologyCounts: Record<BiTypologyDomain, number> = {
     seguridad_ciudadana: 0,
-    orden_publico: 0,
-    gestion_riesgo: 0,
+    prevencion_comunitaria: 0,
     transito_terrestre: 0,
+    gestion_riesgo: 0,
+    orden_publico: 0,
   };
   for (const ev of currentEvents) {
     typologyCounts[ev.typology] += 1;
@@ -1747,38 +1585,59 @@ export function buildBiIntelligenceDashboard(params: {
       id: 'seguridad_ciudadana',
       label: 'Seguridad Ciudadana',
       count: typologyCounts.seguridad_ciudadana,
-      pct: Number(((typologyCounts.seguridad_ciudadana / typologyTotal) * 100).toFixed(1)),
+      pct:
+        currentEvents.length > 0
+          ? Number(((typologyCounts.seguridad_ciudadana / typologyTotal) * 100).toFixed(1))
+          : 0,
       color: '#2563EB',
     },
     {
+      id: 'prevencion_comunitaria',
+      label: 'Prevención y Patrullaje',
+      count: typologyCounts.prevencion_comunitaria,
+      pct:
+        currentEvents.length > 0
+          ? Number(((typologyCounts.prevencion_comunitaria / typologyTotal) * 100).toFixed(1))
+          : 0,
+      color: '#14B8A6',
+    },
+    {
       id: 'transito_terrestre',
-      label: 'Tránsito Terrestre',
+      label: 'Tránsito Terrestre / Vial',
       count: typologyCounts.transito_terrestre,
-      pct: Number(((typologyCounts.transito_terrestre / typologyTotal) * 100).toFixed(1)),
+      pct:
+        currentEvents.length > 0
+          ? Number(((typologyCounts.transito_terrestre / typologyTotal) * 100).toFixed(1))
+          : 0,
       color: '#0EA5E9',
     },
     {
       id: 'gestion_riesgo',
       label: 'Gestión de Riesgo / Emergencias',
       count: typologyCounts.gestion_riesgo,
-      pct: Number(((typologyCounts.gestion_riesgo / typologyTotal) * 100).toFixed(1)),
+      pct:
+        currentEvents.length > 0
+          ? Number(((typologyCounts.gestion_riesgo / typologyTotal) * 100).toFixed(1))
+          : 0,
       color: '#F97316',
     },
     {
       id: 'orden_publico',
       label: 'Orden Público',
       count: typologyCounts.orden_publico,
-      pct: Number(((typologyCounts.orden_publico / typologyTotal) * 100).toFixed(1)),
+      pct:
+        currentEvents.length > 0
+          ? Number(((typologyCounts.orden_publico / typologyTotal) * 100).toFixed(1))
+          : 0,
       color: '#A855F7',
     },
   ];
 
-  // 6. Tabla Resumen de Rendimiento por Eje y Municipio
+  // 6. Real Performance Table by Municipality
   const rawTable = Array.from(muniMap.values()).map((m) => {
-    const volumenTotal = m.propiedad + m.personas + m.vial + m.emergencia;
-    const incidencias = m.propiedad + m.personas;
+    const volumenTotal = m.propiedad + m.personas + m.vial + m.emergencia + m.prevencion;
     let liderId = 'POLIFALCON';
-    let liderCount = -1;
+    let liderCount = 0;
     m.orgCounts.forEach((cnt, orgId) => {
       if (cnt > liderCount) {
         liderCount = cnt;
@@ -1786,11 +1645,12 @@ export function buildBiIntelligenceDashboard(params: {
       }
     });
     const liderMeta = getOscAgencyMeta(liderId);
-    const respAvg = m.respCount > 0 ? Number((m.respSum / m.respCount).toFixed(1)) : 0;
+    const respAvg =
+      m.respCount > 0 ? Number((m.respSum / m.respCount).toFixed(1)) : null;
     const efectividadPct =
-      volumenTotal > 0
-        ? Math.min(98, Number(((m.procedimientos / Math.max(1, volumenTotal * 0.65)) * 100).toFixed(1)))
-        : 0;
+      m.incidenciasTotal > 0
+        ? Number(((m.incidenciasAtendidas / m.incidenciasTotal) * 100).toFixed(1))
+        : null;
 
     return {
       municipio: m.municipio,
@@ -1798,11 +1658,12 @@ export function buildBiIntelligenceDashboard(params: {
       subregionLabel: getSubregionLabel(m.subregionId),
       liderOrganismoId: liderId,
       liderOrganismoLabel: liderMeta.shortLabel,
-      liderProcedimientos: Math.max(0, liderCount),
+      liderProcedimientos: liderCount,
       volumenTotal,
-      incidencias,
+      incidencias: m.incidenciasTotal,
       procedimientos: m.procedimientos,
       aprehendidos: m.aprehendidos,
+      preventivos: m.actividadesPrevencion + m.patrullajes,
       emergenciasPcBomberos: m.emergenciasPcBomberos,
       tiempoRespuestaMin: respAvg,
       efectividadPct,
@@ -1817,6 +1678,89 @@ export function buildBiIntelligenceDashboard(params: {
     actividadSharePct: Number(((r.volumenTotal / maxMuniVol) * 100).toFixed(1)),
   }));
 
+  // 7. NEW C2 MODULE: Matriz de Brecha Preventiva por Municipio (Incidencia vs Cobertura Real)
+  const pacsByMuni = new Map<string, number>();
+  for (const p of scopedPacs) {
+    const sub = resolveSubregionFromMunicipioAndDest(p.municipio, null);
+    const mun = canonicalMunicipalityName(p.municipio, sub);
+    pacsByMuni.set(mun, (pacsByMuni.get(mun) || 0) + 1);
+  }
+
+  const unitsByMuni = new Map<string, number>();
+  for (const u of scopedUnits) {
+    const sub = resolveSubregionFromMunicipioAndDest(u.municipio, u.destacamento);
+    const mun = canonicalMunicipalityName(u.municipio, sub);
+    unitsByMuni.set(mun, (unitsByMuni.get(mun) || 0) + 1);
+  }
+
+  const gapMuniNames = new Set<string>();
+  muniMap.forEach((_v, k) => gapMuniNames.add(k));
+  pacsByMuni.forEach((_v, k) => gapMuniNames.add(k));
+
+  const priorityOrder: Record<BiPreventiveGapStatus, number> = {
+    brecha_critica: 0,
+    reforzar: 1,
+    equilibrado: 2,
+    preventivo: 3,
+  };
+
+  const preventiveGapMatrix: BiPreventiveGapRow[] = Array.from(gapMuniNames)
+    .map((mun) => {
+      const m = muniMap.get(mun);
+      const subId = m?.subregionId ?? resolveSubregionFromMunicipioAndDest(mun, null);
+      const incidencias = m?.incidenciasTotal ?? 0;
+      const incidenciasCriticas = m?.incidenciasCriticas ?? 0;
+      const actividadesPrevencion = m?.actividadesPrevencion ?? 0;
+      const patrullajes = m?.patrullajes ?? 0;
+      const pacsActivos = pacsByMuni.get(mun) ?? 0;
+      const sedesOsc = unitsByMuni.get(mun) ?? 0;
+      const coberturaTotal = actividadesPrevencion + patrullajes + pacsActivos;
+      const ciudadanosAbordados = m?.ciudadanosAbordados ?? 0;
+      const horasPatrullaje = Number((m?.horasPatrullaje ?? 0).toFixed(1));
+      const ratioCobertura =
+        incidencias > 0 ? Number((coberturaTotal / incidencias).toFixed(2)) : null;
+
+      let prioridad: BiPreventiveGapStatus = 'preventivo';
+      if (
+        (incidencias > 0 && coberturaTotal === 0) ||
+        (incidenciasCriticas >= 2 && coberturaTotal < incidencias)
+      ) {
+        prioridad = 'brecha_critica';
+      } else if (incidencias > coberturaTotal) {
+        prioridad = 'reforzar';
+      } else if (incidencias > 0) {
+        prioridad = 'equilibrado';
+      }
+
+      const coords = getMunicipalityCentroid(mun);
+      return {
+        municipio: mun,
+        subregionId: subId,
+        subregionLabel: getSubregionLabel(subId),
+        incidencias,
+        incidenciasCriticas,
+        actividadesPrevencion,
+        patrullajes,
+        pacsActivos,
+        sedesOsc,
+        coberturaTotal,
+        ciudadanosAbordados,
+        horasPatrullaje,
+        ratioCobertura,
+        prioridad,
+        lat: coords.lat,
+        lng: coords.lng,
+      };
+    })
+    .filter((row) => row.incidencias > 0 || row.coberturaTotal > 0)
+    .sort((a, b) => {
+      if (priorityOrder[a.prioridad] !== priorityOrder[b.prioridad]) {
+        return priorityOrder[a.prioridad] - priorityOrder[b.prioridad];
+      }
+      if (b.incidencias !== a.incidencias) return b.incidencias - a.incidencias;
+      return b.coberturaTotal - a.coberturaTotal;
+    });
+
   const subregionMeta =
     BI_SUBREGIONS.find((s) => s.id === filter.subregion) ?? BI_SUBREGIONS[0];
   const oscLabel =
@@ -1829,9 +1773,10 @@ export function buildBiIntelligenceDashboard(params: {
     previousPeriodLabel,
     scopeLabel: `${subregionMeta.shortLabel} · ${oscLabel}`,
     totalEventosPeriodo: currentEvents.length,
-    totalLiveMatched: currentEvents.filter((e) => e.source === 'live').length,
-    totalBaselineMatched: currentEvents.filter((e) => e.source === 'baseline').length,
+    totalLiveMatched: currentEvents.length,
+    totalBaselineMatched: 0,
     kpis,
+    operationalSnapshot,
     byMunicipality,
     byOrganism,
     temporalTrend,
@@ -1841,5 +1786,8 @@ export function buildBiIntelligenceDashboard(params: {
     criticalTimeSlot,
     typologyDistribution,
     performanceTable,
+    preventiveGapMatrix,
+    filteredIncidentsPeriod,
+    filteredPreventionPeriod,
   };
 }

@@ -953,7 +953,7 @@ export function printBiExecutiveReportOfficial(
               <td class="mono">${r.incidencias}</td>
               <td class="mono">${r.procedimientos} / ${r.aprehendidos} det.</td>
               <td class="mono">${r.emergenciasPcBomberos}</td>
-              <td class="mono">${r.tiempoRespuestaMin} min · ${r.efectividadPct}%</td>
+              <td class="mono">${r.tiempoRespuestaMin !== null ? `${r.tiempoRespuestaMin} min` : '—'} · ${r.efectividadPct !== null ? `${r.efectividadPct}%` : '—'}</td>
             </tr>`
           )
           .join('');

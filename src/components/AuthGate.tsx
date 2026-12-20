@@ -5,6 +5,7 @@ import {
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
+  signOut,
 } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import {
@@ -19,7 +20,6 @@ import {
   EyeOff,
   Flame,
   Info,
-  KeyRound,
   Lock,
   LogIn,
   Mail,
@@ -35,8 +35,6 @@ import {
   Users,
 } from 'lucide-react';
 import { auth, db, googleProvider } from '../lib/firebase';
-import { useAuth } from '../contexts/AuthContext';
-import { DEMO_ROLE_PRESETS, type DemoRolePreset } from '../lib/rbac';
 import { getOscAgencyMeta } from '../data/oscCatalog';
 import { ShareAppButton, getShareableAppUrl } from './ShareModal';
 
@@ -201,7 +199,6 @@ function generateCaptcha(): CaptchaChallenge {
 }
 
 export const AuthGate: React.FC<AuthGateProps> = ({ idleSignedOut = false }) => {
-  const { loginWithDemoCredential, loginDemoPreset } = useAuth();
   const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -235,9 +232,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({ idleSignedOut = false }) => 
     organismo: string;
     fullName: string;
   } | null>(null);
-
-  // Demo fallback toggle
-  const [showDemoSelector, setShowDemoSelector] = useState(false);
 
   const env = useMemo(() => detectIosInAppBrowser(), []);
   const formPrefix = useId();
@@ -339,16 +333,35 @@ export const AuthGate: React.FC<AuthGateProps> = ({ idleSignedOut = false }) => 
 
     setLoading(true);
     try {
-      // 1. First check if it matches an institutional registered credential / preset directly
-      const demoRes = loginWithDemoCredential(email, password);
-      if (demoRes.ok) {
-        setLoading(false);
-        return;
-      }
-
-      // 2. Try standard Firebase Email/Password auth
+      // Standard Firebase Email/Password authentication (no unauthenticated demo bypass)
       try {
-        await signInWithEmailAndPassword(auth, email, password);
+        const userCred = await signInWithEmailAndPassword(auth, email, password);
+        const signedEmail = (userCred.user.email || email).toLowerCase();
+        const isPrimaryAdmin = signedEmail === 'donrafan@gmail.com';
+
+        if (!isPrimaryAdmin) {
+          const officerSnap = await getDoc(doc(db, 'officers', userCred.user.uid));
+          const profile = officerSnap.exists() ? officerSnap.data() : null;
+          const accessStatus = String(profile?.accessStatus || profile?.estado || 'pendiente');
+          const role = String(profile?.privilegio || profile?.rol || 'sin_asignar');
+
+          if (accessStatus === 'expulsado') {
+            await signOut(auth);
+            setError(
+              'Tu cuenta ha sido revocada por el Administrador del C2. Comunícate con la Secretaría de Seguridad Ciudadana.'
+            );
+            setLoading(false);
+            return;
+          }
+
+          if (accessStatus !== 'autorizado' || role === 'sin_asignar') {
+            await signOut(auth);
+            setError('Tu cuenta está pendiente de aprobación por el Administrador del C2.');
+            setLoading(false);
+            return;
+          }
+        }
+
         setLoading(false);
         return;
       } catch (fbErr: unknown) {
@@ -356,34 +369,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({ idleSignedOut = false }) => 
           typeof fbErr === 'object' && fbErr !== null && 'code' in fbErr
             ? String((fbErr as { code?: unknown }).code)
             : '';
-
-        // Check local storage for institutional offline accounts
-        try {
-          const localAccountsRaw = localStorage.getItem('registros_institucionales_local');
-          if (localAccountsRaw) {
-            const localAccounts = JSON.parse(localAccountsRaw) as Array<{
-              email: string;
-              passHash: string;
-              organismo: string;
-              fullName: string;
-              status: string;
-            }>;
-            const match = localAccounts.find((a) => a.email.toLowerCase() === email);
-            if (match) {
-              if (match.status === 'pendiente') {
-                setPendingConfirmation({
-                  email: match.email,
-                  organismo: match.organismo,
-                  fullName: match.fullName,
-                });
-                setLoading(false);
-                return;
-              }
-            }
-          }
-        } catch {
-          // ignore
-        }
 
         if (errCode === 'auth/user-not-found' || errCode === 'auth/invalid-credential') {
           setError(
@@ -483,7 +468,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({ idleSignedOut = false }) => 
         }
       }
 
-      // Save officer document to Firestore with status 'pendiente'
+      // Save officer document to Firestore with status 'pendiente' and unassigned role 'sin_asignar'
+      const isPrimaryAdminEmail = email === 'donrafan@gmail.com';
       if (officerUid && !officerUid.startsWith('offline_')) {
         try {
           const officerRef = doc(db, 'officers', officerUid);
@@ -501,14 +487,17 @@ export const AuthGate: React.FC<AuthGateProps> = ({ idleSignedOut = false }) => 
               cedula: '',
               telefono: telefono.slice(0, 24),
               cargo: cargo.slice(0, 80),
+              organismoAsignado: organismo.slice(0, 40),
               perfilCompleto: true,
-              accessStatus: email === 'donrafan@gmail.com' ? 'autorizado' : 'pendiente',
-              privilegio: email === 'donrafan@gmail.com' ? 'administrador' : 'operador',
-              authorizedBy: email === 'donrafan@gmail.com' ? 'admin' : '',
+              accessStatus: isPrimaryAdminEmail ? 'autorizado' : 'pendiente',
+              estado: isPrimaryAdminEmail ? 'autorizado' : 'pendiente',
+              privilegio: isPrimaryAdminEmail ? 'administrador' : 'sin_asignar',
+              rol: isPrimaryAdminEmail ? 'administrador' : 'sin_asignar',
+              authorizedBy: isPrimaryAdminEmail ? 'admin' : '',
               authorizedCodeHash: '',
               expulsadoMotivo: '',
               expulsadoPor: '',
-              solicitudNota: `Registro institucional creado vía portal (${selectedAgency?.shortLabel || organismo}). Pendiente de autorización.`,
+              solicitudNota: `Registro institucional creado vía portal (${selectedAgency?.shortLabel || organismo}). Pendiente de autorización manual por el Administrador del C2.`,
               lastLoginAt: serverTimestamp(),
               loginCount: 1,
               createdAt: serverTimestamp(),
@@ -519,39 +508,24 @@ export const AuthGate: React.FC<AuthGateProps> = ({ idleSignedOut = false }) => 
         } catch (dbErr) {
           console.warn('Could not write officer doc to Firestore immediately:', dbErr);
         }
+
+        // Immediately sign out pending users so they cannot access internal views until manually approved
+        if (!isPrimaryAdminEmail) {
+          try {
+            await signOut(auth);
+          } catch {
+            // ignore sign-out error
+          }
+        }
       }
 
-      // Save to local registry storage as rural backup
-      try {
-        const localAccountsRaw = localStorage.getItem('registros_institucionales_local') || '[]';
-        const localAccounts = JSON.parse(localAccountsRaw) as Array<Record<string, unknown>>;
-        const updated = localAccounts.filter((a) => a.email !== email);
-        updated.push({
-          uid: officerUid,
-          email,
-          fullName,
-          organismo,
-          agencyName,
-          grado,
-          cargo,
-          telefono,
-          status: email === 'donrafan@gmail.com' ? 'autorizado' : 'pendiente',
-          createdAt: new Date().toISOString(),
-        });
-        localStorage.setItem('registros_institucionales_local', JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
-
-      // Show confirmation state with real-time alert notice for admin
+      // Show confirmation state with exact pending approval message
       setPendingConfirmation({
         email,
         organismo: selectedAgency?.shortLabel || organismo,
         fullName,
       });
-      setSuccessNotice(
-        `Solicitud enviada a la Sala Situacional. Se ha emitido una alerta al Administrador y Supervisor para autorizar tu ingreso.`
-      );
+      setSuccessNotice('Tu cuenta está pendiente de aprobación por el Administrador del C2.');
     } catch (generalErr) {
       setError(
         generalErr instanceof Error
@@ -713,8 +687,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({ idleSignedOut = false }) => 
                   <ShieldAlert className="w-4 h-4 text-amber-400" />
                   Alerta Emitida en Sala Situacional (C2)
                 </div>
+                <p className="text-[11px] text-amber-200 font-semibold">
+                  Tu cuenta está pendiente de aprobación por el Administrador del C2.
+                </p>
                 <p className="text-[11px] text-slate-400">
-                  El Administrador o Supervisor de guardia ha recibido la notificación en vivo en su panel para autorizar tu ingreso. Una vez aprobado, tu usuario quedará activo.
+                  El perfil quedó registrado con estado pendiente y rol sin asignar. No podrás ingresar al Mapa Situacional ni a ningún módulo operativo hasta que el Administrador apruebe tu acceso manualmente desde el panel de Usuarios.
                 </p>
               </div>
               <div className="flex items-center justify-between gap-3 pt-1">
@@ -1179,41 +1156,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({ idleSignedOut = false }) => 
             </form>
           )}
 
-          {/* Quick Demo Access Collapsible (Kept discreetly for offline/turn evaluation) */}
-          <div className="pt-3 border-t border-slate-800/80">
-            <button
-              type="button"
-              onClick={() => setShowDemoSelector(!showDemoSelector)}
-              className="text-[11px] text-slate-500 hover:text-slate-300 flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <KeyRound className="w-3.5 h-3.5" />
-              <span>{showDemoSelector ? 'Ocultar perfiles de evaluación' : '¿Deseas probar un rol operativo de demostración rápida?'}</span>
-            </button>
-
-            {showDemoSelector && (
-              <div className="mt-3 p-3 rounded-xl bg-[#0B1117] border border-slate-800 space-y-2">
-                <p className="text-[11px] text-slate-400">
-                  Selecciona directamente un perfil de demostración para acceder de inmediato al C2:
-                </p>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {DEMO_ROLE_PRESETS.filter((p) => p.organismo !== 'ADI').slice(0, 8).map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => loginDemoPreset(preset.id)}
-                      className="text-left p-2 rounded-lg bg-[#111822] hover:bg-sky-950/60 border border-slate-800 hover:border-sky-500/50 transition-all cursor-pointer"
-                    >
-                      <div className="text-[11px] font-bold text-sky-200 truncate">
-                        {preset.displayName}
-                      </div>
-                      <div className="text-[9px] text-slate-400 truncate">
-                        {preset.unitLabel}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+          {/* Security Policy Notice */}
+          <div className="pt-3 border-t border-slate-800/80 text-[11px] text-slate-400 flex items-center gap-2">
+            <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span>
+              Acceso restringido a personal autorizado. Toda cuenta nueva requiere aprobación manual del Administrador del C2 antes de ingresar a los módulos operativos.
+            </span>
           </div>
         </div>
 

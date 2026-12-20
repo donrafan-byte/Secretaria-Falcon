@@ -468,13 +468,12 @@ export function getRbacPermissions(
     canGenerateFullSitrep: isGlobalAdmin || isMilitaryArticulation,
     canManageAllRecords: isGlobalAdmin,
     canOperateField: true,
-    canActivatePlanCandado:
-      isGlobalAdmin || isMilitaryArticulation || isPoliceOperator,
-    canLiftPlanCandado: isGlobalAdmin || isMilitaryArticulation,
-    canVerifyOsint: isGlobalAdmin || isMilitaryArticulation || isPoliceOperator || isRiskOperator,
-    canEscalateOsint: isGlobalAdmin || isMilitaryArticulation || isPoliceOperator || isRiskOperator,
-    canManageInfraCatalogs: isGlobalAdmin || isMilitaryArticulation,
-    canManageCommissions: isGlobalAdmin || isMilitaryArticulation,
+    canActivatePlanCandado: isGlobalAdmin,
+    canLiftPlanCandado: isGlobalAdmin,
+    canVerifyOsint: isGlobalAdmin,
+    canEscalateOsint: isGlobalAdmin,
+    canManageInfraCatalogs: isGlobalAdmin,
+    canManageCommissions: isGlobalAdmin,
     canUseGeminiAi:
       isGlobalAdmin &&
       Boolean(options?.isRealAdmin) &&
@@ -485,7 +484,7 @@ export function getRbacPermissions(
 
 export function canEditScopedRecord(
   session: Pick<ActiveSession, 'uid' | 'role' | 'organismo'>,
-  record: {
+  _record: {
     id?: string;
     ownerId?: string;
     organismo?: string;
@@ -494,35 +493,10 @@ export function canEditScopedRecord(
     createdAt?: unknown;
     fechaHoraRegistro?: string;
   },
-  options?: { allowSystemRefForAdminOrMilitary?: boolean }
+  _options?: { allowSystemRefForAdminOrMilitary?: boolean }
 ): boolean {
-  if (session.role === 'administrador_mando') return true;
-  if (record.ownerId === 'system_ref' || record.id?.startsWith('seed_')) {
-    return Boolean(options?.allowSystemRefForAdminOrMilitary && session.role === 'articulacion_militar');
-  }
-
-  const recordOrg =
-    record.organismoOrigen ||
-    record.organismo ||
-    (Array.isArray(record.organismos) ? record.organismos[0] : undefined);
-
-  if (session.role === 'articulacion_militar') {
-    const isMilitaryOrg =
-      matchesUserOrganismo(recordOrg, 'ZODI', 'articulacion_militar') ||
-      (Array.isArray(record.organismos) &&
-        record.organismos.some((o) => ['ZODI', 'ADI', 'GNB'].includes(normalizeOscAgencyId(o))));
-    return isMilitaryOrg || record.ownerId === session.uid;
-  }
-
-  // Rol 3 & Rol 4: Strictly own organism AND within active 12h shift (or created in-session by user within 12h)
-  const sameOrg =
-    matchesUserOrganismo(recordOrg, session.organismo, session.role) ||
-    (Array.isArray(record.organismos) &&
-      record.organismos.some(
-        (o) => normalizeOscAgencyId(o) === normalizeOscAgencyId(session.organismo)
-      ));
-  if (!sameOrg && record.ownerId !== session.uid) return false;
-  return isWithinActiveShift(record);
+  // Strictly reserved for Admin / Mando Superior (operadores are INSERT-only)
+  return session.role === 'administrador_mando';
 }
 
 export function canDeleteScopedRecord(
@@ -537,21 +511,8 @@ export function canDeleteScopedRecord(
     fechaHoraRegistro?: string;
   }
 ): boolean {
-  if (session.role === 'administrador_mando') {
-    return !record.id?.startsWith('seed_');
-  }
-  if (record.ownerId === 'system_ref' || record.id?.startsWith('seed_')) {
-    return false;
-  }
-  if (session.role === 'articulacion_militar') {
-    const recordOrg = record.organismoOrigen || record.organismo;
-    return (
-      matchesUserOrganismo(recordOrg, 'ZODI', 'articulacion_militar') ||
-      record.ownerId === session.uid
-    );
-  }
-  // Rol 3 & Rol 4: can delete only records created by their organism during active shift
-  return canEditScopedRecord(session, record);
+  if (session.role !== 'administrador_mando') return false;
+  return !record.id?.startsWith('seed_');
 }
 
 export function buildTraceabilityMetadata(session: Pick<ActiveSession, 'displayName' | 'rank' | 'organismo' | 'adiDetalle'>): {

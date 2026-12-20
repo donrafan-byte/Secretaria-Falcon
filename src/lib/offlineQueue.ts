@@ -18,6 +18,7 @@ export interface OfflineReportPayload {
   personasAtendidasCount?: number;
   capturedAtIso: string;
   ownerUid: string;
+  userEmail?: string;
   ownerLabel: string;
 }
 
@@ -67,20 +68,24 @@ export async function syncOfflineReportQueue(onSyncedCount?: (count: number) => 
       const incidentId = `inc_off_${item.localId}`;
       await setDoc(doc(db, 'incidents', incidentId), {
         ownerId: item.ownerUid,
+        userId: item.ownerUid,
+        userEmail: (item.userEmail || '').slice(0, 150),
         titulo: item.titulo,
         tipo: item.tipo,
         severidad: item.severidad,
+        modalidad: 'terrestre',
         sector: item.sector,
         municipio: item.municipio,
         cuadrantePaz: item.cuadrantePaz || '',
-        organismo: item.organismo,
+        organismo: (item.organismo || 'SSC Falcón').slice(0, 80),
         descripcion: `${item.descripcion} (Reporte Offline Sincronizado — Capturado: ${new Date(item.capturedAtIso).toLocaleString('es-VE')})`,
+        commissionId: '',
         lat: item.lat,
         lng: item.lng,
         detenidosCount: item.detenidosCount ?? 0,
         vehiculosRecuperadosCount: item.vehiculosRecuperadosCount ?? 0,
         personasAtendidasCount: item.personasAtendidasCount ?? 0,
-        estado: 'activo',
+        estado: 'abierta',
         reportadoPor: item.ownerLabel,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),

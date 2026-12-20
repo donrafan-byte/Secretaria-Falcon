@@ -140,23 +140,36 @@ const EXPEL_REASON_PRESETS = [
 
 function getEffectiveAccessStatus(off: OfficerProfile): OfficerAccessStatus {
   if (off.email === 'donrafan@gmail.com') return 'autorizado';
-  if (off.accessStatus === 'autorizado' || off.accessStatus === 'expulsado') {
-    return off.accessStatus;
+  if (off.accessStatus === 'expulsado' || off.estado === 'expulsado') {
+    return 'expulsado';
+  }
+  if (
+    off.accessStatus === 'pendiente' ||
+    off.estado === 'pendiente' ||
+    off.privilegio === 'sin_asignar' ||
+    off.rol === 'sin_asignar'
+  ) {
+    return 'pendiente';
+  }
+  if (off.accessStatus === 'autorizado' || off.estado === 'autorizado') {
+    return 'autorizado';
   }
   return 'pendiente';
 }
 
 function getEffectivePrivilege(off: OfficerProfile): OfficerPrivilege {
   if (off.email === 'donrafan@gmail.com') return 'administrador';
+  const raw = off.privilegio || off.rol;
   if (
-    off.privilegio === 'consulta' ||
-    off.privilegio === 'operador' ||
-    off.privilegio === 'supervisor' ||
-    off.privilegio === 'administrador'
+    raw === 'sin_asignar' ||
+    raw === 'consulta' ||
+    raw === 'operador' ||
+    raw === 'supervisor' ||
+    raw === 'administrador'
   ) {
-    return off.privilegio;
+    return raw;
   }
-  return 'operador';
+  return 'sin_asignar';
 }
 
 function getPrivilegeBadgeClass(priv: OfficerPrivilege): string {
@@ -169,6 +182,8 @@ function getPrivilegeBadgeClass(priv: OfficerPrivilege): string {
       return 'bg-indigo-950/90 text-indigo-200 border-indigo-400/45';
     case 'consulta':
       return 'bg-slate-800/90 text-slate-300 border-slate-600/60';
+    case 'sin_asignar':
+      return 'bg-amber-950/90 text-amber-200 border-amber-500/50';
   }
 }
 

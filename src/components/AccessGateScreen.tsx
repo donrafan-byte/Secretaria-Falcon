@@ -1,15 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
   Clock,
-  KeyRound,
   Lock,
   LogOut,
   Send,
   ShieldAlert,
   ShieldBan,
-  ShieldCheck,
 } from 'lucide-react';
 import {
   OFFICER_RANK_OPTIONS,
@@ -42,7 +40,7 @@ interface AccessGateScreenProps {
   defaultDisplayName: string;
   profile: OfficerProfile | null;
   onSubmitRequestDetails: (payload: AccessRequestPayload) => Promise<void>;
-  onRedeemSecretCode: (code: string) => Promise<{ ok: boolean; message?: string }>;
+  onRedeemSecretCode?: (code: string) => Promise<{ ok: boolean; message?: string }>;
   onSignOut: () => Promise<void>;
 }
 
@@ -67,48 +65,8 @@ export const AccessGateScreen: React.FC<AccessGateScreenProps> = ({
   defaultDisplayName,
   profile,
   onSubmitRequestDetails,
-  onRedeemSecretCode,
   onSignOut,
 }) => {
-  // Secret code redemption state + progressive brute-force cooldown
-  const [secretCode, setSecretCode] = useState('');
-  const [redeeming, setRedeeming] = useState(false);
-  const [codeError, setCodeError] = useState<string | null>(null);
-  const [failedCodeAttempts, setFailedCodeAttempts] = useState<number>(() => {
-    try {
-      return Number(window.sessionStorage.getItem('czgnb23_code_fails') || '0') || 0;
-    } catch {
-      return 0;
-    }
-  });
-  const [lockoutUntilMs, setLockoutUntilMs] = useState<number>(() => {
-    try {
-      return Number(window.sessionStorage.getItem('czgnb23_code_lockout_until') || '0') || 0;
-    } catch {
-      return 0;
-    }
-  });
-  const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState<number>(0);
-
-  useEffect(() => {
-    if (!lockoutUntilMs || lockoutUntilMs <= Date.now()) {
-      setLockoutSecondsLeft(0);
-      return;
-    }
-    const update = () => {
-      const left = Math.ceil((lockoutUntilMs - Date.now()) / 1000);
-      if (left <= 0) {
-        setLockoutSecondsLeft(0);
-        setLockoutUntilMs(0);
-      } else {
-        setLockoutSecondsLeft(left);
-      }
-    };
-    update();
-    const timer = window.setInterval(update, 1000);
-    return () => window.clearInterval(timer);
-  }, [lockoutUntilMs]);
-
   // Identification / approval request form state
   const [grado, setGrado] = useState(profile?.grado || 'Oficial Jefe');
   const [displayName, setDisplayName] = useState(
@@ -138,68 +96,6 @@ export const AccessGateScreen: React.FC<AccessGateScreenProps> = ({
     () => getPuestosForCompania(INITIAL_ZONE_UNITS, destacamento, compania),
     [destacamento, compania]
   );
-
-  const handleCodeSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setCodeError(null);
-    if (lockoutUntilMs > Date.now()) {
-      const secs = Math.max(1, Math.ceil((lockoutUntilMs - Date.now()) / 1000));
-      setCodeError(
-        `Demasiados intentos fallidos. Espera ${secs} segundos antes de intentar nuevamente.`
-      );
-      return;
-    }
-    const trimmed = secretCode.trim();
-    if (trimmed.length < 6) {
-      setCodeError('Ingresa el código secreto completo proporcionado por el Administrador.');
-      return;
-    }
-
-    setRedeeming(true);
-    try {
-      const result = await onRedeemSecretCode(trimmed);
-      if (!result.ok) {
-        const nextFails = failedCodeAttempts + 1;
-        setFailedCodeAttempts(nextFails);
-        try {
-          window.sessionStorage.setItem('czgnb23_code_fails', String(nextFails));
-        } catch {
-          // Ignore storage errors
-        }
-        if (nextFails >= 5) {
-          const penaltySec = nextFails >= 8 ? 300 : 60;
-          const until = Date.now() + penaltySec * 1000;
-          setLockoutUntilMs(until);
-          try {
-            window.sessionStorage.setItem('czgnb23_code_lockout_until', String(until));
-          } catch {
-            // Ignore storage errors
-          }
-          setCodeError(
-            `Se alcanzó el límite de intentos fallidos. Ingreso por código pausado temporalmente por ${
-              penaltySec >= 60 ? `${Math.round(penaltySec / 60)} min` : `${penaltySec}s`
-            }.`
-          );
-        } else {
-          setCodeError(
-            result.message ||
-              'Código secreto inválido, revocado o sin usos disponibles. Solicita autorización al Administrador.'
-          );
-        }
-      } else {
-        setFailedCodeAttempts(0);
-        setLockoutUntilMs(0);
-        try {
-          window.sessionStorage.removeItem('czgnb23_code_fails');
-          window.sessionStorage.removeItem('czgnb23_code_lockout_until');
-        } catch {
-          // Ignore storage errors
-        }
-      }
-    } finally {
-      setRedeeming(false);
-    }
-  };
 
   const handleRequestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -360,95 +256,80 @@ export const AccessGateScreen: React.FC<AccessGateScreenProps> = ({
         </div>
 
         {/* Account Banner */}
-        <div className="px-5 sm:px-6 py-3 bg-[#0B1117] border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 text-slate-300">
-            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>
-              Sesión Google verificada:{' '}
-              <strong className="font-mono-tabular text-white">{email}</strong>
+        <div className="px-5 sm:px-6 py-3.5 bg-amber-950/40 border-b border-amber-500/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2.5 text-amber-100">
+            <ShieldAlert className="w-4.5 h-4.5 text-amber-400 shrink-0" />
+            <span className="font-semibold">
+              Tu cuenta está pendiente de aprobación por el Administrador del C2.
             </span>
           </div>
-          <span className="text-[11px] text-slate-400">
-            Esta pantalla se desbloqueará automáticamente en cuanto seas autorizado.
+          <span className="font-mono-tabular text-[11px] text-amber-200/90">
+            {email}
           </span>
         </div>
 
-        {/* Dual Authorization Paths */}
+        {/* Manual C2 Admin Approval Panel */}
         <div className="p-5 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Path 1: Secret Code */}
-          <div className="lg:col-span-5 bg-[#0E151E] border border-emerald-500/35 rounded-lg p-5 flex flex-col justify-between space-y-4">
+          {/* Status Summary Card */}
+          <div className="lg:col-span-5 bg-[#0E151E] border border-amber-500/35 rounded-lg p-5 flex flex-col justify-between space-y-4">
             <div className="space-y-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-md bg-emerald-950/90 border border-emerald-500/40 flex items-center justify-center shrink-0">
-                  <KeyRound className="w-4.5 h-4.5 text-emerald-400" />
+                <div className="w-9 h-9 rounded-md bg-amber-950/90 border border-amber-500/40 flex items-center justify-center shrink-0">
+                  <Lock className="w-4.5 h-4.5 text-amber-400" />
                 </div>
                 <div>
                   <h2 className="font-display text-base font-bold text-white">
-                    Opción 1 · Código Secreto
+                    Estado: Pendiente de Aprobación
                   </h2>
-                  <p className="text-[11px] text-slate-400">
-                    Ingreso inmediato con clave emitida por el Administrador
+                  <p className="text-[11px] text-amber-300">
+                    Rol asignado: Sin asignar
                   </p>
                 </div>
               </div>
 
+              <div className="p-3.5 rounded-md bg-amber-950/35 border border-amber-500/40 text-xs text-amber-100 leading-relaxed font-medium">
+                Tu cuenta está pendiente de aprobación por el Administrador del C2.
+              </div>
+
               <p className="text-xs text-slate-300 leading-relaxed">
-                Si el Comandante o Administrador te envió un <strong>código secreto</strong> de
-                autorización, ingrésalo aquí para habilitar tu cuenta de inmediato.
+                Por protocolo de seguridad operativa de la <strong>SSC Estado Falcón</strong>, no
+                puedes acceder al Mapa Situacional, Comando C2 ni a ningún módulo operativo hasta
+                que un usuario con rol <strong>Administrador / Mando Superior</strong> verifique tus
+                datos y apruebe manualmente tu cuenta desde el panel de Usuarios.
               </p>
 
-              <form onSubmit={(e) => void handleCodeSubmit(e)} className="space-y-3 pt-1">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                    Código Secreto de Autorización
-                  </label>
-                  <input
-                    type="text"
-                    value={secretCode}
-                    onChange={(e) => setSecretCode(e.target.value.toUpperCase())}
-                    placeholder="SSCFALCON-XXXX-XXXX"
-                    autoComplete="off"
-                    spellCheck={false}
-                    maxLength={64}
-                    className="w-full bg-[#0B1117] border border-slate-700 rounded-md px-3 py-2.5 text-sm font-mono-tabular tracking-wider text-emerald-200 placeholder:text-slate-600 focus:outline-none focus:border-emerald-500"
-                    required
-                  />
+              <div className="bg-[#0B1117] border border-slate-800 rounded-md p-3 space-y-1.5 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400">Cuenta autenticada:</span>
+                  <span className="font-mono-tabular text-slate-200 truncate">{email}</span>
                 </div>
-
-                {codeError && (
-                  <div className="flex items-start gap-2 text-xs text-red-300 bg-red-950/60 border border-red-500/40 rounded-md px-3 py-2">
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{codeError}</span>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={redeeming || lockoutSecondsLeft > 0}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 rounded-md transition-colors cursor-pointer"
-                >
-                  {lockoutSecondsLeft > 0 ? (
-                    <>
-                      <Clock className="w-4 h-4" />
-                      Bloqueo temporal ({lockoutSecondsLeft}s)
-                    </>
-                  ) : (
-                    <>
-                      <KeyRound className="w-4 h-4" />
-                      {redeeming ? 'Verificando código...' : 'Validar Código e Ingresar'}
-                    </>
-                  )}
-                </button>
-              </form>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400">Estado del perfil:</span>
+                  <span className="text-amber-300 font-semibold uppercase">Pendiente</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400">Rol operativo:</span>
+                  <span className="text-slate-300 font-semibold">Sin asignar</span>
+                </div>
+              </div>
             </div>
 
-            <div className="text-[11px] text-slate-500 pt-3 border-t border-slate-800/80">
-              Cada código es validado de forma cifrada en la base de datos y queda vinculado a tu
-              usuario en la bitácora de auditoría.
+            <div className="space-y-2.5 pt-3 border-t border-slate-800/80">
+              <p className="text-[11px] text-slate-400">
+                Esta pantalla se desbloqueará automáticamente una vez aprobada tu solicitud, o puedes cerrar sesión e ingresar cuando recibas confirmación del Comando.
+              </p>
+              <button
+                type="button"
+                onClick={() => void onSignOut()}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-md transition-colors cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                Cerrar Sesión y Volver al Inicio
+              </button>
             </div>
           </div>
 
-          {/* Path 2: Admin Real-Time Approval Request */}
+          {/* Admin Real-Time Approval Request Details */}
           <div className="lg:col-span-7 bg-[#0E151E] border border-amber-500/35 rounded-lg p-5 space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5">

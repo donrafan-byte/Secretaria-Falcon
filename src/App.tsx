@@ -825,21 +825,11 @@ export default function App() {
     return officers.find((o) => o.uid === user.uid) ?? myOwnOfficerDoc;
   }, [officers, myOwnOfficerDoc, user]);
 
-  const myAccessStatus = useMemo<'loading' | 'autorizado' | 'pendiente' | 'expulsado'>(() => {
-    if (!user) return 'loading';
-    if (isPrimaryAdmin) return 'autorizado';
-    if (!officerProfileLoaded) return 'loading';
-    if (myOwnOfficerDoc?.accessStatus === 'autorizado') return 'autorizado';
-    if (myOwnOfficerDoc?.accessStatus === 'expulsado') return 'expulsado';
-    return 'pendiente';
-  }, [user, isPrimaryAdmin, officerProfileLoaded, myOwnOfficerDoc?.accessStatus]);
-
-  const isAccessAuthorized = myAccessStatus === 'autorizado';
-
   const myPrivilege = useMemo<OfficerPrivilege>(() => {
     if (isPrimaryAdmin) return 'administrador';
-    const raw = myOwnOfficerDoc?.privilegio;
+    const raw = myOwnOfficerDoc?.privilegio || myOwnOfficerDoc?.rol;
     if (
+      raw === 'sin_asignar' ||
       raw === 'consulta' ||
       raw === 'operador' ||
       raw === 'supervisor' ||
@@ -847,8 +837,49 @@ export default function App() {
     ) {
       return raw;
     }
-    return 'operador';
-  }, [isPrimaryAdmin, myOwnOfficerDoc?.privilegio]);
+    return 'sin_asignar';
+  }, [isPrimaryAdmin, myOwnOfficerDoc?.privilegio, myOwnOfficerDoc?.rol]);
+
+  const myAccessStatus = useMemo<'loading' | 'autorizado' | 'pendiente' | 'expulsado'>(() => {
+    if (!user) return 'loading';
+    if (isPrimaryAdmin) return 'autorizado';
+    if (!officerProfileLoaded) return 'loading';
+    if (
+      myOwnOfficerDoc?.accessStatus === 'expulsado' ||
+      myOwnOfficerDoc?.estado === 'expulsado'
+    ) {
+      return 'expulsado';
+    }
+    const statusApproved =
+      myOwnOfficerDoc?.accessStatus === 'autorizado' ||
+      myOwnOfficerDoc?.estado === 'autorizado';
+    if (statusApproved && myPrivilege !== 'sin_asignar') {
+      return 'autorizado';
+    }
+    return 'pendiente';
+  }, [
+    user,
+    isPrimaryAdmin,
+    officerProfileLoaded,
+    myOwnOfficerDoc?.accessStatus,
+    myOwnOfficerDoc?.estado,
+    myPrivilege,
+  ]);
+
+  const isAccessAuthorized = myAccessStatus === 'autorizado';
+
+  const activeUserOrganismo = useMemo(() => {
+    const raw =
+      myOfficerProfile?.organismoAsignado ||
+      myOfficerProfile?.compania ||
+      myOfficerProfile?.unit ||
+      'SSC Falcón';
+    return raw.trim().slice(0, 80) || 'SSC Falcón';
+  }, [
+    myOfficerProfile?.organismoAsignado,
+    myOfficerProfile?.compania,
+    myOfficerProfile?.unit,
+  ]);
 
   const [previewAsOperator, setPreviewAsOperator] = useState(false);
   const isRealCommandAdmin =
@@ -861,16 +892,21 @@ export default function App() {
     accessStatus: myAccessStatus,
     privilege: effectivePrivilege,
   });
-  const canOperateField = effectivePrivilege !== 'consulta';
-  const canEditCatalogs =
-    effectivePrivilege === 'supervisor' || effectivePrivilege === 'administrador';
-  const canDeleteRecords =
-    effectivePrivilege === 'supervisor' || effectivePrivilege === 'administrador';
-  const isStrictOperator = effectivePrivilege === 'operador' && !isCommandAdmin;
-  const canViewOperationalOverview = !isStrictOperator;
-  const canManageInfrastructure = canEditCatalogs;
-  const canManageCommissions = canEditCatalogs;
-  const canDeployCommissions = !canViewOperationalOverview && canOperateField;
+  // Strict RBAC pre-operation policy:
+  // - Admin / Mando Superior: full read/create/update/delete, Comando C2, user management, commissions
+  // - Operador: INSERT-only on novedades (incidents), patrullaje (patrolPoints), verificación (verificationLogs), prevención (preventionActivities); read-only elsewhere; NO update/delete/C2/commissions
+  // - Consulta / Sin asignar: read-only or blocked
+  const canOperateField =
+    isAccessAuthorized &&
+    effectivePrivilege !== 'consulta' &&
+    effectivePrivilege !== 'sin_asignar';
+  const canEditCatalogs = isCommandAdmin;
+  const canDeleteRecords = isCommandAdmin;
+  const isStrictOperator = !isCommandAdmin;
+  const canViewOperationalOverview = isCommandAdmin;
+  const canManageInfrastructure = isCommandAdmin;
+  const canManageCommissions = isCommandAdmin;
+  const canDeployCommissions = isCommandAdmin;
   const effectiveShowRightPanel = showRightPanel && canViewOperationalOverview;
   const mapColSpanClass =
     showLeftPanel && effectiveShowRightPanel
@@ -1511,7 +1547,9 @@ export default function App() {
             cargo: 'Oficial de Guardia — SSC Falcón',
             perfilCompleto: false,
             accessStatus: adminUser ? 'autorizado' : 'pendiente',
-            privilegio: adminUser ? 'administrador' : 'operador',
+            estado: adminUser ? 'autorizado' : 'pendiente',
+            privilegio: adminUser ? 'administrador' : 'sin_asignar',
+            rol: adminUser ? 'administrador' : 'sin_asignar',
             authorizedBy: adminUser ? 'admin' : '',
             authorizedCodeHash: '',
             ...(adminUser
@@ -1534,20 +1572,25 @@ export default function App() {
           // Ensure Primary Admin always has explicit 'autorizado' status & 'administrador' privilege
           if (
             adminUser &&
-            (data.accessStatus !== 'autorizado' || data.privilegio !== 'administrador')
+            (data.accessStatus !== 'autorizado' ||
+              data.estado !== 'autorizado' ||
+              data.privilegio !== 'administrador' ||
+              data.rol !== 'administrador')
           ) {
             const patch: Record<string, unknown> = {
               updatedAt: serverTimestamp(),
             };
-            if (data.accessStatus !== 'autorizado') {
+            if (data.accessStatus !== 'autorizado' || data.estado !== 'autorizado') {
               patch.accessStatus = 'autorizado';
+              patch.estado = 'autorizado';
               patch.authorizedBy = 'admin';
               patch.authorizedAt = serverTimestamp();
               patch.expulsadoMotivo = '';
               patch.expulsadoPor = '';
             }
-            if (data.privilegio !== 'administrador') {
+            if (data.privilegio !== 'administrador' || data.rol !== 'administrador') {
               patch.privilegio = 'administrador';
+              patch.rol = 'administrador';
               patch.privilegioActualizadoPor = 'donrafan@gmail.com';
               patch.privilegioActualizadoAt = serverTimestamp();
             }
@@ -2776,7 +2819,9 @@ export default function App() {
     try {
       await updateDoc(doc(db, 'officers', officer.uid), {
         accessStatus: 'autorizado',
+        estado: 'autorizado',
         privilegio: safePrivilege,
+        rol: safePrivilege,
         privilegioActualizadoPor: user.email.slice(0, 150),
         privilegioActualizadoAt: serverTimestamp(),
         authorizedBy: user.email.slice(0, 150),
@@ -2816,12 +2861,13 @@ export default function App() {
       );
       return;
     }
-    const prevPrivilege: OfficerPrivilege = officer.privilegio ?? 'operador';
+    const prevPrivilege: OfficerPrivilege = officer.privilegio ?? 'sin_asignar';
     if (prevPrivilege === nextPrivilege) return;
 
     try {
       await updateDoc(doc(db, 'officers', officer.uid), {
         privilegio: nextPrivilege,
+        rol: nextPrivilege,
         privilegioActualizadoPor: user.email.slice(0, 150),
         privilegioActualizadoAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -2850,6 +2896,7 @@ export default function App() {
     try {
       await updateDoc(doc(db, 'officers', officer.uid), {
         accessStatus: 'expulsado',
+        estado: 'expulsado',
         expulsadoMotivo: cleanReason,
         expulsadoPor: (user.email || 'admin').slice(0, 150),
         expulsadoAt: serverTimestamp(),
@@ -2878,10 +2925,19 @@ export default function App() {
   const handleRehabilitateOfficer = async (officer: OfficerProfile) => {
     if (!user || !isCommandAdmin) return;
     try {
+      const nextPriv =
+        officer.privilegio && officer.privilegio !== 'sin_asignar'
+          ? officer.privilegio
+          : 'operador';
       await updateDoc(doc(db, 'officers', officer.uid), {
         accessStatus: 'autorizado',
+        estado: 'autorizado',
+        privilegio: nextPriv,
+        rol: nextPriv,
         authorizedBy: (user.email || 'admin').slice(0, 150),
         authorizedAt: serverTimestamp(),
+        privilegioActualizadoPor: (user.email || 'admin').slice(0, 150),
+        privilegioActualizadoAt: serverTimestamp(),
         expulsadoMotivo: '',
         expulsadoPor: '',
         updatedAt: serverTimestamp(),
@@ -3085,25 +3141,13 @@ export default function App() {
     payload: CommissionFormPayload,
     existingId?: string
   ) => {
-    if (!user || (!canManageCommissions && !canDeployCommissions)) {
-      throw new Error('No tienes permisos para desplegar o editar comisiones.');
+    if (!user || !isCommandAdmin) {
+      throw new Error('Solo el Administrador / Mando Superior puede gestionar comisiones.');
     }
     if (!isInsideFalconBounds(payload.lat, payload.lng)) {
       throw new Error('Las coordenadas de la comisión deben estar dentro del Estado Falcón.');
     }
     if (existingId) {
-      const targetComm = commissions.find((c) => c.id === existingId);
-      if (targetComm && !isCommandAdmin && targetComm.estado === 'finalizada') {
-        throw new Error('Esta comisión ya está finalizada; solo el Administrador puede modificarla.');
-      }
-      if (targetComm && !canEditCatalogs && targetComm.ownerId !== user.uid) {
-        throw new Error(
-          'Solo el creador de la comisión o un Supervisor/Administrador puede editarla.'
-        );
-      }
-      if (!isCommandAdmin && payload.estado === 'finalizada') {
-        throw new Error('Usa el botón "Finalizar Comisión" para cerrar una comisión con acta.');
-      }
       try {
         await updateDoc(
           doc(db, 'commissions', existingId),
@@ -3139,6 +3183,9 @@ export default function App() {
             gpsTrail: [{ lat: startCoords.lat, lng: startCoords.lng, ts: Date.now() }],
             autorizadaPor: (payload.autorizadaPor || myOfficerDisplayLabel).trim().slice(0, 120),
             ownerId: user.uid,
+            userId: user.uid,
+            userEmail: (user.email || '').slice(0, 150),
+            organismo: (payload.organismo || activeUserOrganismo).slice(0, 80),
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           })
@@ -3162,8 +3209,8 @@ export default function App() {
   };
 
   const handleDeleteCommission = async (comm: Commission) => {
-    if (!user || (!isCommandAdmin && !(canDeleteRecords && comm.ownerId === user.uid))) {
-      showNotice('Solo el Administrador o el creador (Supervisor) puede eliminar esta comisión.');
+    if (!user || !isCommandAdmin) {
+      showNotice('Solo el Administrador / Mando Superior puede eliminar comisiones.');
       return;
     }
     try {
@@ -3423,13 +3470,10 @@ export default function App() {
   };
 
   const canModifyIncident = useCallback(
-    (inc: Incident): boolean => {
-      if (!user) return false;
-      if (isCommandAdmin) return true;
-      if (!canOperateField || inc.estado === 'cerrada') return false;
-      return canEditCatalogs || inc.ownerId === user.uid;
+    (_inc: Incident): boolean => {
+      return Boolean(user && isCommandAdmin);
     },
-    [user, isCommandAdmin, canOperateField, canEditCatalogs]
+    [user, isCommandAdmin]
   );
 
   const handleSaveDirectIncident = async (payload: {
@@ -3444,12 +3488,14 @@ export default function App() {
     lat: number;
     lng: number;
   }) => {
-    if (!user) return;
+    if (!user || !canOperateField) return;
     try {
       const now = serverTimestamp();
       const newIncRef = doc(collection(db, 'incidents'));
       const incData = {
         ownerId: user.uid,
+        userId: user.uid,
+        userEmail: (user.email || '').slice(0, 150),
         titulo: payload.titulo,
         tipo: payload.tipo,
         severidad: payload.severidad,
@@ -3457,7 +3503,7 @@ export default function App() {
         sector: payload.sector,
         municipio: payload.municipio,
         cuadrantePaz: payload.cuadrantePaz || '',
-        organismo: payload.organismo,
+        organismo: (payload.organismo || activeUserOrganismo).slice(0, 80),
         descripcion: payload.descripcion,
         commissionId: '',
         reportadoPor: 'Ingreso Directo en Sala (Sala Situacional)',
@@ -3616,6 +3662,9 @@ export default function App() {
         stripUndefined({
           ...payload,
           ownerId: user.uid,
+          userId: user.uid,
+          userEmail: (user.email || '').slice(0, 150),
+          organismo: (payload.organismo || activeUserOrganismo).slice(0, 80),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
@@ -3819,13 +3868,8 @@ export default function App() {
   };
 
   const handleUpdateIncidentStatus = async (inc: Incident, estado: IncidentStatus) => {
-    if (!user || !canOperateField) return;
-    if (!isCommandAdmin && inc.estado === 'cerrada') {
-      showNotice('Esta novedad ya está cerrada; solo el Administrador puede modificarla.');
-      return;
-    }
-    if (!canEditCatalogs && inc.ownerId !== user.uid) {
-      showNotice('Solo el creador de la novedad o un Supervisor/Administrador puede cambiar su estado.');
+    if (!user || !isCommandAdmin) {
+      showNotice('Solo el Administrador / Mando Superior puede actualizar el estado de novedades.');
       return;
     }
     try {
@@ -3852,13 +3896,8 @@ export default function App() {
   };
 
   const handleMarkPublicOrderCleared = async (inc: Incident) => {
-    if (!user || !canOperateField) return;
-    if (!isCommandAdmin && inc.estado === 'cerrada') {
-      showNotice('Esta alerta ya fue cerrada; solo el Administrador puede modificarla.');
-      return;
-    }
-    if (!canEditCatalogs && inc.ownerId !== user.uid) {
-      showNotice('Solo el creador de la alerta o un Supervisor/Administrador puede marcar la vía despejada.');
+    if (!user || !isCommandAdmin) {
+      showNotice('Solo el Administrador / Mando Superior puede cerrar alertas de orden público.');
       return;
     }
     try {
@@ -3889,8 +3928,8 @@ export default function App() {
   };
 
   const handleDeleteIncident = async (inc: Incident) => {
-    if (!user || (!isCommandAdmin && !(canDeleteRecords && inc.ownerId === user.uid))) {
-      showNotice('Solo el Administrador o el creador (Supervisor) puede eliminar esta novedad.');
+    if (!user || !isCommandAdmin) {
+      showNotice('Solo el Administrador / Mando Superior puede eliminar novedades.');
       return;
     }
     try {
@@ -3924,10 +3963,9 @@ export default function App() {
     const pendingMedia = options?.pendingMedia ?? [];
 
     if (existingId) {
-      const target = patrolPoints.find((p) => p.id === existingId);
-      if (!target || (!canEditCatalogs && target.ownerId !== user.uid)) {
+      if (!isCommandAdmin) {
         throw new Error(
-          'Solo el creador del registro o un Supervisor/Administrador puede editar este patrullaje.'
+          'Solo el Administrador / Mando Superior puede editar registros de patrullaje.'
         );
       }
       try {
@@ -3976,6 +4014,9 @@ export default function App() {
         stripUndefined({
           ...payload,
           ownerId: user.uid,
+          userId: user.uid,
+          userEmail: (user.email || '').slice(0, 150),
+          organismo: activeUserOrganismo,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
@@ -4012,14 +4053,11 @@ export default function App() {
 
   const handleStartEditPatrolPoint = useCallback(
     (pt: PatrolPoint) => {
-      if (!user || !canOperateField) return;
-      const latest = patrolPoints.find((p) => p.id === pt.id) ?? pt;
-      if (!canEditCatalogs && latest.ownerId !== user.uid) {
-        showNotice(
-          'Solo el creador del registro o un Supervisor/Administrador puede editar este patrullaje.'
-        );
+      if (!user || !isCommandAdmin) {
+        showNotice('Solo el Administrador / Mando Superior puede editar registros de patrullaje.');
         return;
       }
+      const latest = patrolPoints.find((p) => p.id === pt.id) ?? pt;
       setPatrolModal({
         open: true,
         coords: { lat: latest.lat, lng: latest.lng },
@@ -4031,19 +4069,16 @@ export default function App() {
         defaultModalidad: latest.modalidad,
       });
     },
-    [user, canOperateField, patrolPoints, canEditCatalogs, showNotice]
+    [user, isCommandAdmin, patrolPoints, showNotice]
   );
 
   const handleStartRelocatePatrolPoint = useCallback(
     (pt: PatrolPoint) => {
-      if (!user || !canOperateField) return;
-      const latest = patrolPoints.find((p) => p.id === pt.id) ?? pt;
-      if (!canEditCatalogs && latest.ownerId !== user.uid) {
-        showNotice(
-          'Solo el creador del registro o un Supervisor/Administrador puede reubicar este punto patrullado.'
-        );
+      if (!user || !isCommandAdmin) {
+        showNotice('Solo el Administrador / Mando Superior puede reubicar puntos patrullados.');
         return;
       }
+      const latest = patrolPoints.find((p) => p.id === pt.id) ?? pt;
       setLayers((prev) => ({
         ...prev,
         ...(latest.modalidad === 'aereo_dron' ? { dronePatrols: true } : { patrolPoints: true }),
@@ -4062,7 +4097,7 @@ export default function App() {
       setMapMode('relocate_patrol');
       showNotice(`Toca en el mapa el nuevo punto para reubicar el patrullaje "${latest.titulo}".`);
     },
-    [user, canOperateField, patrolPoints, canEditCatalogs, activeTab, showNotice]
+    [user, isCommandAdmin, patrolPoints, activeTab, showNotice]
   );
 
   const handleRelocatePatrolPointCoords = async (
@@ -4070,14 +4105,8 @@ export default function App() {
     patrolOverride?: PatrolPoint
   ) => {
     const basePatrol = patrolOverride ?? relocatingPatrol;
-    if (!user || !canOperateField || !basePatrol) return;
+    if (!user || !isCommandAdmin || !basePatrol) return;
     const target = patrolPoints.find((p) => p.id === basePatrol.id) ?? basePatrol;
-    if (!canEditCatalogs && target.ownerId !== user.uid) {
-      setRelocatingPatrol(null);
-      if (mapMode === 'relocate_patrol') setMapMode('inspect');
-      showNotice('No tienes permisos para reubicar este patrullaje.');
-      return;
-    }
     const clamped = clampTrujilloCoords(coords.lat, coords.lng);
     const detectedMun = findTrujilloMunicipalityAtCoords(clamped.lat, clamped.lng);
     const nearestQ = findNearestCuadrante(clamped.lat, clamped.lng, effectiveCuadrantes);
@@ -4114,8 +4143,8 @@ export default function App() {
   };
 
   const handleDeletePatrolPoint = async (pt: PatrolPoint) => {
-    if (!user || (!isCommandAdmin && !(canDeleteRecords && pt.ownerId === user.uid))) {
-      showNotice('Solo el Administrador o el creador (Supervisor) puede eliminar este patrullaje.');
+    if (!user || !isCommandAdmin) {
+      showNotice('Solo el Administrador / Mando Superior puede eliminar patrullajes.');
       return;
     }
     try {
@@ -4178,6 +4207,9 @@ export default function App() {
       await setDoc(doc(db, 'preventionActivities', id), {
         ...payload,
         ownerId: user.uid,
+        userId: user.uid,
+        userEmail: (user.email || '').slice(0, 150),
+        organismo: (payload.organismos?.[0] || activeUserOrganismo).slice(0, 80),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -4196,7 +4228,7 @@ export default function App() {
   };
 
   const handleDeletePreventionActivity = async (act: PreventionActivity) => {
-    if (!user || !canEditCatalogs) {
+    if (!user || !isCommandAdmin) {
       showNotice('Solo el Administrador o Mando Superior puede eliminar registros de prevención.');
       return;
     }
@@ -4920,6 +4952,9 @@ export default function App() {
         stripUndefined({
           ...payload,
           ownerId: user.uid,
+          userId: user.uid,
+          userEmail: (user.email || '').slice(0, 150),
+          organismo: activeUserOrganismo,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
@@ -4947,9 +4982,8 @@ export default function App() {
     log: VerificationLog,
     resultado: VerificationResult
   ) => {
-    if (!user || !canOperateField) return;
-    if (!canEditCatalogs && log.ownerId !== user.uid) {
-      showNotice('Solo el creador del registro o un Supervisor/Administrador puede modificar el resultado.');
+    if (!user || !isCommandAdmin) {
+      showNotice('Solo el Administrador / Mando Superior puede modificar verificaciones.');
       return;
     }
     try {
@@ -4970,8 +5004,8 @@ export default function App() {
   };
 
   const handleDeleteVerificationLog = async (log: VerificationLog) => {
-    if (!user || (!isCommandAdmin && !(canDeleteRecords && log.ownerId === user.uid))) {
-      showNotice('Solo el Administrador o el creador (Supervisor) puede eliminar esta verificación.');
+    if (!user || !isCommandAdmin) {
+      showNotice('Solo el Administrador / Mando Superior puede eliminar verificaciones.');
       return;
     }
     try {
@@ -5431,9 +5465,8 @@ export default function App() {
     );
 
     if (existsInFirestore && editingId) {
-      const existingDoc = fleetVehicles.find((f) => f.id === editingId);
-      if (existingDoc && !canEditCatalogs && existingDoc.ownerId !== user.uid) {
-        throw new Error('Solo el creador o un Supervisor/Administrador puede modificar esta unidad vehicular.');
+      if (!isCommandAdmin) {
+        throw new Error('Solo el Administrador / Mando Superior puede modificar esta unidad vehicular.');
       }
       try {
         await updateDoc(doc(db, 'fleetVehicles', editingId), {
@@ -5455,11 +5488,16 @@ export default function App() {
       return;
     }
 
+    if (!isCommandAdmin) {
+      throw new Error('Solo el Administrador / Mando Superior puede registrar unidades vehiculares.');
+    }
     const targetId = editingId || makeSafeId('flota');
     try {
       await setDoc(doc(db, 'fleetVehicles', targetId), {
         ...cleanFields,
         ownerId: user.uid,
+        userId: user.uid,
+        userEmail: (user.email || '').slice(0, 150),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -5482,7 +5520,7 @@ export default function App() {
     nextStatus: FleetReadinessStatus,
     observacionFalla = ''
   ) => {
-    if (!user || !canOperateField) return;
+    if (!user || !isCommandAdmin) return;
     const rawReporter = (myOfficerDisplayLabel || user.email || 'SSC Falcón').trim();
     const reporterLabel = (rawReporter.length >= 2 ? rawReporter : 'SSC Falcón').slice(0, 100);
     const fecha = new Date().toISOString().slice(0, 10);
@@ -5498,10 +5536,6 @@ export default function App() {
     const existsInFirestore = fleetVehicles.some((f) => f.id === vehicle.id);
     try {
       if (existsInFirestore) {
-        if (!canEditCatalogs && vehicle.ownerId !== user.uid) {
-          showNotice('Solo el creador o un Supervisor/Administrador puede actualizar esta unidad.');
-          return;
-        }
         await updateDoc(doc(db, 'fleetVehicles', vehicle.id), {
           estatus: nextStatus,
           observacionFalla: cleanObs,
@@ -5512,6 +5546,8 @@ export default function App() {
       } else {
         await setDoc(doc(db, 'fleetVehicles', vehicle.id), {
           ownerId: user.uid,
+          userId: user.uid,
+          userEmail: (user.email || '').slice(0, 150),
           organismo: normalizeOscAgencyId(vehicle.organismo).slice(0, 80),
           adiDetalle: (vehicle.adiDetalle || '').trim().slice(0, 100),
           siglasPlaca: vehicle.siglasPlaca.trim().slice(0, 40),
@@ -5569,8 +5605,8 @@ export default function App() {
     payload: PacCheckpointFormPayload,
     editing?: PacCheckpoint | null
   ) => {
-    if (!user || !canOperateField) {
-      throw new Error('No tienes permisos para gestionar PAC.');
+    if (!user || !isCommandAdmin) {
+      throw new Error('Solo el Administrador / Mando Superior puede gestionar PAC.');
     }
     const cleanFields = {
       codigo: payload.codigo.trim().toUpperCase().slice(0, 32),
@@ -5598,10 +5634,6 @@ export default function App() {
     );
 
     if (existsInFirestore && editingId) {
-      const existingDoc = pacCheckpoints.find((p) => p.id === editingId);
-      if (existingDoc && !canEditCatalogs && existingDoc.ownerId !== user.uid) {
-        throw new Error('Solo el creador o un Supervisor/Administrador puede editar este PAC.');
-      }
       try {
         await updateDoc(doc(db, 'pacCheckpoints', editingId), {
           ...cleanFields,
@@ -5627,6 +5659,9 @@ export default function App() {
       await setDoc(doc(db, 'pacCheckpoints', targetId), {
         ...cleanFields,
         ownerId: user.uid,
+        userId: user.uid,
+        userEmail: (user.email || '').slice(0, 150),
+        organismo: (cleanFields.organismos?.[0] || activeUserOrganismo).slice(0, 80),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -5648,7 +5683,7 @@ export default function App() {
     pac: PacCheckpoint,
     nextStatus: RoadTrafficStatus
   ) => {
-    if (!user || !canOperateField) return;
+    if (!user || !isCommandAdmin) return;
     const existsInFirestore = pacCheckpoints.some((p) => p.id === pac.id);
     try {
       if (existsInFirestore) {
@@ -5662,6 +5697,9 @@ export default function App() {
       } else {
         await setDoc(doc(db, 'pacCheckpoints', pac.id), {
           ownerId: user.uid,
+          userId: user.uid,
+          userEmail: (user.email || '').slice(0, 150),
+          organismo: (pac.organismos?.[0] || activeUserOrganismo).slice(0, 80),
           codigo: pac.codigo,
           nombre: pac.nombre,
           tipo: pac.tipo,
@@ -5722,8 +5760,8 @@ export default function App() {
   };
 
   const handleActivatePlanCandado = async (payload: ActivatePlanCandadoPayload) => {
-    if (!user || !canOperateField) {
-      throw new Error('No tienes permisos para activar el Plan Candado.');
+    if (!user || !isCommandAdmin) {
+      throw new Error('Solo el Administrador / Mando Superior puede activar el Plan Candado.');
     }
     const id = makeSafeId('candado');
     const codeNumber = String(Date.now()).slice(-4);
@@ -5734,6 +5772,9 @@ export default function App() {
     try {
       await setDoc(doc(db, 'planCandadoAlerts', id), {
         ownerId: user.uid,
+        userId: user.uid,
+        userEmail: (user.email || '').slice(0, 150),
+        organismo: activeUserOrganismo,
         codigoEvento,
         tipoEvento: payload.tipoEvento,
         vehiculoDescripcion: payload.vehiculoDescripcion.slice(0, 200),
@@ -5773,8 +5814,8 @@ export default function App() {
   };
 
   const handleLiftPlanCandado = async (alert: PlanCandadoAlert, motivo: string) => {
-    if (!user || (!canEditCatalogs && alert.ownerId !== user.uid)) {
-      throw new Error('Solo el creador, un Supervisor o el Administrador pueden levantar el Plan Candado.');
+    if (!user || !isCommandAdmin) {
+      throw new Error('Solo el Administrador / Mando Superior puede levantar el Plan Candado.');
     }
     const rawActor = (myOfficerDisplayLabel || user.email || 'SSC Falcón').trim();
     const levantadoPor = (rawActor.length >= 2 ? rawActor : 'SSC Falcón').slice(0, 120);
@@ -5834,9 +5875,8 @@ export default function App() {
     });
 
     if (editingId && isExistingInFirestore) {
-      const existingDoc = osintAlerts.find((a) => a.id === editingId);
-      if (existingDoc && !canEditCatalogs && existingDoc.ownerId !== user.uid) {
-        throw new Error('Solo el creador o un Supervisor/Administrador puede editar esta alerta OSINT.');
+      if (!isCommandAdmin) {
+        throw new Error('Solo el Administrador / Mando Superior puede editar alertas OSINT.');
       }
       try {
         await updateDoc(doc(db, 'osintAlerts', editingId), {
@@ -5864,6 +5904,9 @@ export default function App() {
         ...cleanFields,
         reportadoPor: payload.reportadoPor,
         ownerId: user.uid,
+        userId: user.uid,
+        userEmail: (user.email || '').slice(0, 150),
+        organismo: (cleanFields.oscAsignado || activeUserOrganismo).slice(0, 80),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -6114,6 +6157,9 @@ export default function App() {
         batch.set(doc(db, 'osintAlerts', targetId), {
           ...docFields,
           ownerId: user.uid,
+          userId: user.uid,
+          userEmail: (user.email || '').slice(0, 150),
+          organismo: activeUserOrganismo,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -6139,7 +6185,10 @@ export default function App() {
     alert: OsintAlert,
     nextStatus: OsintVerificationStatus
   ) => {
-    if (!user || !canOperateField) return;
+    if (!user || !isCommandAdmin) {
+      showNotice('Solo el Administrador / Mando Superior puede verificar o clasificar alertas OSINT.');
+      return;
+    }
     const existsInFirestore = osintAlerts.some((a) => a.id === alert.id);
     const verifier = (myOfficerDisplayLabel || user.email || 'Sala Situacional SSC').slice(0, 120);
     const nextNote =
@@ -6163,6 +6212,9 @@ export default function App() {
         await setDoc(doc(db, 'osintAlerts', alert.id), {
           ...fields,
           ownerId: user.uid,
+          userId: user.uid,
+          userEmail: (user.email || '').slice(0, 150),
+          organismo: activeUserOrganismo,
           verificacion: nextStatus,
           notaVerificacion: nextNote.slice(0, 400),
           verificadoPor: verifier,
@@ -7088,7 +7140,7 @@ export default function App() {
         pacCheckpoints={effectivePacCheckpoints}
         zoneUnits={effectiveZoneUnits}
         commissions={commissions}
-        canLiftAlert={(alert) => canEditCatalogs || alert.ownerId === user.uid}
+        canLiftAlert={() => isCommandAdmin}
         onFocusOnMap={(alert) => {
           setLayers((prev) => ({
             ...prev,
@@ -7109,9 +7161,7 @@ export default function App() {
           allCommissions={commissions}
           friendlyForces={effectiveFriendlyForces}
           canOperate={canManageCommissions}
-          canResolveSupport={(comm) =>
-            comm.estado !== 'finalizada' && (canEditCatalogs || comm.ownerId === user.uid)
-          }
+          canResolveSupport={(comm) => comm.estado !== 'finalizada' && isCommandAdmin}
           muted={alertMuted}
           onToggleMute={() => setAlertMuted((m) => !m)}
           onLocate={(comm) => {
@@ -7132,13 +7182,13 @@ export default function App() {
       {canViewOperationalOverview && (
         <PublicOrderAlertBanner
           activeAlerts={activePublicOrderIncidents}
-          canOperate={canOperateField}
+          canOperate={isCommandAdmin}
           canEditIncident={canModifyIncident}
           onLocate={(inc) => {
             setLayers((prev) => ({ ...prev, incidents: true }));
             focusOnCoords(inc.lat, inc.lng, 14);
           }}
-          onEditIncident={canOperateField ? handleStartEditIncident : undefined}
+          onEditIncident={isCommandAdmin ? handleStartEditIncident : undefined}
           onMarkRoadCleared={handleMarkPublicOrderCleared}
           onOpenTelegramReport={(inc) =>
             setPublicOrderReportModal({
@@ -8409,9 +8459,9 @@ export default function App() {
                 onMapClickForRelocateGang={(coords, gangOverride) =>
                   void handleRelocateGangZoneCoords(coords, gangOverride)
                 }
-                relocatingPatrol={relocatingPatrol}
+                relocatingPatrol={isCommandAdmin ? relocatingPatrol : null}
                 onStartRelocatePatrolPoint={
-                  canOperateField ? handleStartRelocatePatrolPoint : undefined
+                  isCommandAdmin ? handleStartRelocatePatrolPoint : undefined
                 }
                 onMapClickForRelocatePatrol={(coords, patrolOverride) =>
                   void handleRelocatePatrolPointCoords(coords, patrolOverride)
@@ -8478,7 +8528,7 @@ export default function App() {
                     : undefined
                 }
                 onEditPatrolPoint={
-                  canOperateField ? handleStartEditPatrolPoint : undefined
+                  isCommandAdmin ? handleStartEditPatrolPoint : undefined
                 }
                 onEditGangZone={
                   canManageInfrastructure
@@ -8510,10 +8560,10 @@ export default function App() {
                   canDeployCommissions ? handleDeployCommissionFromUnit : undefined
                 }
                 onEditIncident={
-                  canViewOperationalOverview && canOperateField ? handleStartEditIncident : undefined
+                  isCommandAdmin ? handleStartEditIncident : undefined
                 }
                 onStartRelocateIncident={
-                  canViewOperationalOverview && canOperateField
+                  isCommandAdmin
                     ? handleStartRelocateIncident
                     : undefined
                 }
@@ -8539,9 +8589,9 @@ export default function App() {
                 onChangeOvsMetric={setOvsChoroplethMetric}
                 pacCheckpoints={effectivePacCheckpoints}
                 planCandadoAlerts={planCandadoAlerts}
-                onQuickPacRoadStatus={canOperateField ? handleQuickPacRoadStatus : undefined}
+                onQuickPacRoadStatus={isCommandAdmin ? handleQuickPacRoadStatus : undefined}
                 onEditPacCheckpoint={
-                  canOperateField
+                  isCommandAdmin
                     ? (pac) =>
                         setPacModal({
                           open: true,
@@ -8551,7 +8601,7 @@ export default function App() {
                     : undefined
                 }
                 onLiftPlanCandado={(alert) => {
-                  if (canEditCatalogs || alert.ownerId === user.uid) {
+                  if (isCommandAdmin) {
                     setPlanCandadoModal({ open: true, liftingAlert: alert });
                   }
                 }}
@@ -8613,14 +8663,8 @@ export default function App() {
                   cuadrantes={effectiveCuadrantes}
                   liveGpsCommissionId={liveGpsCommissionId}
                   patrolRadiusKm={patrolRadiusKm}
-                  canOperate={!isCommandAdmin && canManageCommissions}
-                  canModifyCommission={Boolean(
-                    selectedCommission &&
-                      !isCommandAdmin &&
-                      (canManageCommissions &&
-                        selectedCommission.estado !== 'finalizada' &&
-                        (canEditCatalogs || selectedCommission.ownerId === user.uid))
-                  )}
+                  canOperate={canManageCommissions}
+                  canModifyCommission={Boolean(selectedCommission && isCommandAdmin)}
                   canFinalize={
                     selectedCommission ? canUserFinalizeCommission(selectedCommission) : false
                   }
@@ -8691,16 +8735,10 @@ export default function App() {
                 osintAlerts={effectiveOsintAlerts}
                 canUseGeminiAi={canUseGeminiAi}
                 canOperateOsint={canOperateField}
-                canEditOsintAlert={(alert) =>
-                  canOperateField &&
-                  (canEditCatalogs || alert.ownerId === user.uid)
-                }
-                canDeleteOsintAlert={(alert) =>
-                  canDeleteRecords &&
-                  (isCommandAdmin || alert.ownerId === user.uid)
-                }
-                canVerifyOsint={() => canOperateField}
-                canEscalateOsint={canOperateField}
+                canEditOsintAlert={() => isCommandAdmin}
+                canDeleteOsintAlert={() => isCommandAdmin}
+                canVerifyOsint={() => isCommandAdmin}
+                canEscalateOsint={isCommandAdmin}
                 onOpenCreateOsint={() =>
                   setOsintModal({
                     open: true,
@@ -8895,8 +8933,8 @@ export default function App() {
                   canViewOperationalOverview ? () => setSitrepModalOpen(true) : undefined
                 }
                 fleetVehicles={effectiveFleetVehicles}
-                canOperateFleet={canOperateField}
-                canDeleteFleet={canDeleteRecords}
+                canOperateFleet={isCommandAdmin}
+                canDeleteFleet={isCommandAdmin}
                 onSaveFleetVehicle={handleSaveFleetVehicle}
                 onQuickFleetStatus={handleQuickFleetStatus}
                 onDeleteFleetVehicle={handleDeleteFleetVehicle}
@@ -8942,17 +8980,10 @@ export default function App() {
                 planCandadoAlerts={planCandadoAlerts}
                 zoneUnits={effectiveZoneUnits}
                 commissions={canViewOperationalOverview ? commissions : []}
-                canOperate={canOperateField}
-                canEditPac={(pac) =>
-                  canOperateField &&
-                  (canEditCatalogs || pac.ownerId === user.uid || pac.ownerId === 'system_ref')
-                }
-                canDeletePac={(pac) =>
-                  canDeleteRecords &&
-                  !pac.id.startsWith('seed_pac_') &&
-                  (isCommandAdmin || pac.ownerId === user.uid)
-                }
-                canLiftAlert={(alert) => canEditCatalogs || alert.ownerId === user.uid}
+                canOperate={isCommandAdmin}
+                canEditPac={() => isCommandAdmin}
+                canDeletePac={(pac) => isCommandAdmin && !pac.id.startsWith('seed_pac_')}
+                canLiftAlert={() => isCommandAdmin}
                 onOpenCreatePac={(defaultCorredor = 'troncal_003') =>
                   setPacModal({ open: true, editing: null, defaultCorredor })
                 }
@@ -9157,8 +9188,8 @@ export default function App() {
                   setLayers((prev) => ({ ...prev, incidents: true }));
                   focusOnCoords(inc.lat, inc.lng, 14);
                 }}
-                onEditIncident={canOperateField ? handleStartEditIncident : undefined}
-                onRelocateIncident={canOperateField ? handleStartRelocateIncident : undefined}
+                onEditIncident={isCommandAdmin ? handleStartEditIncident : undefined}
+                onRelocateIncident={isCommandAdmin ? handleStartRelocateIncident : undefined}
                 onLocatePatrolPoint={(pt) => {
                   setLayers((prev) => ({
                     ...prev,
@@ -9169,7 +9200,7 @@ export default function App() {
                   focusOnCoords(pt.lat, pt.lng, 15);
                 }}
                 onEditPatrolPoint={
-                  canOperateField ? handleStartEditPatrolPoint : undefined
+                  isCommandAdmin ? handleStartEditPatrolPoint : undefined
                 }
                 onOpenPublicOrderReport={(inc) =>
                   setPublicOrderReportModal({

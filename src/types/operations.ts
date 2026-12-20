@@ -601,6 +601,8 @@ export interface LiveLocation {
 export interface Commission {
   id: string;
   ownerId: string;
+  userId?: string;
+  userEmail?: string;
   codigo: string;
   nombre: string;
   modalidad: OperationMode;
@@ -649,6 +651,8 @@ export interface Commission {
 export interface Incident {
   id: string;
   ownerId: string;
+  userId?: string;
+  userEmail?: string;
   titulo: string;
   tipo: IncidentType;
   severidad: IncidentSeverity;
@@ -730,6 +734,9 @@ export interface PatrolMediaItem {
 export interface PatrolPoint {
   id: string;
   ownerId: string;
+  userId?: string;
+  userEmail?: string;
+  organismo?: string;
   titulo: string;
   sector: string;
   municipio: string;
@@ -825,6 +832,9 @@ export interface WantedRecord {
 export interface VerificationLog {
   id: string;
   ownerId: string;
+  userId?: string;
+  userEmail?: string;
+  organismo?: string;
   tipo: VerificationEntityType;
   identificador: string;
   nombreDescripcion: string;
@@ -1745,6 +1755,7 @@ export const VERIFICATION_RESULT_LABELS: Record<VerificationResult, string> = {
 export type OfficerAccessStatus = 'pendiente' | 'autorizado' | 'expulsado';
 
 export type OfficerPrivilege =
+  | 'sin_asignar'
   | 'consulta'
   | 'operador'
   | 'supervisor'
@@ -1771,7 +1782,9 @@ export interface OfficerProfile {
   cargo?: string;
   perfilCompleto?: boolean;
   accessStatus?: OfficerAccessStatus;
+  estado?: OfficerAccessStatus;
   privilegio?: OfficerPrivilege;
+  rol?: OfficerPrivilege;
   rbacRole?: RbacRole;
   organismoAsignado?: string;
   privilegioActualizadoPor?: string;
@@ -1892,6 +1905,7 @@ export const ACCESS_STATUS_LABELS: Record<OfficerAccessStatus, string> = {
 };
 
 export const OFFICER_PRIVILEGE_LABELS: Record<OfficerPrivilege, string> = {
+  sin_asignar: 'Sin Asignar (Pendiente)',
   consulta: 'Solo Consulta (Lectura)',
   operador: 'Usuario Operador',
   supervisor: 'Supervisor Operativo',
@@ -1899,14 +1913,16 @@ export const OFFICER_PRIVILEGE_LABELS: Record<OfficerPrivilege, string> = {
 };
 
 export const OFFICER_PRIVILEGE_DESCRIPTIONS: Record<OfficerPrivilege, string> = {
+  sin_asignar:
+    'Cuenta recién registrada en espera de aprobación manual y asignación de rol por el Administrador del C2. Sin acceso a módulos operativos.',
   consulta:
     'Solo lectura del mapa, comisiones, cuadrantes, bandas (GEDO) y fuerzas amigas. No puede crear, editar ni eliminar datos. Funciones de IA / Gemini ocultas y bloqueadas.',
   operador:
-    'Permisos de carga limitados a Reporte de Novedades, Patrullaje (incl. Dron VANT) y Verificación. Solo lectura en Polifalcón, Cuadrantes de Paz, GEDOs, OSC y Fuerzas Aliadas. Sin acceso a Comando, Criminalidad, Resumen de Novedades, comisiones de otros usuarios ni edición de infraestructura.',
+    'Permisos de carga limitados (INSERT) en Reporte de Novedades, Patrullaje (incl. Dron VANT), Prevención y Verificación. Solo lectura en los demás módulos permitidos. Sin acceso a Comando C2, gestión de usuarios, comisiones ajenas ni botones de edición o borrado.',
   supervisor:
-    'Operación completa más moderación de bandas (GEDO), fuerzas amigas y registro de solicitados. Sin acceso a gestión de usuarios, privilegios ni funciones de IA / Gemini.',
+    'Operación de consulta y supervisión operativa; las acciones administrativas, edición/borrado de registros y gestión de usuarios quedan reservadas al Administrador / Mando Superior.',
   administrador:
-    'Control total de comando: ve cantidad de usuarios, cambia privilegios, aprueba/expulsa accesos, gestiona códigos secretos, audita la bitácora y tiene acceso exclusivo a funciones de IA / API de Gemini.',
+    'Control total de comando: ve cantidad de usuarios, aprueba/expulsa accesos, cambia privilegios, edita y elimina registros, accede a Comando C2, gestiona comisiones y audita la bitácora.',
 };
 
 export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
@@ -2291,6 +2307,9 @@ export const OSINT_VERIFICATION_SHORT_LABELS: Record<OsintVerificationStatus, st
 export interface OsintAlert {
   id: string;
   ownerId: string;
+  userId?: string;
+  userEmail?: string;
+  organismo?: string;
   codigo: string;
   titular: string;
   resumen: string;
@@ -2396,6 +2415,9 @@ export const PREVENTION_ORGANISM_OPTIONS: string[] = [
 export interface PreventionActivity {
   id: string;
   ownerId: string;
+  userId?: string;
+  userEmail?: string;
+  organismo?: string;
   tipoActividad: PreventionActivityType;
   organismos: string[];
   municipio: string;

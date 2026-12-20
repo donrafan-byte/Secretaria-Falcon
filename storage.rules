@@ -1,0 +1,119 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // =========================================================================
+    // SSC Estado Falcón — Reglas de Producción para Firebase Storage
+    // Seguridad Zero-Trust:
+    //  - Bloquea usuarios no autenticados, pendientes ('pendiente'),
+    //    expulsados ('expulsado') y sin rol asignado ('sin_asignar').
+    //  - Permite subida (create) de evidencias a 'operador' o 'admin' aprobados
+    //    con límites estrictos de tipo MIME y tamaño.
+    //  - Reserva update y delete EXCLUSIVAMENTE para el rol 'admin'.
+    //
+    // NOTA IMPORTANTE: Si en Firebase Console usas la base de datos nombrada
+    // 'ai-studio-secretariadesegu-2714ada9-a018-435e-8af1-724c76f8b7d4' en lugar
+    // de '(default)', sustituye `(default)` abajo por ese ID de base de datos.
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null && (
+        request.auth.token.email_verified == true
+        || request.auth.token.firebase.sign_in_provider == 'password'
+      );
+    }
+
+    function isPrimaryAdmin() {
+      return isSignedIn() && request.auth.token.email == 'donrafan@gmail.com';
+    }
+
+    function officerDoc() {
+      return firestore.get(/databases/(default)/documents/officers/$(request.auth.uid));
+    }
+
+    function hasOfficerDoc() {
+      return isSignedIn()
+        && firestore.exists(/databases/(default)/documents/officers/$(request.auth.uid));
+    }
+
+    function isApprovedOfficer() {
+      return isPrimaryAdmin() || (
+        hasOfficerDoc()
+        && officerDoc().data.accessStatus == 'autorizado'
+        && (!('estado' in officerDoc().data) || officerDoc().data.estado == 'autorizado')
+        && 'privilegio' in officerDoc().data
+        && officerDoc().data.privilegio in ['consulta', 'operador', 'supervisor', 'administrador']
+        && (!('rol' in officerDoc().data) || officerDoc().data.rol != 'sin_asignar')
+      );
+    }
+
+    function isAdmin() {
+      return isPrimaryAdmin() || (
+        isApprovedOfficer()
+        && officerDoc().data.privilegio == 'administrador'
+      );
+    }
+
+    function canUploadOperationalMedia() {
+      return isAdmin() || (
+        isApprovedOfficer()
+        && officerDoc().data.privilegio in ['operador', 'supervisor', 'administrador']
+      );
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches('^image/(jpeg|png|webp)$');
+    }
+
+    function isValidVideoUpload() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024
+        && request.resource.contentType.matches('^video/(mp4|webm|quicktime)$');
+    }
+
+    function isValidDocumentUpload() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 15 * 1024 * 1024
+        && request.resource.contentType == 'application/pdf';
+    }
+
+    // Evidencias fotográficas de novedades / incidencias
+    match /novedades/{incidentId}/{fileName} {
+      allow read: if isApprovedOfficer();
+      allow create: if canUploadOperationalMedia() && isValidImageUpload();
+      allow update, delete: if isAdmin();
+    }
+
+    // Evidencias multimedia de puntos patrullados y vuelos VANT (drones)
+    match /patrullajes/{pointId}/{fileName} {
+      allow read: if isApprovedOfficer();
+      allow create: if canUploadOperationalMedia() && (isValidImageUpload() || isValidVideoUpload());
+      allow update, delete: if isAdmin();
+    }
+
+    // Evidencias por usuario autenticado (carpeta personal de carga operativa)
+    match /evidencias/{userId}/{fileName} {
+      allow read: if isApprovedOfficer() && (request.auth.uid == userId || isAdmin());
+      allow create: if canUploadOperationalMedia()
+        && request.auth.uid == userId
+        && (isValidImageUpload() || isValidVideoUpload());
+      allow update, delete: if isAdmin();
+    }
+
+    // Reportes semanales OVS / documentos oficiales (exclusivo Administrador / Mando Superior)
+    match /ovs/{reportId}/{fileName} {
+      allow read: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidDocumentUpload();
+    }
+
+    // Bloqueo por defecto para cualquier otra ruta
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

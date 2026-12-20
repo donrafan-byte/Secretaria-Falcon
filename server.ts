@@ -9,6 +9,11 @@ import {
   type VerifiedUser,
 } from './lib/falconMonitorCore.ts';
 import { getFalconTelemetryPayload } from './lib/falconTelemetryCore.ts';
+import {
+  fetchProxiedMapTile,
+  isAllowedTileProvider,
+  parseAndValidateTileCoords,
+} from './lib/mapTileProxyCore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -51,6 +56,31 @@ app.use(express.json({ limit: '512kb' }));
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'ssc-falcon-monitor' });
+});
+
+app.get('/api/map-tiles/:provider/:z/:x/:y', async (req: Request, res: Response) => {
+  const providerParam = String(req.params.provider ?? '').trim();
+  if (!isAllowedTileProvider(providerParam)) {
+    res.status(400).json({ error: 'Proveedor de mapa no permitido' });
+    return;
+  }
+
+  const coords = parseAndValidateTileCoords(
+    providerParam,
+    String(req.params.z ?? ''),
+    String(req.params.x ?? ''),
+    String(req.params.y ?? '')
+  );
+  if (!coords.ok) {
+    res.status(400).json({ error: coords.error });
+    return;
+  }
+
+  const tile = await fetchProxiedMapTile(providerParam, coords.z, coords.x, coords.y);
+  res.setHeader('Content-Type', tile.contentType);
+  res.setHeader('Cache-Control', tile.cacheControl);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.status(tile.status).send(tile.buffer);
 });
 
 app.post(

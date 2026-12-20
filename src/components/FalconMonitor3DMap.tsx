@@ -85,25 +85,24 @@ const FALCON_3D_PRESETS: CameraPreset[] = [
   },
 ];
 
+const FALCON_TILE_BOUNDS: [number, number, number, number] = [-72.2, 9.4, -67.2, 13.2];
+
+function getSameOriginTileUrl(provider: 'dark' | 'satellite' | 'terrain' | 'dem'): string {
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : '';
+  return `${origin}/api/map-tiles/${provider}/{z}/{x}/{y}`;
+}
+
 function getRasterTilesForStyle(style: MonitorBaseMapStyle): string[] {
   if (style === 'satellite') {
-    return [
-      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    ];
+    return [getSameOriginTileUrl('satellite')];
   }
   if (style === 'terrain') {
-    return [
-      'https://a.tile.opentopomap.org/{z}/{x}/{y}.png',
-      'https://b.tile.opentopomap.org/{z}/{x}/{y}.png',
-      'https://c.tile.opentopomap.org/{z}/{x}/{y}.png',
-    ];
+    return [getSameOriginTileUrl('terrain')];
   }
-  return [
-    'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-    'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-    'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-    'https://d.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-  ];
+  return [getSameOriginTileUrl('dark')];
 }
 
 function closeRing(coords: Array<[number, number]>): Array<[number, number]> {
@@ -185,28 +184,37 @@ function buildInitialStyle(mapStyle: MonitorBaseMapStyle): StyleSpecification {
         type: 'raster',
         tiles: getRasterTilesForStyle('2d'),
         tileSize: 256,
+        minzoom: 5,
+        maxzoom: 17,
+        bounds: FALCON_TILE_BOUNDS,
         attribution: '© OpenStreetMap / CARTO',
       },
       basemap_satellite: {
         type: 'raster',
         tiles: getRasterTilesForStyle('satellite'),
         tileSize: 256,
+        minzoom: 5,
+        maxzoom: 17,
+        bounds: FALCON_TILE_BOUNDS,
         attribution: '© Esri World Imagery',
       },
       basemap_terrain: {
         type: 'raster',
         tiles: getRasterTilesForStyle('terrain'),
         tileSize: 256,
+        minzoom: 5,
+        maxzoom: 16,
+        bounds: FALCON_TILE_BOUNDS,
         attribution: '© OpenTopoMap',
       },
       falcon_dem: {
         type: 'raster-dem',
-        tiles: [
-          'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png',
-        ],
+        tiles: [getSameOriginTileUrl('dem')],
         encoding: 'terrarium',
         tileSize: 256,
+        minzoom: 5,
         maxzoom: 14,
+        bounds: FALCON_TILE_BOUNDS,
       },
       falcon_state: {
         type: 'geojson',
@@ -451,6 +459,15 @@ export const FalconMonitor3DMap: React.FC<FalconMonitor3DMapProps> = ({
       map.getCanvas().style.cursor = '';
     };
 
+    const handleMapError = (evt: { error?: { message?: string } }) => {
+      const msg = String(evt?.error?.message ?? '');
+      // Surface fatal WebGL context loss; gracefully swallow transient aborted tile fetches during pan/zoom
+      if (/webgl|context/i.test(msg)) {
+        setWebglError('Se interrumpió el contexto gráfico WebGL 3D. Puedes volver a 2D Plano.');
+      }
+    };
+
+    map.on('error', handleMapError);
     map.on('load', handleLoad);
     map.on('move', handleMove);
     map.on('click', 'falcon-munis-fill', handleMuniClick);

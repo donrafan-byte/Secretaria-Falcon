@@ -12,10 +12,12 @@ import {
   Activity,
   AlertTriangle,
   BookOpen,
+  Box,
   Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  CloudRain,
   Copy,
   Download,
   ExternalLink,
@@ -33,6 +35,7 @@ import {
   Send,
   ShieldAlert,
   Sparkles,
+  Waves,
   X,
   Zap,
 } from 'lucide-react';
@@ -41,6 +44,7 @@ import {
   FalconTelemetryPanel,
   type FalconTelemetryData,
 } from './FalconTelemetryPanel';
+import { FalconMonitor3DMap } from './FalconMonitor3DMap';
 import { OsintMonitorView } from './OsintMonitorView';
 import {
   FALCON_MUNICIPALITY_BOUNDARIES,
@@ -449,6 +453,7 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
   const [mapCollapsed, setMapCollapsed] = useState(false);
   const [mapExpanded, setMapExpanded] = useState(false);
   const [mapStyle, setMapStyle] = useState<'2d' | 'satellite' | 'terrain'>('2d');
+  const [mapViewMode, setMapViewMode] = useState<'2d' | '3d'>('3d');
   const [layersPopoverOpen, setLayersPopoverOpen] = useState(false);
   const [legendPopoverOpen, setLegendPopoverOpen] = useState(false);
   const [monitorLayers, setMonitorLayers] = useState({
@@ -460,6 +465,7 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
     drones: true,
     strategicInfra: true,
     seismic: true,
+    weatherStations: true,
     municipalities: true,
   });
   const [cameraTarget, setCameraTarget] = useState<{
@@ -1794,22 +1800,54 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
               <span>{mapCollapsed ? 'Mostrar mapa' : 'Ocultar mapa'}</span>
             </button>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {/* 2D vs 3D Perspectiva Projection Switcher */}
+              <div
+                className="inline-flex items-center bg-[#060C09] border border-emerald-500/35 rounded-md p-0.5 font-mono text-[11px]"
+                role="group"
+                aria-label="Modo de proyección del mapa"
+              >
+                <button
+                  type="button"
+                  onClick={() => setMapViewMode('2d')}
+                  className={`px-2.5 py-1 rounded font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    mapViewMode === '2d'
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  2D Plano
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMapViewMode('3d')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    mapViewMode === '3d'
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Box className="w-3 h-3" />
+                  <span>3D Perspectiva</span>
+                </button>
+              </div>
+
+              {/* Base Map Layer Selector (compatible with both 2D and 3D) */}
               <div className="inline-flex items-center bg-[#060C09] border border-slate-800 rounded-md p-0.5 font-mono text-[11px]">
                 {(
                   [
-                    { id: '2d', label: '2D' },
+                    { id: '2d', label: 'Oscuro' },
                     { id: 'satellite', label: 'Satélite' },
-                    { id: 'terrain', label: 'Relieve' },
+                    { id: 'terrain', label: 'Topográfico' },
                   ] as const
                 ).map((mode) => (
                   <button
                     key={mode.id}
                     type="button"
                     onClick={() => setMapStyle(mode.id)}
-                    className={`px-2.5 py-1 rounded font-bold transition-colors cursor-pointer ${
+                    className={`px-2.5 py-1 rounded font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                       mapStyle === mode.id
-                        ? 'bg-emerald-400 text-slate-950'
+                        ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/50'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
@@ -1821,7 +1859,7 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
               <button
                 type="button"
                 onClick={() => setMapExpanded((v) => !v)}
-                className="p-1.5 rounded-md bg-[#0E1A15] border border-slate-700/80 hover:border-emerald-500/60 text-slate-300 hover:text-white cursor-pointer"
+                className="p-1.5 rounded-md bg-[#0E1A15] border border-slate-700/80 hover:border-emerald-500/60 text-slate-300 hover:text-white cursor-pointer shrink-0"
                 title={mapExpanded ? 'Reducir mapa' : 'Ampliar mapa'}
                 aria-label={mapExpanded ? 'Reducir mapa' : 'Ampliar mapa'}
               >
@@ -1837,21 +1875,45 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
           {!mapCollapsed && (
             <div
               className={`relative w-full transition-all ${
-                mapExpanded ? 'h-[62vh] min-h-[420px]' : 'h-[290px] sm:h-[360px]'
+                mapExpanded
+                  ? 'h-[66vh] min-h-[460px]'
+                  : mapViewMode === '3d'
+                    ? 'h-[350px] sm:h-[430px]'
+                    : 'h-[290px] sm:h-[360px]'
               } bg-[#040B08]`}
             >
-              <LeafletMap
-                center={FALCON_CENTER}
-                zoom={8}
-                minZoom={7}
-                maxZoom={16}
-                maxBounds={FALCON_MAX_BOUNDS}
-                maxBoundsViscosity={0.9}
-                zoomControl={false}
-                style={{ height: '100%', width: '100%', background: '#040B08' }}
-              >
-                <TileLayer url={tileUrl} attribution="&copy; OpenStreetMap / CARTO" />
-                <MonitorMapController cameraTarget={cameraTarget} zoomAction={zoomAction} />
+              {mapViewMode === '3d' ? (
+                <FalconMonitor3DMap
+                  mapStyle={mapStyle}
+                  selectedAxis={selectedAxis}
+                  selectedMuniId={selectedMuniId}
+                  selectedItem={selectedItem}
+                  mapMarkers={mapMarkers}
+                  telemetryData={telemetryData}
+                  showMunicipalities={monitorLayers.municipalities}
+                  showStrategicInfra={monitorLayers.strategicInfra}
+                  showSeismic={monitorLayers.seismic}
+                  showWeatherStations={monitorLayers.weatherStations}
+                  cameraTarget={cameraTarget}
+                  zoomAction={zoomAction}
+                  onSelectMunicipality={handleSelectMunicipality}
+                  onSelectItem={setSelectedItem}
+                  onSwitchTo2D={() => setMapViewMode('2d')}
+                />
+              ) : (
+                <>
+                  <LeafletMap
+                    center={FALCON_CENTER}
+                    zoom={8}
+                    minZoom={7}
+                    maxZoom={16}
+                    maxBounds={FALCON_MAX_BOUNDS}
+                    maxBoundsViscosity={0.9}
+                    zoomControl={false}
+                    style={{ height: '100%', width: '100%', background: '#040B08' }}
+                  >
+                    <TileLayer url={tileUrl} attribution="&copy; OpenStreetMap / CARTO" />
+                    <MonitorMapController cameraTarget={cameraTarget} zoomAction={zoomAction} />
 
                 {/* Estado Falcón Outer Tactical Perimeter */}
                 <LeafletPolygon
@@ -2055,19 +2117,111 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                       </div>
                     </RadarMarker>
                   ))}
-              </LeafletMap>
+                {/* HydroMeteo Live Weather & Coastal Wave Stations in 2D mode */}
+                {monitorLayers.weatherStations &&
+                  (telemetryData?.weather ?? []).map((w) => {
+                    const isAlert = w.status === 'ALERTA';
+                    const isWatch = w.status === 'PRECAUCION';
+                    const badgeColor = isAlert
+                      ? 'bg-red-950/95 border-red-400 text-red-100'
+                      : isWatch
+                        ? 'bg-amber-950/95 border-amber-400 text-amber-100'
+                        : 'bg-sky-950/95 border-sky-400/80 text-sky-100';
+                    return (
+                      <RadarMarker
+                        key={`wx2d_${w.id}`}
+                        position={[w.lat, w.lng]}
+                        zIndex={isAlert ? 72 : 45}
+                        title={`${w.city} (${w.status}): ${w.temperatureC}°C · Lluvia ${w.precipitationMm} mm`}
+                        onClick={() =>
+                          setSelectedItem({
+                            id: `wx_${w.id}`,
+                            origin: 'osint',
+                            headline: `HidroMeteo ${w.city} · ${w.temperatureC}°C (${w.weatherLabel})`,
+                            summary: `Estado: ${w.status}${w.alertReason ? ` (${w.alertReason})` : ''} · Precipitación: ${w.precipitationMm} mm · Viento: ${w.windSpeedKmh} km/h (ráfagas ${w.windGustsKmh} km/h) · Humedad: ${w.humidityPct}%.`,
+                            sourceName: 'ESTACIÓN HIDROMETEO FALCÓN',
+                            credibility: 98,
+                            corroboration: 'VERIFICADO',
+                            category: 'clima',
+                            severity: isAlert ? 'critica' : isWatch ? 'alta' : 'baja',
+                            isAlert: isAlert || isWatch,
+                            municipio: w.municipio,
+                            eje: w.eje,
+                            sector: w.city,
+                            lat: w.lat,
+                            lng: w.lng,
+                            publishedLabel: 'HIDROMETEO EN VIVO',
+                            timestampMs: Date.now(),
+                          })
+                        }
+                      >
+                        <div
+                          className={`px-1.5 py-0.5 rounded-full border font-mono text-[9px] font-bold shadow-md whitespace-nowrap flex items-center gap-1 ${badgeColor}`}
+                        >
+                          <CloudRain className="w-2.5 h-2.5 shrink-0" />
+                          <span>
+                            {w.city.split(' ')[0]} {Math.round(w.temperatureC)}°
+                          </span>
+                        </div>
+                      </RadarMarker>
+                    );
+                  })}
 
-              {/* Subtle World Monitor Tactical Emerald Grid Overlay in 2D mode */}
-              {mapStyle === '2d' && (
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 z-[405] opacity-20"
-                  style={{
-                    backgroundImage:
-                      'linear-gradient(to right, rgba(16,185,129,0.35) 1px, transparent 1px), linear-gradient(to bottom, rgba(16,185,129,0.35) 1px, transparent 1px)',
-                    backgroundSize: '36px 36px',
-                  }}
-                />
+                {monitorLayers.weatherStations &&
+                  (telemetryData?.marine ?? []).map((m) => (
+                    <RadarMarker
+                      key={`mar2d_${m.id}`}
+                      position={[m.lat, m.lng]}
+                      zIndex={m.status === 'ALERTA MARITIMA' ? 70 : 42}
+                      title={`${m.zone}: Oleaje ${m.waveHeightM.toFixed(1)} m (${m.status})`}
+                      onClick={() =>
+                        setSelectedItem({
+                          id: `mar_${m.id}`,
+                          origin: 'osint',
+                          headline: `Oleaje Costero ${m.zone} · ${m.waveHeightM.toFixed(1)} m (${m.status})`,
+                          summary: `Altura de ola: ${m.waveHeightM.toFixed(1)} m · Período: ${m.wavePeriodS.toFixed(0)} s · Dirección: ${m.waveCompass} · Mar de fondo: ${m.swellHeightM.toFixed(1)} m. ${m.advisory}`,
+                          sourceName: 'MONITOR MARÍTIMO FALCÓN',
+                          credibility: 98,
+                          corroboration: 'VERIFICADO',
+                          category: 'clima',
+                          severity:
+                            m.status === 'ALERTA MARITIMA'
+                              ? 'alta'
+                              : m.status === 'PRECAUCION'
+                                ? 'media'
+                                : 'baja',
+                          isAlert: m.status === 'ALERTA MARITIMA',
+                          municipio: m.zone,
+                          eje: m.eje,
+                          sector: 'Litoral Falconiano',
+                          lat: m.lat,
+                          lng: m.lng,
+                          publishedLabel: 'BOYA VIRTUAL EN VIVO',
+                          timestampMs: Date.now(),
+                        })
+                      }
+                    >
+                      <div className="px-1.5 py-0.5 rounded-full bg-cyan-950/95 border border-cyan-400/80 text-cyan-100 font-mono text-[9px] font-bold shadow-md whitespace-nowrap flex items-center gap-1">
+                        <Waves className="w-2.5 h-2.5 shrink-0" />
+                        <span>{m.waveHeightM.toFixed(1)}m</span>
+                      </div>
+                    </RadarMarker>
+                  ))}
+                  </LeafletMap>
+
+                  {/* Subtle World Monitor Tactical Emerald Grid Overlay in 2D dark mode */}
+                  {mapStyle === '2d' && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 z-[405] opacity-20"
+                      style={{
+                        backgroundImage:
+                          'linear-gradient(to right, rgba(16,185,129,0.35) 1px, transparent 1px), linear-gradient(to bottom, rgba(16,185,129,0.35) 1px, transparent 1px)',
+                        backgroundSize: '36px 36px',
+                      }}
+                    />
+                  )}
+                </>
               )}
 
               {/* Right-Side Large Tactile Zoom Buttons (+ / -) matching World Monitor */}
@@ -2125,6 +2279,7 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                           { key: 'commissions', label: 'Comisiones Activas / S.O.S' },
                           { key: 'drones', label: 'Vuelos Dron (VANT)' },
                           { key: 'strategicInfra', label: 'Refinerías CRP y Servicios' },
+                          { key: 'weatherStations', label: 'Clima y Oleaje (HidroMeteo)' },
                           { key: 'seismic', label: 'Sismos en Vivo (USGS)' },
                           { key: 'municipalities', label: '25 Municipios' },
                         ] as const
@@ -2200,6 +2355,14 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                       <div className="flex items-center gap-2 text-slate-200">
                         <Factory className="w-3.5 h-3.5 text-violet-300 shrink-0" />
                         <span>Refinerías CRP (Amuay/Cardón) y Servicios</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-slate-200">
+                        <CloudRain className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                        <span>Estaciones Clima HidroMeteo (°C / mm)</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-slate-200">
+                        <Waves className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                        <span>Oleaje Litoral Costero (m)</span>
                       </div>
                       <div className="flex items-center gap-2 text-slate-200">
                         <Activity className="w-3.5 h-3.5 text-orange-300 shrink-0" />

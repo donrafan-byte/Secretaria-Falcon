@@ -1466,10 +1466,10 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
 
   const tileUrl =
     mapStyle === 'satellite'
-      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+      ? '/api/map-tiles?provider=satellite&z={z}&x={x}&y={y}'
       : mapStyle === 'terrain'
-        ? 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png'
-        : 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+        ? '/api/map-tiles?provider=terrain&z={z}&x={x}&y={y}'
+        : '/api/map-tiles?provider=dark&z={z}&x={x}&y={y}';
 
   const axisScopedAll = [...osintItems, ...internalFeedItems].filter(
     (i) => selectedAxis === 'Todos' || i.eje === selectedAxis

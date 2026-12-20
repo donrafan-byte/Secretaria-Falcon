@@ -92,7 +92,7 @@ function getSameOriginTileUrl(provider: 'dark' | 'satellite' | 'terrain' | 'dem'
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
       : '';
-  return `${origin}/api/map-tiles/${provider}/{z}/{x}/{y}`;
+  return `${origin}/api/map-tiles?provider=${provider}&z={z}&x={x}&y={y}`;
 }
 
 function getRasterTilesForStyle(style: MonitorBaseMapStyle): string[] {
@@ -401,6 +401,16 @@ export const FalconMonitor3DMap: React.FC<FalconMonitor3DMapProps> = ({
           [-67.4, 13.0],
         ],
         attributionControl: false,
+        transformRequest: (url) => {
+          if (
+            typeof window !== 'undefined' &&
+            window.location?.origin &&
+            url.startsWith(`${window.location.origin}/api/map-tiles`)
+          ) {
+            return { url, credentials: 'include' };
+          }
+          return { url };
+        },
       });
     } catch {
       setWebglError(

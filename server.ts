@@ -58,19 +58,20 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'ssc-falcon-monitor' });
 });
 
-app.get('/api/map-tiles/:provider/:z/:x/:y', async (req: Request, res: Response) => {
-  const providerParam = String(req.params.provider ?? '').trim();
+async function handleMapTileRequest(
+  providerRaw: string,
+  zRaw: string,
+  xRaw: string,
+  yRaw: string,
+  res: Response
+): Promise<void> {
+  const providerParam = providerRaw.trim();
   if (!isAllowedTileProvider(providerParam)) {
     res.status(400).json({ error: 'Proveedor de mapa no permitido' });
     return;
   }
 
-  const coords = parseAndValidateTileCoords(
-    providerParam,
-    String(req.params.z ?? ''),
-    String(req.params.x ?? ''),
-    String(req.params.y ?? '')
-  );
+  const coords = parseAndValidateTileCoords(providerParam, zRaw, xRaw, yRaw);
   if (!coords.ok) {
     res.status(400).json({ error: coords.error });
     return;
@@ -81,6 +82,26 @@ app.get('/api/map-tiles/:provider/:z/:x/:y', async (req: Request, res: Response)
   res.setHeader('Cache-Control', tile.cacheControl);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.status(tile.status).send(tile.buffer);
+}
+
+app.get('/api/map-tiles', async (req: Request, res: Response) => {
+  await handleMapTileRequest(
+    String(req.query.provider ?? ''),
+    String(req.query.z ?? ''),
+    String(req.query.x ?? ''),
+    String(req.query.y ?? ''),
+    res
+  );
+});
+
+app.get('/api/map-tiles/:provider/:z/:x/:y', async (req: Request, res: Response) => {
+  await handleMapTileRequest(
+    String(req.params.provider ?? ''),
+    String(req.params.z ?? ''),
+    String(req.params.x ?? ''),
+    String(req.params.y ?? ''),
+    res
+  );
 });
 
 app.post(

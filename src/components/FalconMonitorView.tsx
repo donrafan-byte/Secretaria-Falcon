@@ -1466,10 +1466,16 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
 
   const tileUrl =
     mapStyle === 'satellite'
-      ? '/api/map-tiles?provider=satellite&z={z}&x={x}&y={y}'
+      ? '/api/map-tiles?v=2&provider=satellite&z={z}&x={x}&y={y}'
       : mapStyle === 'terrain'
-        ? '/api/map-tiles?provider=terrain&z={z}&x={x}&y={y}'
-        : '/api/map-tiles?provider=dark&z={z}&x={x}&y={y}';
+        ? '/api/map-tiles?v=2&provider=terrain&z={z}&x={x}&y={y}'
+        : '/api/map-tiles?v=2&provider=dark&z={z}&x={x}&y={y}';
+  const labelTileUrl =
+    mapStyle === 'satellite'
+      ? '/api/map-tiles?v=2&provider=sat_labels&z={z}&x={x}&y={y}'
+      : mapStyle === '2d'
+        ? '/api/map-tiles?v=2&provider=dark_labels&z={z}&x={x}&y={y}'
+        : null;
 
   const axisScopedAll = [...osintItems, ...internalFeedItems].filter(
     (i) => selectedAxis === 'Todos' || i.eje === selectedAxis
@@ -1912,7 +1918,8 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                     zoomControl={false}
                     style={{ height: '100%', width: '100%', background: '#040B08' }}
                   >
-                    <TileLayer url={tileUrl} attribution="&copy; OpenStreetMap / CARTO" />
+                    <TileLayer url={tileUrl} attribution="&copy; Esri / OpenTopoMap" />
+                    {labelTileUrl && <TileLayer url={labelTileUrl} />}
                     <MonitorMapController cameraTarget={cameraTarget} zoomAction={zoomAction} />
 
                 {/* Estado Falcón Outer Tactical Perimeter */}

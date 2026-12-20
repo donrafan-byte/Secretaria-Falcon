@@ -87,12 +87,14 @@ const FALCON_3D_PRESETS: CameraPreset[] = [
 
 const FALCON_TILE_BOUNDS: [number, number, number, number] = [-72.2, 9.4, -67.2, 13.2];
 
-function getSameOriginTileUrl(provider: 'dark' | 'satellite' | 'terrain' | 'dem'): string {
+function getSameOriginTileUrl(
+  provider: 'dark' | 'dark_labels' | 'satellite' | 'sat_labels' | 'terrain' | 'dem'
+): string {
   const origin =
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
       : '';
-  return `${origin}/api/map-tiles?provider=${provider}&z={z}&x={x}&y={y}`;
+  return `${origin}/api/map-tiles?v=2&provider=${provider}&z={z}&x={x}&y={y}`;
 }
 
 function getRasterTilesForStyle(style: MonitorBaseMapStyle): string[] {
@@ -185,9 +187,17 @@ function buildInitialStyle(mapStyle: MonitorBaseMapStyle): StyleSpecification {
         tiles: getRasterTilesForStyle('2d'),
         tileSize: 256,
         minzoom: 5,
-        maxzoom: 17,
+        maxzoom: 16,
         bounds: FALCON_TILE_BOUNDS,
-        attribution: '© OpenStreetMap / CARTO',
+        attribution: '© Esri Dark Gray Canvas',
+      },
+      basemap_dark_labels: {
+        type: 'raster',
+        tiles: [getSameOriginTileUrl('dark_labels')],
+        tileSize: 256,
+        minzoom: 5,
+        maxzoom: 16,
+        bounds: FALCON_TILE_BOUNDS,
       },
       basemap_satellite: {
         type: 'raster',
@@ -198,6 +208,14 @@ function buildInitialStyle(mapStyle: MonitorBaseMapStyle): StyleSpecification {
         bounds: FALCON_TILE_BOUNDS,
         attribution: '© Esri World Imagery',
       },
+      basemap_sat_labels: {
+        type: 'raster',
+        tiles: [getSameOriginTileUrl('sat_labels')],
+        tileSize: 256,
+        minzoom: 5,
+        maxzoom: 17,
+        bounds: FALCON_TILE_BOUNDS,
+      },
       basemap_terrain: {
         type: 'raster',
         tiles: getRasterTilesForStyle('terrain'),
@@ -205,9 +223,19 @@ function buildInitialStyle(mapStyle: MonitorBaseMapStyle): StyleSpecification {
         minzoom: 5,
         maxzoom: 16,
         bounds: FALCON_TILE_BOUNDS,
-        attribution: '© OpenTopoMap',
+        attribution: '© Esri World Topo',
       },
-      falcon_dem: {
+      // Separate DEM sources for 3D terrain mesh vs hillshade shading (MapLibre best practice)
+      falcon_dem_terrain: {
+        type: 'raster-dem',
+        tiles: [getSameOriginTileUrl('dem')],
+        encoding: 'terrarium',
+        tileSize: 256,
+        minzoom: 5,
+        maxzoom: 14,
+        bounds: FALCON_TILE_BOUNDS,
+      },
+      falcon_dem_hillshade: {
         type: 'raster-dem',
         tiles: [getSameOriginTileUrl('dem')],
         encoding: 'terrarium',
@@ -236,6 +264,10 @@ function buildInitialStyle(mapStyle: MonitorBaseMapStyle): StyleSpecification {
         type: 'raster',
         source: 'basemap_dark',
         layout: { visibility: mapStyle === '2d' ? 'visible' : 'none' },
+        paint: {
+          'raster-brightness-max': 0.92,
+          'raster-contrast': 0.14,
+        },
       },
       {
         id: 'basemap-satellite-layer',
@@ -252,21 +284,33 @@ function buildInitialStyle(mapStyle: MonitorBaseMapStyle): StyleSpecification {
       {
         id: 'falcon-hillshade',
         type: 'hillshade',
-        source: 'falcon_dem',
+        source: 'falcon_dem_hillshade',
         paint: {
-          'hillshade-exaggeration': 0.52,
+          'hillshade-exaggeration': 0.55,
           'hillshade-shadow-color': '#020617',
           'hillshade-highlight-color': '#34d399',
           'hillshade-accent-color': '#0f172a',
         },
       },
       {
+        id: 'basemap-dark-labels-layer',
+        type: 'raster',
+        source: 'basemap_dark_labels',
+        layout: { visibility: mapStyle === '2d' ? 'visible' : 'none' },
+      },
+      {
+        id: 'basemap-sat-labels-layer',
+        type: 'raster',
+        source: 'basemap_sat_labels',
+        layout: { visibility: mapStyle === 'satellite' ? 'visible' : 'none' },
+      },
+      {
         id: 'falcon-state-fill',
         type: 'fill',
         source: 'falcon_state',
         paint: {
-          'fill-color': '#064e3b',
-          'fill-opacity': mapStyle === '2d' ? 0.16 : 0.06,
+          'fill-color': '#065f46',
+          'fill-opacity': mapStyle === '2d' ? 0.2 : 0.08,
         },
       },
       {
@@ -283,10 +327,10 @@ function buildInitialStyle(mapStyle: MonitorBaseMapStyle): StyleSpecification {
           'fill-opacity': [
             'case',
             ['==', ['get', 'isFocused'], 1],
-            0.3,
+            0.34,
             ['==', ['get', 'inAxis'], 1],
-            0.09,
-            0.02,
+            0.12,
+            0.03,
           ],
         },
       },
@@ -300,25 +344,36 @@ function buildInitialStyle(mapStyle: MonitorBaseMapStyle): StyleSpecification {
             ['==', ['get', 'isFocused'], 1],
             '#4ade80',
             ['==', ['get', 'inAxis'], 1],
-            '#10b981',
-            '#334155',
+            '#34d399',
+            '#475569',
           ],
           'line-width': [
             'case',
             ['==', ['get', 'isFocused'], 1],
-            2.4,
+            2.6,
             ['==', ['get', 'inAxis'], 1],
-            1.1,
-            0.6,
+            1.35,
+            0.7,
           ],
           'line-opacity': [
             'case',
             ['==', ['get', 'isFocused'], 1],
-            0.95,
+            0.98,
             ['==', ['get', 'inAxis'], 1],
-            0.6,
-            0.25,
+            0.75,
+            0.3,
           ],
+        },
+      },
+      {
+        id: 'falcon-state-glow',
+        type: 'line',
+        source: 'falcon_state',
+        paint: {
+          'line-color': '#10b981',
+          'line-width': 7,
+          'line-opacity': 0.24,
+          'line-blur': 3,
         },
       },
       {
@@ -326,9 +381,9 @@ function buildInitialStyle(mapStyle: MonitorBaseMapStyle): StyleSpecification {
         type: 'line',
         source: 'falcon_state',
         paint: {
-          'line-color': '#22c55e',
-          'line-width': 2.5,
-          'line-opacity': 0.92,
+          'line-color': '#4ade80',
+          'line-width': 2.8,
+          'line-opacity': 0.96,
         },
       },
     ],
@@ -421,9 +476,12 @@ export const FalconMonitor3DMap: React.FC<FalconMonitor3DMapProps> = ({
 
     mapRef.current = map;
 
-    const handleLoad = () => {
+    let initialized = false;
+    const handleStyleReady = () => {
+      if (initialized) return;
+      initialized = true;
       try {
-        map.setTerrain({ source: 'falcon_dem', exaggeration: 2.4 });
+        map.setTerrain({ source: 'falcon_dem_terrain', exaggeration: 2.5 });
       } catch {
         // Ignore terrain error if tile source blocked
       }
@@ -478,7 +536,8 @@ export const FalconMonitor3DMap: React.FC<FalconMonitor3DMapProps> = ({
     };
 
     map.on('error', handleMapError);
-    map.on('load', handleLoad);
+    map.on('style.load', handleStyleReady);
+    map.on('load', handleStyleReady);
     map.on('move', handleMove);
     map.on('click', 'falcon-munis-fill', handleMuniClick);
     map.on('mouseenter', 'falcon-munis-fill', handleMouseEnterMuni);
@@ -504,7 +563,7 @@ export const FalconMonitor3DMap: React.FC<FalconMonitor3DMapProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync base map layer visibility when switching Oscuro / Satélite / Relieve
+  // Sync base map layer visibility when switching Oscuro / Satélite / Topográfico
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -515,7 +574,17 @@ export const FalconMonitor3DMap: React.FC<FalconMonitor3DMapProps> = ({
         mapStyle === '2d' ? 'visible' : 'none'
       );
       map.setLayoutProperty(
+        'basemap-dark-labels-layer',
+        'visibility',
+        mapStyle === '2d' ? 'visible' : 'none'
+      );
+      map.setLayoutProperty(
         'basemap-satellite-layer',
+        'visibility',
+        mapStyle === 'satellite' ? 'visible' : 'none'
+      );
+      map.setLayoutProperty(
+        'basemap-sat-labels-layer',
         'visibility',
         mapStyle === 'satellite' ? 'visible' : 'none'
       );
@@ -527,7 +596,7 @@ export const FalconMonitor3DMap: React.FC<FalconMonitor3DMapProps> = ({
       map.setPaintProperty(
         'falcon-state-fill',
         'fill-opacity',
-        mapStyle === '2d' ? 0.16 : 0.06
+        mapStyle === '2d' ? 0.2 : 0.08
       );
     } catch {
       // ignore if style not yet ready
@@ -540,7 +609,7 @@ export const FalconMonitor3DMap: React.FC<FalconMonitor3DMapProps> = ({
     if (!map || !mapReady) return;
     try {
       if (terrainEnabled) {
-        map.setTerrain({ source: 'falcon_dem', exaggeration: 2.4 });
+        map.setTerrain({ source: 'falcon_dem_terrain', exaggeration: 2.5 });
         map.setLayoutProperty('falcon-hillshade', 'visibility', 'visible');
       } else {
         map.setTerrain(null);

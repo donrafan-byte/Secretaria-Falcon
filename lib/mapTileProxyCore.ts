@@ -1,5 +1,19 @@
-const ALLOWED_PROVIDERS = new Set(['dark', 'satellite', 'terrain', 'dem'] as const);
-export type MapTileProvider = 'dark' | 'satellite' | 'terrain' | 'dem';
+const ALLOWED_PROVIDERS = new Set([
+  'dark',
+  'dark_labels',
+  'satellite',
+  'sat_labels',
+  'terrain',
+  'dem',
+] as const);
+
+export type MapTileProvider =
+  | 'dark'
+  | 'dark_labels'
+  | 'satellite'
+  | 'sat_labels'
+  | 'terrain'
+  | 'dem';
 
 interface CachedTile {
   buffer: Buffer;
@@ -8,12 +22,12 @@ interface CachedTile {
 }
 
 const TILE_CACHE = new Map<string, CachedTile>();
-const MAX_CACHE_ENTRIES = 400;
+const MAX_CACHE_ENTRIES = 600;
 const CACHE_TTL_MS = 1000 * 60 * 30; // 30 minutes
 const MAX_TILE_BYTES = 2 * 1024 * 1024; // 2 MB safety cap
 const UPSTREAM_TIMEOUT_MS = 7000;
 
-// 1x1 transparent PNG fallback for unreachable/empty ocean tiles so WebGL never throws errors
+// 1x1 transparent PNG fallback for empty ocean/label tiles so WebGL never throws errors
 const TRANSPARENT_1X1_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
   'base64'
@@ -59,24 +73,32 @@ function getUpstreamCandidateUrls(
   x: number,
   y: number
 ): string[] {
-  const cartoSub = ['a', 'b', 'c', 'd'][(x + y) % 4];
   const topoSub = ['a', 'b', 'c'][(x + y) % 3];
 
   switch (provider) {
     case 'dark':
+      // Esri World Dark Gray Base (free, no API key, no watermark)
       return [
-        `https://${cartoSub}.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}@2x.png`,
-        `https://${cartoSub}.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`,
         `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`,
+        `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
+      ];
+    case 'dark_labels':
+      // Esri World Dark Gray Reference labels overlay (transparent PNG)
+      return [
+        `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/${z}/${y}/${x}`,
       ];
     case 'satellite':
       return [
         `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
       ];
+    case 'sat_labels':
+      return [
+        `https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`,
+      ];
     case 'terrain':
       return [
-        `https://${topoSub}.tile.opentopomap.org/${z}/${x}/${y}.png`,
         `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${z}/${y}/${x}`,
+        `https://${topoSub}.tile.opentopomap.org/${z}/${x}/${y}.png`,
       ];
     case 'dem':
       return [
@@ -99,7 +121,7 @@ export async function fetchProxiedMapTile(
   x: number,
   y: number
 ): Promise<{ status: number; buffer: Buffer; contentType: string; cacheControl: string }> {
-  const cacheKey = `${provider}/${z}/${x}/${y}`;
+  const cacheKey = `v2/${provider}/${z}/${x}/${y}`;
   const now = Date.now();
   const cached = TILE_CACHE.get(cacheKey);
   if (cached && cached.expiresAt > now) {
@@ -119,7 +141,7 @@ export async function fetchProxiedMapTile(
         method: 'GET',
         redirect: 'error',
         headers: {
-          'User-Agent': 'SSC-Falcon-Monitor/1.0 (https://secretaria-falcon.gov.ve)',
+          'User-Agent': 'SSC-Falcon-Monitor/1.0 (https://sscfalcon.com)',
           Accept: 'image/png,image/jpeg,image/webp,image/*;q=0.8',
         },
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),

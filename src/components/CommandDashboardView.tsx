@@ -659,7 +659,7 @@ export const CommandDashboardView: React.FC<CommandDashboardViewProps> = ({
               <div className="text-[11px] text-slate-400">
                 {latestOvsReport
                   ? `Último boletín OVS cargado: Semana ${latestOvsReport.weekNumber} (${latestOvsReport.year}) · ${ovsReports.length} reporte(s) registrados`
-                  : 'Consulta los boletines semanales OVS en Delitos & Histórico o el balance preventivo territorial'}
+                  : 'Consulta los boletines semanales OVS en Estadísticas BI o el balance preventivo territorial'}
               </div>
             </div>
           </div>

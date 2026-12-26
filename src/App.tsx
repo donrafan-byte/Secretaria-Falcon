@@ -314,7 +314,10 @@ import {
   OsintAlertFormModal,
   type OsintAlertFormPayload,
 } from './components/OsintAlertFormModal';
-import { BiIntelligenceDashboardView } from './components/BiIntelligenceDashboardView';
+import {
+  BiIntelligenceDashboardView,
+  type BiDashboardSection,
+} from './components/BiIntelligenceDashboardView';
 import { DirectIncidentModal } from './components/DirectIncidentModal';
 import { PreventionView } from './components/PreventionView';
 import {
@@ -616,6 +619,10 @@ export default function App() {
   const [recentHeatmapBurst, setRecentHeatmapBurst] = useState<IncidentWaveBurst | null>(null);
   const [crimeSectionRequest, setCrimeSectionRequest] = useState<{
     section: CrimeViewSection;
+    seq: number;
+  } | null>(null);
+  const [biSectionRequest, setBiSectionRequest] = useState<{
+    section: BiDashboardSection;
     seq: number;
   } | null>(null);
   const [liveClockMs, setLiveClockMs] = useState<number>(() => Date.now());
@@ -8810,8 +8817,8 @@ export default function App() {
                 onLocateCoords={focusOnCoords}
                 ovsReports={effectiveOvsReports}
                 onOpenOvsSection={() => {
-                  setActiveTab('criminalidad');
-                  setCrimeSectionRequest({ section: 'ovs', seq: Date.now() });
+                  setActiveTab('estadisticas');
+                  setBiSectionRequest({ section: 'ovs', seq: Date.now() });
                 }}
                 onOpenPreventionModule={() => setActiveTab('prevencion')}
               />
@@ -8851,6 +8858,18 @@ export default function App() {
                         })
                     : undefined
                 }
+                requestedSection={biSectionRequest}
+                ovsReports={effectiveOvsReports}
+                selectedOvsYear={selectedOvsYear}
+                selectedOvsReportId={selectedOvsReportId}
+                onSelectOvsYear={handleSelectOvsYear}
+                onSelectOvsReportId={handleSelectOvsReportId}
+                canUploadOvs={canEditCatalogs}
+                canDeleteOvs={canEditCatalogs}
+                onOpenOvsUploadModal={() => setOvsUploadModalOpen(true)}
+                onDeleteOvsReport={canEditCatalogs ? handleDeleteOvsReport : undefined}
+                onOpenOvsMap={handleOpenOvsMap}
+                onFocusOvsMunicipality={handleFocusOvsMunicipality}
               />
             )}
 
@@ -9211,17 +9230,6 @@ export default function App() {
                 onUpdateStatus={handleUpdateIncidentStatus}
                 onDeleteIncident={(inc) => void handleDeleteIncident(inc)}
                 onDeletePatrolPoint={(pt) => void handleDeletePatrolPoint(pt)}
-                ovsReports={effectiveOvsReports}
-                selectedOvsYear={selectedOvsYear}
-                selectedOvsReportId={selectedOvsReportId}
-                onSelectOvsYear={handleSelectOvsYear}
-                onSelectOvsReportId={handleSelectOvsReportId}
-                canUploadOvs={canEditCatalogs}
-                canDeleteOvs={canEditCatalogs}
-                onOpenOvsUploadModal={() => setOvsUploadModalOpen(true)}
-                onDeleteOvsReport={canEditCatalogs ? handleDeleteOvsReport : undefined}
-                onOpenOvsMap={handleOpenOvsMap}
-                onFocusOvsMunicipality={handleFocusOvsMunicipality}
               />
             )}
           </div>
@@ -9362,7 +9370,7 @@ export default function App() {
                             {
                               id: 'estadisticas' as const,
                               title: 'Estadísticas e Inteligencia BI',
-                              subtitle: 'KPIs comparativos, tendencia temporal, OSC y exportación',
+                              subtitle: 'KPIs operativos, Estadísticas OVS semanales, OSC y exportación',
                               Icon: TrendingUp,
                               accent: 'text-emerald-300 bg-emerald-500/12 border-emerald-500/30',
                             },
@@ -9977,7 +9985,10 @@ export default function App() {
           onNavigateTab={(tab) => {
             if (
               isStrictOperator &&
-              (tab === 'comando' || tab === 'comisiones' || tab === 'criminalidad')
+              (tab === 'comando' ||
+                tab === 'estadisticas' ||
+                tab === 'comisiones' ||
+                tab === 'criminalidad')
             ) {
               setHelpModalOpen(false);
               return;

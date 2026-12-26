@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -44,6 +44,8 @@ import {
   type Commission,
   type FleetVehicle,
   type Incident,
+  type OvsMetricFilterKey,
+  type OvsWeeklyReport,
   type PacCheckpoint,
   type PatrolPoint,
   type PreventionActivity,
@@ -62,6 +64,9 @@ import {
   type BiTimeRangePreset,
 } from '../lib/biAnalytics';
 import { printBiExecutiveReportOfficial } from '../lib/officialPrint';
+import { OvsStatsPanel } from './OvsStatsPanel';
+
+export type BiDashboardSection = 'bi' | 'ovs';
 
 interface BiIntelligenceDashboardViewProps {
   incidents: Incident[];
@@ -80,6 +85,18 @@ interface BiIntelligenceDashboardViewProps {
   ) => void;
   onOpenCreateIncident?: () => void;
   onOpenCreatePrevention?: () => void;
+  requestedSection?: { section: BiDashboardSection; seq: number } | null;
+  ovsReports?: OvsWeeklyReport[];
+  selectedOvsYear?: number;
+  selectedOvsReportId?: string;
+  onSelectOvsYear?: (year: number) => void;
+  onSelectOvsReportId?: (reportId: string) => void;
+  canUploadOvs?: boolean;
+  canDeleteOvs?: boolean;
+  onOpenOvsUploadModal?: () => void;
+  onDeleteOvsReport?: (report: OvsWeeklyReport) => Promise<void>;
+  onOpenOvsMap?: (metric: OvsMetricFilterKey) => void;
+  onFocusOvsMunicipality?: (municipioId: string, metric: OvsMetricFilterKey) => void;
 }
 
 function getDefaultCustomDates(): { start: string; end: string } {
@@ -195,8 +212,33 @@ export const BiIntelligenceDashboardView: React.FC<
   onDeployPreventionForMunicipality,
   onOpenCreateIncident,
   onOpenCreatePrevention,
+  requestedSection,
+  ovsReports = [],
+  selectedOvsYear = new Date().getFullYear(),
+  selectedOvsReportId = '',
+  onSelectOvsYear,
+  onSelectOvsReportId,
+  canUploadOvs = false,
+  canDeleteOvs = false,
+  onOpenOvsUploadModal,
+  onDeleteOvsReport,
+  onOpenOvsMap,
+  onFocusOvsMunicipality,
 }) => {
   const defaultDates = useMemo(() => getDefaultCustomDates(), []);
+
+  const [activeSection, setActiveSection] = useState<BiDashboardSection>('bi');
+
+  useEffect(() => {
+    if (requestedSection?.section) {
+      setActiveSection(requestedSection.section);
+    }
+  }, [requestedSection?.seq, requestedSection?.section]);
+
+  const ovsYearCount = useMemo(
+    () => ovsReports.filter((r) => r.year === selectedOvsYear).length,
+    [ovsReports, selectedOvsYear]
+  );
 
   const [filter, setFilter] = useState<BiFilterState>({
     timeRange: '30d',
@@ -505,39 +547,104 @@ export const BiIntelligenceDashboardView: React.FC<
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleExportConsolidatedExcel}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#162232] hover:bg-[#1E2E42] border border-slate-700 text-slate-100 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            title="Descargar libro Excel (.xlsx) con 6 hojas: KPIs, Brecha Preventiva, Municipios, OSC, Incidencias y Prevención"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>Excel Consolidado (6 hojas)</span>
-          </button>
+        {activeSection === 'bi' && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleExportConsolidatedExcel}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#162232] hover:bg-[#1E2E42] border border-slate-700 text-slate-100 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Descargar libro Excel (.xlsx) con 6 hojas: KPIs, Brecha Preventiva, Municipios, OSC, Incidencias y Prevención"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>Excel Consolidado (6 hojas)</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={handleExportPdf}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Printer className="w-4 h-4 shrink-0" />
-            <span>Exportar Informe PDF</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Printer className="w-4 h-4 shrink-0" />
+              <span>Exportar Informe PDF</span>
+            </button>
+          </div>
+        )}
       </header>
 
-      {exportNotice && (
-        <div className="rounded-lg border border-amber-500/50 bg-amber-950/35 px-4 py-2.5 text-xs text-amber-200">
-          {exportNotice}
-        </div>
-      )}
-
-      {/* 2. Global Filter Bar */}
-      <section
-        aria-label="Filtros globales del dashboard"
-        className="rounded-xl bg-[#101824] border border-slate-800/90 p-3.5 sm:p-4 space-y-3"
+      {/* Sub-module Switcher: Inteligencia Operativa BI vs Estadísticas OVS */}
+      <div
+        role="tablist"
+        aria-label="Secciones de Estadísticas BI"
+        className="flex flex-wrap items-center gap-1.5 sm:gap-2 border-b border-slate-800"
       >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSection === 'bi'}
+          onClick={() => setActiveSection('bi')}
+          className={`inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
+            activeSection === 'bi'
+              ? 'border-emerald-400 text-white'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <TrendingUp className="w-4 h-4 text-emerald-400" />
+          <span>Inteligencia Operativa (BI)</span>
+          <span className="font-mono-tabular text-[11px] text-slate-400">
+            ({analytics.totalEventosPeriodo})
+          </span>
+        </button>
+
+        {onSelectOvsYear && onSelectOvsReportId && onOpenOvsUploadModal && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSection === 'ovs'}
+            onClick={() => setActiveSection('ovs')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
+              activeSection === 'ovs'
+                ? 'border-sky-400 text-white'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <BarChart3 className="w-4 h-4 text-sky-400" />
+            <span>Estadísticas OVS ({selectedOvsYear})</span>
+            {ovsYearCount > 0 && (
+              <span className="font-mono-tabular text-[11px] text-sky-300/90">
+                ({ovsYearCount} sem.)
+              </span>
+            )}
+          </button>
+        )}
+      </div>
+
+      {activeSection === 'ovs' && onSelectOvsYear && onSelectOvsReportId && onOpenOvsUploadModal ? (
+        <OvsStatsPanel
+          reports={ovsReports}
+          selectedYear={selectedOvsYear}
+          selectedReportId={selectedOvsReportId}
+          onSelectYear={onSelectOvsYear}
+          onSelectReportId={onSelectOvsReportId}
+          canUpload={canUploadOvs}
+          canDelete={canDeleteOvs}
+          onOpenUploadModal={onOpenOvsUploadModal}
+          onDeleteReport={onDeleteOvsReport}
+          onOpenOvsMap={onOpenOvsMap}
+          onFocusMunicipality={onFocusOvsMunicipality}
+        />
+      ) : (
+        <>
+          {exportNotice && (
+            <div className="rounded-lg border border-amber-500/50 bg-amber-950/35 px-4 py-2.5 text-xs text-amber-200">
+              {exportNotice}
+            </div>
+          )}
+
+          {/* 2. Global Filter Bar */}
+          <section
+            aria-label="Filtros globales del dashboard"
+            className="rounded-xl bg-[#101824] border border-slate-800/90 p-3.5 sm:p-4 space-y-3"
+          >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
             <Filter className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -1565,6 +1672,8 @@ export const BiIntelligenceDashboardView: React.FC<
               </table>
             </div>
           </section>
+        </>
+      )}
         </>
       )}
     </div>

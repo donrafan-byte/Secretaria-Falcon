@@ -33,6 +33,7 @@ export type HelpNavTab =
   | 'mapa'
   | 'monitor'
   | 'comando'
+  | 'estadisticas'
   | 'unidades'
   | 'comisiones'
   | 'verificacion'
@@ -289,10 +290,10 @@ const HELP_SECTIONS: HelpSection[] = [
       'Importa directamente los boletines semanales en PDF del Observatorio Venezolano de Seguridad Ciudadana (OVS) para el Estado Falcón con lectura 100% local, separación estricta por año estadístico y mapa coroplético municipal.',
     icon: BarChart3,
     accentClass: 'text-emerald-300 bg-emerald-950/60 border-emerald-500/40',
-    navTab: 'comando',
-    navLabel: 'Ver Estadísticas OVS',
+    navTab: 'estadisticas',
+    navLabel: 'Ver Estadísticas OVS en BI',
     steps: [
-      'Consulta el panel del Observatorio Venezolano de Seguridad (OVS) tanto en la pestaña "Sala SSC" (incluyendo Modo Presentación) como en la subpestaña "Estadísticas OVS" dentro de "Criminalidad".',
+      'Consulta el panel del Observatorio Venezolano de Seguridad (OVS) directamente en la subpestaña "Estadísticas OVS" integrada dentro del módulo "Estadísticas BI" (o accede mediante el atajo desde "Comando C2").',
       'Usa el selector de Año Estadístico (ej. 2026, 2027) y el selector de Semana para revisar el ranking nacional, comparativo trienal de los 11 delitos, variación semanal (interanual y semana anterior), matriz de los 25 municipios de Falcón y cuadrantes prioritarios.',
       'Al iniciar un año nuevo y cargar la semana 1 (ej. SEM_01_2027), el sistema abre automáticamente un ciclo anual independiente sin mezclar acumulados, gráficos ni cuadrantes con el año anterior, el cual queda resguardado como histórico.',
       'Pulsa "Mapa OVS" (o activa la capa "OVS Municipal" en el Mapa Operativo) para colorear los 25 municipios según la incidencia oficial del delito elegido y ver su desglose al tocar cada municipio.',

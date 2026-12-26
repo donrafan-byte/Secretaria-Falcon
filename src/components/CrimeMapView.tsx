@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
-  BarChart3,
   Calendar,
   Camera,
   Car,
@@ -57,8 +56,6 @@ import {
   type IncidentStatus,
   type IncidentType,
   type LiveLocation,
-  type OvsMetricFilterKey,
-  type OvsWeeklyReport,
   type PatrolCondition,
   type PatrolPoint,
   type ZoneUnit,
@@ -74,7 +71,6 @@ import {
 import { formatCoords, sanitizePhoneForTel } from '../lib/geo';
 import { TacticalMap, type MapLayerVisibility } from './TacticalMap';
 import { DroneIcon } from './DroneIcon';
-import { OvsStatsPanel } from './OvsStatsPanel';
 import {
   HEATMAP_TIME_RANGE_LABELS,
   filterIncidentsForHeatmap,
@@ -88,8 +84,7 @@ export type CrimeViewSection =
   | 'historico'
   | 'mapa_calor'
   | 'cuadrantes'
-  | 'patrullaje'
-  | 'ovs';
+  | 'patrullaje';
 
 const LIVE_INCIDENT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -235,17 +230,6 @@ interface CrimeMapViewProps {
   canDeleteIncidentRecord?: (incident: Incident) => boolean;
   canEditPatrolRecord?: (point: PatrolPoint) => boolean;
   canDeletePatrolRecord?: (point: PatrolPoint) => boolean;
-  ovsReports?: OvsWeeklyReport[];
-  selectedOvsYear?: number;
-  selectedOvsReportId?: string;
-  onSelectOvsYear?: (year: number) => void;
-  onSelectOvsReportId?: (reportId: string) => void;
-  canUploadOvs?: boolean;
-  canDeleteOvs?: boolean;
-  onOpenOvsUploadModal?: () => void;
-  onDeleteOvsReport?: (report: OvsWeeklyReport) => Promise<void>;
-  onOpenOvsMap?: (metric: OvsMetricFilterKey) => void;
-  onFocusOvsMunicipality?: (municipioId: string, metric: OvsMetricFilterKey) => void;
 }
 
 export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
@@ -288,17 +272,6 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
   canDeleteIncidentRecord,
   canEditPatrolRecord,
   canDeletePatrolRecord,
-  ovsReports = [],
-  selectedOvsYear = new Date().getFullYear(),
-  selectedOvsReportId = '',
-  onSelectOvsYear,
-  onSelectOvsReportId,
-  canUploadOvs = false,
-  canDeleteOvs = false,
-  onOpenOvsUploadModal,
-  onDeleteOvsReport,
-  onOpenOvsMap,
-  onFocusOvsMunicipality,
 }) => {
   const [section, setSection] = useState<CrimeViewSection>('novedades');
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
@@ -712,6 +685,26 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
       .slice(0, 5);
   }, [activeHeatmapIncidents]);
 
+  const heatmapCategoryBreakdown = useMemo(() => {
+    const counts: Record<IncidentCategoryGroup, number> = {
+      violento: 0,
+      seguridad: 0,
+      vial: 0,
+      orden_publico: 0,
+      ambiental: 0,
+    };
+    for (const inc of activeHeatmapIncidents) {
+      counts[getIncidentCategory(inc.tipo)] += 1;
+    }
+    return [
+      { key: 'violento' as const, label: 'Delitos Graves', count: counts.violento, color: 'text-red-300' },
+      { key: 'seguridad' as const, label: 'Seguridad Ciudadana', count: counts.seguridad, color: 'text-orange-300' },
+      { key: 'vial' as const, label: 'Seguridad Vial', count: counts.vial, color: 'text-yellow-300' },
+      { key: 'orden_publico' as const, label: 'Orden Público', count: counts.orden_publico, color: 'text-rose-300' },
+      { key: 'ambiental' as const, label: 'Ambiental', count: counts.ambiental, color: 'text-emerald-300' },
+    ];
+  }, [activeHeatmapIncidents]);
+
   useEffect(() => {
     if (!timelinePlaying) return;
     const timer = window.setInterval(() => {
@@ -1021,18 +1014,6 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
         >
           <ClipboardCheck className="w-4 h-4 text-teal-400" />
           Puntos Patrullados ({patrolPoints.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setSection('ovs')}
-          className={`inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
-            section === 'ovs'
-              ? 'border-emerald-400 text-white'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <BarChart3 className="w-4 h-4 text-emerald-400" />
-          Estadísticas OVS ({selectedOvsYear})
         </button>
       </div>
 
@@ -3049,14 +3030,14 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
         <div className="space-y-4">
           {/* Temporal Density & Filter Controls */}
           <div className="bg-[#111822] border border-slate-800 rounded-lg p-4 space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
                 <h2 className="font-display text-xl font-bold text-white flex items-center gap-2">
                   <Flame className="w-5 h-5 text-orange-400" />
-                  Mapa de Calor de Densidad Criminal en el Tiempo
+                  Mapa de Calor — Concentración de Incidencias y Delitos
                 </h2>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Visualiza zonas calientes ponderadas por severidad de incidentes, filtra por período o reproduce la evolución cronológica sobre el mapa táctico.
+                <p className="text-xs text-slate-300 max-w-3xl leading-relaxed">
+                  Muestra la <strong className="text-white">densidad geográfica y severidad de las novedades registradas</strong> en el Estado Falcón (delitos graves, seguridad ciudadana, accidentes viales, orden público y ambiente). Cada punto suma intensidad según su severidad (Baja → Crítica) y las ondas concéntricas señalan eventos activos o recientes.
                 </p>
               </div>
               {onOpenHeatmapInMainMap && (
@@ -3070,6 +3051,71 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
                 </button>
               )}
             </div>
+
+            {/* Reference Scale & Active Category Breakdown */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 pt-2 border-t border-slate-800/80 text-[11px]">
+              <div className="lg:col-span-5 bg-[#0B1117] border border-slate-800/90 rounded-md px-3 py-2 flex flex-col justify-center gap-1.5">
+                <div className="flex items-center justify-between text-[10px] text-slate-400">
+                  <span className="font-semibold text-slate-200">Escala de Intensidad (Severidad + Acumulación)</span>
+                  <span>Ondas = Activo/Reciente</span>
+                </div>
+                <div className="flex items-center gap-2 text-[10px]">
+                  <span className="text-sky-300">Baja</span>
+                  <div
+                    className="flex-1 h-2 rounded-full border border-slate-700/80"
+                    style={{
+                      background:
+                        'linear-gradient(90deg, rgba(37,99,235,0.85) 0%, #06B6D4 24%, #22C55E 48%, #FACC15 72%, #F97316 86%, #EF4444 100%)',
+                    }}
+                  />
+                  <span className="text-amber-300">Media</span>
+                  <span className="text-red-300 font-semibold">Crítica</span>
+                </div>
+              </div>
+              <div className="lg:col-span-7 bg-[#0B1117] border border-slate-800/90 rounded-md px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Composición actual ({activeHeatmapIncidents.length} reales):
+                </span>
+                {heatmapCategoryBreakdown.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      setHeatmapCategory((prev) => (prev === item.key ? 'all' : item.key));
+                      setTimelinePlaying(false);
+                      setTimelineProgress(100);
+                    }}
+                    className={`inline-flex items-center gap-1 text-[11px] font-mono-tabular transition-colors cursor-pointer ${
+                      heatmapCategory === item.key
+                        ? 'text-white underline underline-offset-4'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                    title={`Filtrar mapa de calor por ${item.label}`}
+                  >
+                    <span className={item.color}>{item.label}:</span>
+                    <strong className="text-white">{item.count}</strong>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {activeHeatmapIncidents.length === 0 && (
+              <div className="bg-amber-950/25 border border-amber-500/35 rounded-md px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-amber-200/95">
+                  No hay incidencias reales registradas en este rango o categoría. Por defecto el mapa solo grafica novedades reales de Firestore; puedes registrar una novedad o activar <strong>«Ref. Histórica Falcón»</strong> / <strong>«+ Alertas OSINT»</strong> en la barra del mapa.
+                </span>
+                {canOperate && (
+                  <button
+                    type="button"
+                    onClick={onStartMarkOnMap}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-orange-600 hover:bg-orange-500 text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Registrar Novedad
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Row 1: Time Range, Category & Radius Controls */}
             <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-800/80">
@@ -3321,22 +3367,6 @@ export const CrimeMapView: React.FC<CrimeMapViewProps> = ({
             )}
           </div>
         </div>
-      )}
-
-      {section === 'ovs' && onSelectOvsYear && onSelectOvsReportId && onOpenOvsUploadModal && (
-        <OvsStatsPanel
-          reports={ovsReports}
-          selectedYear={selectedOvsYear}
-          selectedReportId={selectedOvsReportId}
-          onSelectYear={onSelectOvsYear}
-          onSelectReportId={onSelectOvsReportId}
-          canUpload={canUploadOvs}
-          canDelete={canDeleteOvs}
-          onOpenUploadModal={onOpenOvsUploadModal}
-          onDeleteReport={onDeleteOvsReport}
-          onOpenOvsMap={onOpenOvsMap}
-          onFocusMunicipality={onFocusOvsMunicipality}
-        />
       )}
 
       {/* Fullscreen Photo Lightbox */}

@@ -1573,7 +1573,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   const [heatmapAnalyticalCategory, setHeatmapAnalyticalCategory] =
     useState<HeatmapAnalyticalCategory>('all');
   const [heatmapTimeSlot, setHeatmapTimeSlot] = useState<HeatmapTimeSlot>('all');
-  const [heatmapIncludeBaseline, setHeatmapIncludeBaseline] = useState<boolean>(true);
+  const [heatmapIncludeBaseline, setHeatmapIncludeBaseline] = useState<boolean>(false);
   const [heatmapIncludeOsint, setHeatmapIncludeOsint] = useState<boolean>(false);
 
   const activeHeatmapRange = heatmapTimeRange ?? localHeatmapRange;
@@ -2263,7 +2263,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     ? `Novedades ${liveIncidentsWindowHours}h (${incidents.length})`
                     : 'Novedades',
                 },
-                { key: 'heatmap', label: 'Mapa de Calor (Heatmap)' },
+                { key: 'heatmap', label: 'Mapa de Calor (Incidencias)' },
                 { key: 'crimeZones', label: 'Criminalidad' },
                 { key: 'gangZones', label: 'Amenazas GEDO' },
                 { key: 'friendlyForces', label: 'Salud y Auxilio Cívico' },
@@ -2567,7 +2567,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
               <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-orange-300 whitespace-nowrap shrink-0 mr-0.5">
                 <Flame className="w-3.5 h-3.5 text-orange-400" />
-                Categoría Heatmap:
+                Mapa de Calor (Incidencias):
               </span>
               {(
                 ['all', 'propiedad', 'violencia', 'vial', 'emergencias'] as const
@@ -2603,7 +2603,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
             <div className="flex items-center gap-1.5 shrink-0">
               <span className="px-2 py-0.5 rounded bg-orange-950/60 border border-orange-500/35 text-[10px] font-mono-tabular font-semibold text-orange-200">
-                {heatmapIncidents.length} foco{heatmapIncidents.length === 1 ? '' : 's'}
+                {heatmapIncidents.length} evento{heatmapIncidents.length === 1 ? '' : 's'}
               </span>
               <button
                 type="button"
@@ -2611,11 +2611,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 className={`px-2 py-0.5 text-[10px] font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
                   heatmapIncludeBaseline
                     ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-200'
-                    : 'bg-[#0B1117] border-slate-700 text-slate-400 hover:text-slate-200'
+                    : 'bg-[#0B1117] border-slate-700 text-slate-300 hover:text-white'
                 }`}
-                title="Alternar entre puntos en vivo + histórico referencial de Falcón o solo novedades en vivo"
+                title="Por defecto muestra solo novedades reales registradas. Activa esta opción si deseas superponer focos de referencia histórica de Falcón."
               >
-                {heatmapIncludeBaseline ? 'Falcón + En Vivo' : 'Solo En Vivo'}
+                {heatmapIncludeBaseline ? 'Reales + Ref. Histórica' : 'Solo Novedades Reales'}
               </button>
               <button
                 type="button"
@@ -2625,9 +2625,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     ? 'bg-cyan-950/80 border-cyan-400/60 text-cyan-200'
                     : 'bg-[#0B1117] border-slate-700 text-slate-400 hover:text-slate-200'
                 }`}
-                title="Incluir o separar los reportes OSINT/Medios respecto del Mapa de Calor oficial"
+                title="Incluir o separar los reportes OSINT/Medios respecto del Mapa de Calor oficial de incidencias"
               >
-                {heatmapIncludeOsint ? '+ OSINT Incluido' : 'Solo Oficial (Sin OSINT)'}
+                {heatmapIncludeOsint ? '+ Alertas OSINT' : 'Sin OSINT'}
               </button>
             </div>
           </div>
@@ -6455,14 +6455,23 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
         {/* Compact Floating Thermal Scale & Time Range Control */}
         {canSeeSituationalIncidents && layers.heatmap && (
-          <div className="absolute bottom-3 right-3 z-20 bg-[#0B1117]/94 backdrop-blur-sm border border-orange-500/45 rounded-md px-3 py-2 text-[11px] text-slate-200 space-y-1.5 pointer-events-auto shadow-xl max-w-[92%]">
+          <div className="absolute bottom-3 right-3 z-20 bg-[#0B1117]/94 backdrop-blur-sm border border-orange-500/45 rounded-md px-3 py-2 text-[11px] text-slate-200 space-y-1.5 pointer-events-auto shadow-xl max-w-[300px]">
             <div className="flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-1.5 font-semibold text-orange-300">
-                <Flame className="w-3.5 h-3.5 text-orange-400" />
-                Mapa de Calor ({heatmapIncidents.length})
+                <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                Mapa de Calor — Incidencias ({heatmapIncidents.length})
               </span>
-              <span className="text-[10px] text-slate-400 font-mono-tabular">
+              <span className="text-[10px] text-slate-400 font-mono-tabular shrink-0">
                 {HEATMAP_TIME_RANGE_LABELS[activeHeatmapRange]}
+              </span>
+            </div>
+            <div className="text-[10px] text-slate-400 leading-snug">
+              Concentración y severidad de novedades ·{' '}
+              <span className="text-slate-200 font-medium">
+                {heatmapIncludeBaseline
+                  ? 'Reales + Ref. Histórica'
+                  : 'Solo Novedades Reales'}
+                {heatmapIncludeOsint ? ' + OSINT' : ''}
               </span>
             </div>
             {(heatmapAnalyticalCategory !== 'all' || heatmapTimeSlot !== 'all') && (
@@ -6488,8 +6497,17 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     'linear-gradient(90deg, rgba(37,99,235,0.85) 0%, #06B6D4 24%, #22C55E 48%, #FACC15 72%, #F97316 86%, #EF4444 100%)',
                 }}
               />
-              <span className="text-red-300 font-semibold">Alta / Crítica</span>
+              <span className="text-red-300 font-semibold">Crítica</span>
             </div>
+            {heatmapIncidents.length === 0 ? (
+              <div className="text-[10px] text-amber-300/90 leading-snug">
+                0 novedades reales en este filtro. Registra una novedad o activa «Ref. Histórica» en la barra superior.
+              </div>
+            ) : (
+              <div className="text-[10px] text-slate-500">
+                Ondas concéntricas = eventos abiertos o recientes
+              </div>
+            )}
             {!hideHeatmapRangePills && (
               <div className="flex flex-wrap items-center gap-1 pt-0.5">
                 {(['24h', '7d', '30d', '90d', 'all'] as const).map((r) => (
@@ -6826,7 +6844,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     items: [
                       { key: 'boundaries', label: 'Delimitación Estado', accent: 'bg-indigo-400' },
                       { key: 'ovsChoropleth', label: 'OVS Municipal', accent: 'bg-rose-400' },
-                      { key: 'heatmap', label: 'Mapa de Calor (Heatmap)', accent: 'bg-orange-400' },
+                      { key: 'heatmap', label: 'Mapa de Calor (Incidencias)', accent: 'bg-orange-400' },
                       { key: 'crimeZones', label: 'Zonas Criminalidad', accent: 'bg-amber-400' },
                     ],
                   },

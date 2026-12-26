@@ -20,6 +20,16 @@ import type {
   FalconMonitorFeedItem,
 } from './FalconMonitorView';
 import type { FalconTelemetryData } from './FalconTelemetryPanel';
+import {
+  FalconWeatherCanvasOverlay,
+  type MapProjectionAdapter,
+} from './FalconWeatherCanvasOverlay';
+import {
+  buildFireZonesGeoJson,
+  getActiveForecastFrame,
+  getFireRiskColor,
+  resolveFireZoneScoreForFrame,
+} from '../lib/weatherFieldMath';
 
 export type MonitorBaseMapStyle = '2d' | 'satellite' | 'terrain';
 
@@ -34,6 +44,11 @@ interface FalconMonitor3DMapProps {
   showStrategicInfra: boolean;
   showSeismic: boolean;
   showWeatherStations: boolean;
+  showPrecipitation: boolean;
+  showWind: boolean;
+  showFireRisk: boolean;
+  activeSatelliteTs?: string;
+  activeForecastIndex: number;
   cameraTarget: { lat: number; lng: number; zoom: number; seq: number } | null;
   zoomAction: { delta: number; seq: number } | null;
   onSelectMunicipality: (muni: MunicipalityBoundary) => void;
@@ -88,13 +103,22 @@ const FALCON_3D_PRESETS: CameraPreset[] = [
 const FALCON_TILE_BOUNDS: [number, number, number, number] = [-72.2, 9.4, -67.2, 13.2];
 
 function getSameOriginTileUrl(
-  provider: 'dark' | 'dark_labels' | 'satellite' | 'sat_labels' | 'terrain' | 'dem'
+  provider:
+    | 'dark'
+    | 'dark_labels'
+    | 'satellite'
+    | 'sat_labels'
+    | 'terrain'
+    | 'dem'
+    | 'rainviewer_ir',
+  ts?: string
 ): string {
   const origin =
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
       : '';
-  return `${origin}/api/map-tiles?v=2&provider=${provider}&z={z}&x={x}&y={y}`;
+  const tsPart = ts ? `&ts=${encodeURIComponent(ts)}` : '';
+  return `${origin}/api/map-tiles?v=2&provider=${provider}${tsPart}&z={z}&x={x}&y={y}`;
 }
 
 function getRasterTilesForStyle(style: MonitorBaseMapStyle): string[] {
@@ -252,6 +276,10 @@ function buildInitialStyle(mapStyle: MonitorBaseMapStyle): StyleSpecification {
         type: 'geojson',
         data: buildMunicipalitiesGeoJson('Todos', null),
       },
+      falcon_fire_zones: {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      },
     },
     layers: [
       {
@@ -366,6 +394,28 @@ function buildInitialStyle(mapStyle: MonitorBaseMapStyle): StyleSpecification {
         },
       },
       {
+        id: 'falcon-fire-fill',
+        type: 'fill',
+        source: 'falcon_fire_zones',
+        layout: { visibility: 'none' },
+        paint: {
+          'fill-color': ['get', 'fillColor'],
+          'fill-opacity': ['get', 'fillOpacity'],
+        },
+      },
+      {
+        id: 'falcon-fire-line',
+        type: 'line',
+        source: 'falcon_fire_zones',
+        layout: { visibility: 'none' },
+        paint: {
+          'line-color': ['get', 'strokeColor'],
+          'line-width': 2,
+          'line-dasharray': [2, 2],
+          'line-opacity': 0.9,
+        },
+      },
+      {
         id: 'falcon-state-glow',
         type: 'line',
         source: 'falcon_state',
@@ -401,6 +451,11 @@ export const FalconMonitor3DMap: React.FC<FalconMonitor3DMapProps> = ({
   showStrategicInfra,
   showSeismic,
   showWeatherStations,
+  showPrecipitation,
+  showWind,
+  showFireRisk,
+  activeSatelliteTs,
+  activeForecastIndex,
   cameraTarget,
   zoomAction,
   onSelectMunicipality,
@@ -636,6 +691,114 @@ export const FalconMonitor3DMap: React.FC<FalconMonitor3DMapProps> = ({
       // ignore
     }
   }, [selectedAxis, selectedMuniId, showMunicipalities, mapReady]);
+
+  // Sync live RainViewer Satellite IR tile overlay in 3D view
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const layerId = 'falcon-rainviewer-ir-layer';
+    const sourceId = 'falcon_rainviewer_ir_src';
+
+    try {
+      if (map.getLayer(layerId)) map.removeLayer(layerId);
+      if (map.getSource(sourceId)) map.removeSource(sourceId);
+
+      if (showPrecipitation && activeSatelliteTs) {
+        map.addSource(sourceId, {
+          type: 'raster',
+          tiles: [getSameOriginTileUrl('rainviewer_ir', activeSatelliteTs)],
+          tileSize: 256,
+          minzoom: 2,
+          maxzoom: 7,
+          bounds: FALCON_TILE_BOUNDS,
+        });
+        map.addLayer(
+          {
+            id: layerId,
+            type: 'raster',
+            source: sourceId,
+            paint: {
+              'raster-opacity': 0.58,
+              'raster-fade-duration': 150,
+            },
+          },
+          'falcon-state-fill'
+        );
+      }
+    } catch {
+      // Ignore transient style state errors during unmount
+    }
+  }, [showPrecipitation, activeSatelliteTs, mapReady]);
+
+  // Sync Wildfire Susceptibility GeoJSON polygons in 3D view
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    try {
+      const src = map.getSource('falcon_fire_zones') as
+        | maplibregl.GeoJSONSource
+        | undefined;
+      const zones = telemetryData?.fireRiskZones ?? [];
+      src?.setData(
+        showFireRisk && zones.length > 0
+          ? buildFireZonesGeoJson(zones, activeForecastIndex)
+          : { type: 'FeatureCollection', features: [] }
+      );
+      const vis = showFireRisk ? 'visible' : 'none';
+      map.setLayoutProperty('falcon-fire-fill', 'visibility', vis);
+      map.setLayoutProperty('falcon-fire-line', 'visibility', vis);
+    } catch {
+      // ignore
+    }
+  }, [showFireRisk, telemetryData?.fireRiskZones, activeForecastIndex, mapReady]);
+
+  const projectionAdapter = useMemo<MapProjectionAdapter | null>(() => {
+    if (!mapReady || !mapRef.current) return null;
+    const map = mapRef.current;
+    return {
+      project: (lat, lng) => {
+        try {
+          const p = map.project([lng, lat]);
+          return { x: p.x, y: p.y };
+        } catch {
+          return null;
+        }
+      },
+      unproject: (x, y) => {
+        try {
+          const ll = map.unproject([x, y]);
+          if (
+            !Number.isFinite(ll.lat) ||
+            !Number.isFinite(ll.lng) ||
+            ll.lat < -85 ||
+            ll.lat > 85
+          ) {
+            return null;
+          }
+          return { lat: ll.lat, lng: ll.lng };
+        } catch {
+          return null;
+        }
+      },
+      getSize: () => {
+        const el = map.getContainer();
+        return { width: el.clientWidth, height: el.clientHeight };
+      },
+      subscribeMove: (callback) => {
+        map.on('move', callback);
+        map.on('resize', callback);
+        return () => {
+          map.off('move', callback);
+          map.off('resize', callback);
+        };
+      },
+    };
+  }, [mapReady]);
+
+  const activeFrame = useMemo(
+    () => getActiveForecastFrame(telemetryData?.weatherTimeline, activeForecastIndex),
+    [telemetryData?.weatherTimeline, activeForecastIndex]
+  );
 
   // Sync external cameraTarget flyTo (search, municipality selection, telemetry "Ubicar")
   useEffect(() => {
@@ -1025,6 +1188,72 @@ export const FalconMonitor3DMap: React.FC<FalconMonitor3DMapProps> = ({
         });
       }
     }
+
+    // 6. Wildfire Susceptibility Zone Badges (interactive click-to-inspect)
+    if (showFireRisk && telemetryData?.fireRiskZones) {
+      for (const zone of telemetryData.fireRiskZones) {
+        const { score, level } = resolveFireZoneScoreForFrame(zone, activeForecastIndex);
+        const colors = getFireRiskColor(level);
+
+        const wrapper = document.createElement('div');
+        wrapper.style.display = 'flex';
+        wrapper.style.flexDirection = 'column';
+        wrapper.style.alignItems = 'center';
+        wrapper.style.cursor = 'pointer';
+        wrapper.title = `${zone.name}: Riesgo de incendio ${level} (${score}/100)`;
+
+        const badge = document.createElement('div');
+        badge.style.background =
+          level === 'EXTREMO'
+            ? 'rgba(127,29,29,0.94)'
+            : level === 'ALTO'
+              ? 'rgba(124,45,18,0.94)'
+              : level === 'MODERADO'
+                ? 'rgba(120,53,15,0.92)'
+                : 'rgba(6,78,59,0.9)';
+        badge.style.border = `1.5px solid ${colors.stroke}`;
+        badge.style.borderRadius = '9999px';
+        badge.style.padding = '2px 7px';
+        badge.style.color = '#fff7ed';
+        badge.style.fontFamily = 'ui-monospace, monospace';
+        badge.style.fontSize = '9.5px';
+        badge.style.fontWeight = '800';
+        badge.style.whiteSpace = 'nowrap';
+        badge.style.boxShadow = `0 0 12px ${colors.stroke}99`;
+        badge.textContent = `🔥 ${zone.shortName} · ${score}`;
+
+        wrapper.appendChild(badge);
+
+        addMarker(zone.lng, zone.lat, wrapper, () => {
+          onSelectItemRef.current({
+            id: `fire_${zone.id}`,
+            origin: 'osint',
+            headline: `Riesgo Incendio ${level} (${score}/100) · ${zone.name}`,
+            summary: `${zone.biome}. Temp: ${zone.temperatureC}°C · Humedad: ${zone.humidityPct}% · Ráfagas: ${zone.windGustsKmh} km/h · Déficit VPD: ${zone.vpdKpa} kPa · Lluvia 24h: ${zone.rain24hMm} mm. ${zone.advisory}`,
+            sourceName: 'ÍNDICE FORESTAL HIDROMETEO FALCÓN',
+            credibility: 96,
+            corroboration: 'VERIFICADO',
+            category: 'clima',
+            severity:
+              level === 'EXTREMO'
+                ? 'critica'
+                : level === 'ALTO'
+                  ? 'alta'
+                  : level === 'MODERADO'
+                    ? 'media'
+                    : 'baja',
+            isAlert: level === 'EXTREMO' || level === 'ALTO',
+            municipio: zone.municipio,
+            eje: zone.eje,
+            sector: zone.shortName,
+            lat: zone.lat,
+            lng: zone.lng,
+            publishedLabel: 'MODELO INCENDIOS EN VIVO',
+            timestampMs: Date.now(),
+          });
+        });
+      }
+    }
   }, [
     mapReady,
     mapMarkers,
@@ -1033,6 +1262,8 @@ export const FalconMonitor3DMap: React.FC<FalconMonitor3DMapProps> = ({
     showStrategicInfra,
     showSeismic,
     showWeatherStations,
+    showFireRisk,
+    activeForecastIndex,
   ]);
 
   const applyPreset = (preset: CameraPreset) => {
@@ -1086,6 +1317,16 @@ export const FalconMonitor3DMap: React.FC<FalconMonitor3DMapProps> = ({
   return (
     <div className="relative w-full h-full bg-[#040B08]">
       <div ref={containerRef} className="w-full h-full" />
+
+      {/* Animated Wind Streamlines & Precipitation Forecast Canvas synced to 3D Camera */}
+      <FalconWeatherCanvasOverlay
+        projection={projectionAdapter}
+        nodes={activeFrame?.nodes ?? []}
+        showPrecipitation={showPrecipitation}
+        showWind={showWind}
+        isSatelliteLiveFrame={Boolean(activeSatelliteTs)}
+        zIndexClass="z-[410]"
+      />
 
       {/* Top-Left 3D Tactical Camera Presets */}
       <div className="absolute top-2.5 left-2.5 z-[430] flex flex-wrap items-center gap-1 max-w-[65%]">

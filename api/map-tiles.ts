@@ -26,7 +26,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     providerParam,
     parsedUrl.searchParams.get('z') ?? '',
     parsedUrl.searchParams.get('x') ?? '',
-    parsedUrl.searchParams.get('y') ?? ''
+    parsedUrl.searchParams.get('y') ?? '',
+    parsedUrl.searchParams.get('ts') ?? ''
   );
   if (!coords.ok) {
     res.statusCode = 400;
@@ -35,7 +36,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return;
   }
 
-  const tile = await fetchProxiedMapTile(providerParam, coords.z, coords.x, coords.y);
+  const tile = await fetchProxiedMapTile(providerParam, coords.z, coords.x, coords.y, coords.ts);
   res.statusCode = tile.status;
   res.setHeader('Content-Type', tile.contentType);
   res.setHeader('Cache-Control', tile.cacheControl);

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server';
 import L from 'leaflet';
 import {
+  Circle as LeafletCircle,
   MapContainer as LeafletMap,
   Marker as RawLeafletMarker,
   Polygon as LeafletPolygon,
@@ -22,6 +23,7 @@ import {
   Download,
   ExternalLink,
   Factory,
+  Flame,
   Layers,
   Loader2,
   MapPin,
@@ -36,6 +38,7 @@ import {
   ShieldAlert,
   Sparkles,
   Waves,
+  Wind,
   X,
   Zap,
 } from 'lucide-react';
@@ -45,6 +48,19 @@ import {
   type FalconTelemetryData,
 } from './FalconTelemetryPanel';
 import { FalconMonitor3DMap } from './FalconMonitor3DMap';
+import {
+  FalconWeatherCanvasOverlay,
+  type MapProjectionAdapter,
+} from './FalconWeatherCanvasOverlay';
+import {
+  buildUnifiedWeatherSteps,
+  FalconWeatherTimelineBar,
+} from './FalconWeatherTimelineBar';
+import {
+  getActiveForecastFrame,
+  getFireRiskColor,
+  resolveFireZoneScoreForFrame,
+} from '../lib/weatherFieldMath';
 import { OsintMonitorView } from './OsintMonitorView';
 import {
   FALCON_MUNICIPALITY_BOUNDARIES,
@@ -418,6 +434,50 @@ function RadarMarker({
   );
 }
 
+function LeafletWeatherCanvasBridge({
+  onAdapterReady,
+}: {
+  onAdapterReady: (adapter: MapProjectionAdapter | null) => void;
+}) {
+  const map = useLeafletMap();
+
+  useEffect(() => {
+    const adapter: MapProjectionAdapter = {
+      project: (lat, lng) => {
+        try {
+          const p = map.latLngToContainerPoint([lat, lng]);
+          return { x: p.x, y: p.y };
+        } catch {
+          return null;
+        }
+      },
+      unproject: (x, y) => {
+        try {
+          const ll = map.containerPointToLatLng([x, y]);
+          if (!Number.isFinite(ll.lat) || !Number.isFinite(ll.lng)) return null;
+          return { lat: ll.lat, lng: ll.lng };
+        } catch {
+          return null;
+        }
+      },
+      getSize: () => {
+        const s = map.getSize();
+        return { width: s.x, height: s.y };
+      },
+      subscribeMove: (callback) => {
+        map.on('move zoom viewreset resize', callback);
+        return () => {
+          map.off('move zoom viewreset resize', callback);
+        };
+      },
+    };
+    onAdapterReady(adapter);
+    return () => onAdapterReady(null);
+  }, [map, onAdapterReady]);
+
+  return null;
+}
+
 export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
   incidents,
   liveIncidents24h,
@@ -466,8 +526,16 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
     strategicInfra: true,
     seismic: true,
     weatherStations: true,
+    satelliteRain: true,
+    windFlow: true,
+    fireRiskZones: true,
     municipalities: true,
   });
+  const [weatherStepIndex, setWeatherStepIndex] = useState(0);
+  const [weatherPlaying, setWeatherPlaying] = useState(false);
+  const [weatherPlaybackSpeed, setWeatherPlaybackSpeed] = useState<1 | 2>(1);
+  const [leafletProjection, setLeafletProjection] = useState<MapProjectionAdapter | null>(null);
+  const hasInitWeatherStepRef = useRef(false);
   const [cameraTarget, setCameraTarget] = useState<{
     lat: number;
     lng: number;
@@ -501,6 +569,51 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
   const [copiedNotice, setCopiedNotice] = useState(false);
 
   const hasAutoLoadedOsintRef = useRef(false);
+
+  // Unified satellite IR + Open-Meteo 24h forecast timeline steps
+  const weatherSteps = useMemo(
+    () =>
+      buildUnifiedWeatherSteps(
+        telemetryData?.satelliteFrames,
+        telemetryData?.weatherTimeline
+      ),
+    [telemetryData?.satelliteFrames, telemetryData?.weatherTimeline]
+  );
+
+  // Position initial scrubber on the latest live satellite/current frame when telemetry arrives
+  useEffect(() => {
+    if (weatherSteps.length === 0) return;
+    if (!hasInitWeatherStepRef.current) {
+      hasInitWeatherStepRef.current = true;
+      const nowIdx = weatherSteps.findIndex((s) => s.kind === 'forecast' && s.forecastIndex === 0);
+      setWeatherStepIndex(nowIdx >= 0 ? nowIdx : 0);
+    } else if (weatherStepIndex >= weatherSteps.length) {
+      setWeatherStepIndex(0);
+    }
+  }, [weatherSteps, weatherStepIndex]);
+
+  // Smooth playback loop when "Animar" is active
+  useEffect(() => {
+    if (!weatherPlaying || weatherSteps.length <= 1) return;
+    const intervalMs = weatherPlaybackSpeed === 2 ? 700 : 1350;
+    const timer = window.setInterval(() => {
+      setWeatherStepIndex((prev) => (prev + 1) % weatherSteps.length);
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [weatherPlaying, weatherPlaybackSpeed, weatherSteps.length]);
+
+  const activeWeatherStep =
+    weatherSteps.length > 0
+      ? weatherSteps[Math.max(0, Math.min(weatherSteps.length - 1, weatherStepIndex))]
+      : null;
+  const activeForecastIndex = activeWeatherStep?.forecastIndex ?? 0;
+  const activeSatelliteTs = activeWeatherStep?.satelliteTs;
+  const activeWeatherFrame = useMemo(
+    () => getActiveForecastFrame(telemetryData?.weatherTimeline, activeForecastIndex),
+    [telemetryData?.weatherTimeline, activeForecastIndex]
+  );
+  const anyAtmosphericLayerActive =
+    monitorLayers.satelliteRain || monitorLayers.windFlow || monitorLayers.fireRiskZones;
 
   // Map internal SSC Falcón operational data into unified Monitor feed items
   const internalFeedItems = useMemo<FalconMonitorFeedItem[]>(() => {
@@ -1807,6 +1920,59 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
             </button>
 
             <div className="flex items-center gap-1.5 flex-wrap">
+              {/* Atmospheric Quick-Toggle Controls (Satélite/Lluvia · Viento · Incendios) */}
+              <div
+                className="inline-flex items-center gap-0.5 bg-[#060C09] border border-slate-800 rounded-md p-0.5 font-mono text-[10.5px]"
+                role="group"
+                aria-label="Capas meteorológicas y de riesgo"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMonitorLayers((prev) => ({ ...prev, satelliteRain: !prev.satelliteRain }))
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    monitorLayers.satelliteRain
+                      ? 'bg-sky-500/25 text-sky-200 border border-sky-400/60'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  }`}
+                  title="Animación satelital IR y previsión de precipitaciones (+24h)"
+                >
+                  <CloudRain className="w-3 h-3" />
+                  <span>Satélite / Lluvia</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMonitorLayers((prev) => ({ ...prev, windFlow: !prev.windFlow }))
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    monitorLayers.windFlow
+                      ? 'bg-teal-500/25 text-teal-200 border border-teal-400/60'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  }`}
+                  title="Flujo animado de velocidad y dirección del viento (km/h)"
+                >
+                  <Wind className="w-3 h-3" />
+                  <span>Viento</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMonitorLayers((prev) => ({ ...prev, fireRiskZones: !prev.fireRiskZones }))
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    monitorLayers.fireRiskZones
+                      ? 'bg-orange-500/25 text-orange-200 border border-orange-400/60'
+                      : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  }`}
+                  title="Áreas susceptibles a incendios forestales y de vegetación en Falcón"
+                >
+                  <Flame className="w-3 h-3" />
+                  <span>Incendios</span>
+                </button>
+              </div>
+
               {/* 2D vs 3D Perspectiva Projection Switcher */}
               <div
                 className="inline-flex items-center bg-[#060C09] border border-emerald-500/35 rounded-md p-0.5 font-mono text-[11px]"
@@ -1900,6 +2066,11 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                   showStrategicInfra={monitorLayers.strategicInfra}
                   showSeismic={monitorLayers.seismic}
                   showWeatherStations={monitorLayers.weatherStations}
+                  showPrecipitation={monitorLayers.satelliteRain}
+                  showWind={monitorLayers.windFlow}
+                  showFireRisk={monitorLayers.fireRiskZones}
+                  activeSatelliteTs={activeSatelliteTs}
+                  activeForecastIndex={activeForecastIndex}
                   cameraTarget={cameraTarget}
                   zoomAction={zoomAction}
                   onSelectMunicipality={handleSelectMunicipality}
@@ -1920,7 +2091,18 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                   >
                     <TileLayer url={tileUrl} attribution="&copy; Esri / OpenTopoMap" />
                     {labelTileUrl && <TileLayer url={labelTileUrl} />}
+                    {monitorLayers.satelliteRain && activeSatelliteTs && (
+                      <TileLayer
+                        key={`rv_ir_2d_${activeSatelliteTs}`}
+                        url={`/api/map-tiles?v=2&provider=rainviewer_ir&ts=${encodeURIComponent(activeSatelliteTs)}&z={z}&x={x}&y={y}`}
+                        opacity={0.58}
+                        maxNativeZoom={7}
+                        maxZoom={16}
+                        zIndex={260}
+                      />
+                    )}
                     <MonitorMapController cameraTarget={cameraTarget} zoomAction={zoomAction} />
+                    <LeafletWeatherCanvasBridge onAdapterReady={setLeafletProjection} />
 
                 {/* Estado Falcón Outer Tactical Perimeter */}
                 <LeafletPolygon
@@ -2214,7 +2396,96 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                       </div>
                     </RadarMarker>
                   ))}
+
+                {/* Wildfire Susceptibility Zones in 2D mode */}
+                {monitorLayers.fireRiskZones &&
+                  (telemetryData?.fireRiskZones ?? []).map((zone) => {
+                    const { score, level } = resolveFireZoneScoreForFrame(
+                      zone,
+                      activeForecastIndex
+                    );
+                    const colors = getFireRiskColor(level);
+                    const handleSelectFireZone = () =>
+                      setSelectedItem({
+                        id: `fire_${zone.id}`,
+                        origin: 'osint',
+                        headline: `Riesgo Incendio ${level} (${score}/100) · ${zone.name}`,
+                        summary: `${zone.biome}. Temp: ${zone.temperatureC}°C · Humedad: ${zone.humidityPct}% · Ráfagas: ${zone.windGustsKmh} km/h · Déficit VPD: ${zone.vpdKpa} kPa · Lluvia 24h: ${zone.rain24hMm} mm. ${zone.advisory}`,
+                        sourceName: 'ÍNDICE FORESTAL HIDROMETEO FALCÓN',
+                        credibility: 96,
+                        corroboration: 'VERIFICADO',
+                        category: 'clima',
+                        severity:
+                          level === 'EXTREMO'
+                            ? 'critica'
+                            : level === 'ALTO'
+                              ? 'alta'
+                              : level === 'MODERADO'
+                                ? 'media'
+                                : 'baja',
+                        isAlert: level === 'EXTREMO' || level === 'ALTO',
+                        municipio: zone.municipio,
+                        eje: zone.eje,
+                        sector: zone.shortName,
+                        lat: zone.lat,
+                        lng: zone.lng,
+                        publishedLabel: 'MODELO INCENDIOS EN VIVO',
+                        timestampMs: Date.now(),
+                      });
+
+                    return (
+                      <React.Fragment key={`fire2d_${zone.id}`}>
+                        <LeafletCircle
+                          center={[zone.lat, zone.lng]}
+                          radius={zone.radiusKm * 1000}
+                          pathOptions={{
+                            color: colors.stroke,
+                            weight: level === 'EXTREMO' || level === 'ALTO' ? 2 : 1.3,
+                            dashArray: '5 5',
+                            opacity: 0.85,
+                            fillColor: colors.fill,
+                            fillOpacity:
+                              level === 'EXTREMO'
+                                ? 0.34
+                                : level === 'ALTO'
+                                  ? 0.25
+                                  : level === 'MODERADO'
+                                    ? 0.17
+                                    : 0.11,
+                          }}
+                          eventHandlers={{
+                            click: handleSelectFireZone,
+                          }}
+                        />
+                        <RadarMarker
+                          position={[zone.lat, zone.lng]}
+                          zIndex={level === 'EXTREMO' ? 75 : level === 'ALTO' ? 62 : 46}
+                          title={`${zone.name}: Riesgo de incendio ${level} (${score}/100)`}
+                          onClick={handleSelectFireZone}
+                        >
+                          <div
+                            className={`px-1.5 py-0.5 rounded-full border font-mono text-[9px] font-extrabold shadow-md whitespace-nowrap flex items-center gap-1 ${colors.badgeClass}`}
+                          >
+                            <Flame className="w-2.5 h-2.5 shrink-0" />
+                            <span>
+                              {zone.shortName} · {score}
+                            </span>
+                          </div>
+                        </RadarMarker>
+                      </React.Fragment>
+                    );
+                  })}
                   </LeafletMap>
+
+                  {/* Animated Wind Streamlines & Precipitation Forecast Canvas Overlay in 2D mode */}
+                  <FalconWeatherCanvasOverlay
+                    projection={leafletProjection}
+                    nodes={activeWeatherFrame?.nodes ?? []}
+                    showPrecipitation={monitorLayers.satelliteRain}
+                    showWind={monitorLayers.windFlow}
+                    isSatelliteLiveFrame={Boolean(activeSatelliteTs)}
+                    zIndexClass="z-[408]"
+                  />
 
                   {/* Subtle World Monitor Tactical Emerald Grid Overlay in 2D dark mode */}
                   {mapStyle === '2d' && (
@@ -2279,6 +2550,9 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                       </div>
                       {(
                         [
+                          { key: 'satelliteRain', label: 'Satélite IR y Lluvias (+24h)' },
+                          { key: 'windFlow', label: 'Flujo y Velocidad del Viento' },
+                          { key: 'fireRiskZones', label: 'Áreas Susceptibles a Incendios' },
                           { key: 'osintNews', label: 'Prensa Regional Falcón' },
                           { key: 'socialNews', label: 'Redes Sociales Falcón' },
                           { key: 'sscIncidents', label: 'Novedades SSC' },
@@ -2365,7 +2639,15 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                       </div>
                       <div className="flex items-center gap-2 text-slate-200">
                         <CloudRain className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                        <span>Estaciones Clima HidroMeteo (°C / mm)</span>
+                        <span>Satélite IR y Previsión de Lluvia (mm/h)</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-slate-200">
+                        <Wind className="w-3.5 h-3.5 text-teal-300 shrink-0" />
+                        <span>Líneas de Flujo y Velocidad del Viento (km/h)</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-slate-200">
+                        <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                        <span>Susceptibilidad Incendios (Bajo → Extremo)</span>
                       </div>
                       <div className="flex items-center gap-2 text-slate-200">
                         <Waves className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
@@ -2380,6 +2662,27 @@ export const FalconMonitorView: React.FC<FalconMonitorViewProps> = ({
                 </div>
               </div>
             </div>
+          )}
+
+          {/* Unified Satellite IR + 24h Forecast Animation Player */}
+          {!mapCollapsed && anyAtmosphericLayerActive && weatherSteps.length > 0 && (
+            <FalconWeatherTimelineBar
+              steps={weatherSteps}
+              activeStepIndex={weatherStepIndex}
+              isPlaying={weatherPlaying}
+              playbackSpeed={weatherPlaybackSpeed}
+              showPrecipitation={monitorLayers.satelliteRain}
+              showWind={monitorLayers.windFlow}
+              showFireRisk={monitorLayers.fireRiskZones}
+              onTogglePlay={() => setWeatherPlaying((v) => !v)}
+              onStepChange={(nextIdx) => {
+                setWeatherPlaying(false);
+                setWeatherStepIndex(nextIdx);
+              }}
+              onToggleSpeed={() =>
+                setWeatherPlaybackSpeed((s) => (s === 1 ? 2 : 1))
+              }
+            />
           )}
 
           {/* Selected Radar Hotspot Quick Detail Bar */}

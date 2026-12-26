@@ -16,6 +16,8 @@ import {
   Zap,
 } from 'lucide-react';
 
+export type FireRiskLevel = 'BAJO' | 'MODERADO' | 'ALTO' | 'EXTREMO';
+
 export interface WeatherAxisStation {
   id: string;
   eje: string;
@@ -29,13 +31,80 @@ export interface WeatherAxisStation {
   precipitationMm: number;
   windSpeedKmh: number;
   windGustsKmh: number;
+  windDirectionDeg?: number;
+  windCompass?: string;
+  cloudCoverPct?: number;
   weatherCode: number;
   weatherLabel: string;
   tempMaxC: number | null;
   tempMinC: number | null;
   rainProbMaxPct: number | null;
+  fireRiskScore?: number;
+  fireRiskLevel?: FireRiskLevel;
   status: 'NORMAL' | 'PRECAUCION' | 'ALERTA';
   alertReason?: string;
+}
+
+export interface WeatherGridNode {
+  id: string;
+  label: string;
+  municipio: string;
+  eje: string;
+  lat: number;
+  lng: number;
+  precipitationMm: number;
+  rainProbPct: number;
+  cloudCoverPct: number;
+  windSpeedKmh: number;
+  windGustsKmh: number;
+  windDirectionDeg: number;
+  temperatureC: number;
+  humidityPct: number;
+  vpdKpa: number;
+  fireRiskScore: number;
+  fireRiskLevel: FireRiskLevel;
+}
+
+export interface WeatherForecastFrame {
+  offsetHours: number;
+  timestampIso: string;
+  label: string;
+  shortLabel: string;
+  maxRainMm: number;
+  maxRainProbPct: number;
+  maxWindKmh: number;
+  maxGustsKmh: number;
+  avgCloudCoverPct: number;
+  maxFireRiskScore: number;
+  nodes: WeatherGridNode[];
+}
+
+export interface SatelliteRadarFrame {
+  ts: string;
+  timeSec: number;
+  label: string;
+  type: 'satellite_ir' | 'radar';
+}
+
+export interface FireRiskZone {
+  id: string;
+  name: string;
+  shortName: string;
+  municipio: string;
+  eje: string;
+  biome: string;
+  lat: number;
+  lng: number;
+  radiusKm: number;
+  score: number;
+  level: FireRiskLevel;
+  temperatureC: number;
+  humidityPct: number;
+  windGustsKmh: number;
+  vpdKpa: number;
+  rain24hMm: number;
+  advisory: string;
+  hourlyScores: number[];
 }
 
 export interface MarineCoastStation {
@@ -98,6 +167,10 @@ export interface StrategicFacilityStatus {
 
 export interface FalconTelemetryData {
   weather: WeatherAxisStation[];
+  weatherTimeline?: WeatherForecastFrame[];
+  satelliteFrames?: SatelliteRadarFrame[];
+  radarFrames?: SatelliteRadarFrame[];
+  fireRiskZones?: FireRiskZone[];
   marine: MarineCoastStation[];
   earthquakes: SeismicEventItem[];
   seismicSummary: {
@@ -112,7 +185,7 @@ export interface FalconTelemetryData {
   scope: string;
 }
 
-type TelemetryTab = 'crp' | 'clima' | 'oleaje' | 'sismos';
+type TelemetryTab = 'crp' | 'clima' | 'incendios' | 'oleaje' | 'sismos';
 
 interface FalconTelemetryPanelProps {
   data: FalconTelemetryData | null;
@@ -143,6 +216,7 @@ export const FalconTelemetryPanel: React.FC<FalconTelemetryPanelProps> = ({
   const [activeTab, setActiveTab] = useState<TelemetryTab>('clima');
 
   const weatherStations = data?.weather ?? [];
+  const fireZones = data?.fireRiskZones ?? [];
   const marineStations = data?.marine ?? [];
   const quakes = data?.earthquakes ?? [];
   const facilities = data?.facilities ?? [];
@@ -153,6 +227,11 @@ export const FalconTelemetryPanel: React.FC<FalconTelemetryPanelProps> = ({
   const maxGusts =
     weatherStations.length > 0 ? Math.max(...weatherStations.map((w) => w.windGustsKmh)) : null;
   const weatherAlertCount = weatherStations.filter((w) => w.status !== 'NORMAL').length;
+
+  const topFireZone = fireZones[0] ?? null;
+  const highFireZonesCount = fireZones.filter(
+    (z) => z.level === 'ALTO' || z.level === 'EXTREMO'
+  ).length;
 
   const maxWave =
     marineStations.length > 0 ? Math.max(...marineStations.map((m) => m.waveHeightM)) : null;
@@ -201,8 +280,8 @@ export const FalconTelemetryPanel: React.FC<FalconTelemetryPanelProps> = ({
         </button>
       </div>
 
-      {/* 4 Always-Visible Live KPI Cards (Click to switch detail view) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 p-2.5 border-b border-slate-800/80 bg-[#070D0B]">
+      {/* 5 Always-Visible Live KPI Cards (Click to switch detail view) */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2 p-2.5 border-b border-slate-800/80 bg-[#070D0B]">
         {/* KPI 1: Clima y Temperatura */}
         <button
           type="button"
@@ -241,7 +320,51 @@ export const FalconTelemetryPanel: React.FC<FalconTelemetryPanelProps> = ({
           </p>
         </button>
 
-        {/* KPI 2: Oleaje Costero */}
+        {/* KPI 2: Susceptibilidad a Incendios Forestales */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('incendios')}
+          className={`text-left rounded-lg border p-2.5 transition-all cursor-pointer ${
+            activeTab === 'incendios'
+              ? 'bg-orange-950/50 border-orange-400/80 shadow-[0_0_12px_rgba(249,115,22,0.22)]'
+              : 'bg-[#0B1410] border-slate-800 hover:border-orange-700/60'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-1">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase text-orange-300">
+              <Flame className="w-3.5 h-3.5" />
+              Incendios
+            </span>
+            <span
+              className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-extrabold ${
+                topFireZone?.level === 'EXTREMO'
+                  ? 'bg-red-950/90 border border-red-500/60 text-red-200'
+                  : topFireZone?.level === 'ALTO'
+                    ? 'bg-orange-950/90 border border-orange-500/60 text-orange-200'
+                    : topFireZone?.level === 'MODERADO'
+                      ? 'bg-amber-950/90 border border-amber-500/50 text-amber-200'
+                      : 'bg-emerald-950/80 border border-emerald-500/40 text-emerald-300'
+              }`}
+            >
+              {topFireZone ? topFireZone.level : 'CALC.'}
+            </span>
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="font-mono text-lg font-extrabold text-white">
+              {topFireZone ? `${topFireZone.score}/100` : '—'}
+            </span>
+            <span className="font-mono text-[10px] text-slate-400 truncate">
+              {fireZones.length > 0
+                ? `${highFireZonesCount} zona(s) alto riesgo`
+                : 'Evaluando...'}
+            </span>
+          </div>
+          <p className="mt-0.5 text-[10px] text-slate-400 truncate">
+            {topFireZone ? `Foco: ${topFireZone.shortName}` : 'Sierra · Paraguaná · Morrocoy'}
+          </p>
+        </button>
+
+        {/* KPI 3: Oleaje Costero */}
         <button
           type="button"
           onClick={() => setActiveTab('oleaje')}
@@ -622,6 +745,66 @@ export const FalconTelemetryPanel: React.FC<FalconTelemetryPanelProps> = ({
                 })}
               </div>
             )}
+          </div>
+        ) : activeTab === 'incendios' ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+            {fireZones.map((zone) => {
+              const levelClass =
+                zone.level === 'EXTREMO'
+                  ? 'bg-red-950/90 border-red-500/70 text-red-200'
+                  : zone.level === 'ALTO'
+                    ? 'bg-orange-950/90 border-orange-500/70 text-orange-200'
+                    : zone.level === 'MODERADO'
+                      ? 'bg-amber-950/90 border-amber-500/60 text-amber-200'
+                      : 'bg-emerald-950/80 border-emerald-500/40 text-emerald-300';
+              return (
+                <div
+                  key={zone.id}
+                  className="rounded-lg bg-[#0B1411] border border-slate-800/90 p-2.5 flex flex-col justify-between gap-2"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-mono text-[10px] font-bold text-orange-300 truncate">
+                        {zone.eje}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded border font-mono text-[9px] font-extrabold ${levelClass}`}
+                      >
+                        {zone.level}
+                      </span>
+                    </div>
+                    <p className="text-xs font-bold text-white mt-0.5 truncate" title={zone.name}>
+                      {zone.shortName}
+                    </p>
+                    <p className="text-[10px] text-slate-400 truncate">{zone.municipio}</p>
+                    <div className="mt-1.5 flex items-baseline gap-2">
+                      <span className="font-mono text-lg font-extrabold text-white">
+                        {zone.score}
+                        <span className="text-[10px] text-slate-400 font-normal">/100</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-slate-300">
+                        {zone.temperatureC}°C · HR {zone.humidityPct}%
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center gap-2 font-mono text-[10px] text-slate-400">
+                      <span>Ráf. {zone.windGustsKmh} km/h</span>
+                      <span>· VPD {zone.vpdKpa}</span>
+                    </div>
+                    <p className="text-[10px] text-slate-400 mt-1 line-clamp-2 leading-snug">
+                      {zone.biome}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onFocusMap(zone.lat, zone.lng, 11)}
+                    className="w-full inline-flex items-center justify-center gap-1 px-2 py-1 rounded bg-[#1B110A] hover:bg-orange-950/70 border border-orange-700/60 text-[10px] font-mono text-orange-200 cursor-pointer"
+                  >
+                    <MapPin className="w-3 h-3" />
+                    Ubicar zona
+                  </button>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">

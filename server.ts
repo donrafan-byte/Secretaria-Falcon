@@ -63,6 +63,7 @@ async function handleMapTileRequest(
   zRaw: string,
   xRaw: string,
   yRaw: string,
+  tsRaw: string,
   res: Response
 ): Promise<void> {
   const providerParam = providerRaw.trim();
@@ -71,13 +72,13 @@ async function handleMapTileRequest(
     return;
   }
 
-  const coords = parseAndValidateTileCoords(providerParam, zRaw, xRaw, yRaw);
+  const coords = parseAndValidateTileCoords(providerParam, zRaw, xRaw, yRaw, tsRaw);
   if (!coords.ok) {
     res.status(400).json({ error: coords.error });
     return;
   }
 
-  const tile = await fetchProxiedMapTile(providerParam, coords.z, coords.x, coords.y);
+  const tile = await fetchProxiedMapTile(providerParam, coords.z, coords.x, coords.y, coords.ts);
   res.setHeader('Content-Type', tile.contentType);
   res.setHeader('Cache-Control', tile.cacheControl);
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -90,6 +91,7 @@ app.get('/api/map-tiles', async (req: Request, res: Response) => {
     String(req.query.z ?? ''),
     String(req.query.x ?? ''),
     String(req.query.y ?? ''),
+    String(req.query.ts ?? ''),
     res
   );
 });
@@ -100,6 +102,7 @@ app.get('/api/map-tiles/:provider/:z/:x/:y', async (req: Request, res: Response)
     String(req.params.z ?? ''),
     String(req.params.x ?? ''),
     String(req.params.y ?? ''),
+    String(req.query.ts ?? ''),
     res
   );
 });

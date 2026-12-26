@@ -1,3 +1,5 @@
+export type FireRiskLevel = 'BAJO' | 'MODERADO' | 'ALTO' | 'EXTREMO';
+
 export interface WeatherAxisStation {
   id: string;
   eje: string;
@@ -11,13 +13,80 @@ export interface WeatherAxisStation {
   precipitationMm: number;
   windSpeedKmh: number;
   windGustsKmh: number;
+  windDirectionDeg: number;
+  windCompass: string;
+  cloudCoverPct: number;
   weatherCode: number;
   weatherLabel: string;
   tempMaxC: number | null;
   tempMinC: number | null;
   rainProbMaxPct: number | null;
+  fireRiskScore: number;
+  fireRiskLevel: FireRiskLevel;
   status: 'NORMAL' | 'PRECAUCION' | 'ALERTA';
   alertReason?: string;
+}
+
+export interface WeatherGridNode {
+  id: string;
+  label: string;
+  municipio: string;
+  eje: string;
+  lat: number;
+  lng: number;
+  precipitationMm: number;
+  rainProbPct: number;
+  cloudCoverPct: number;
+  windSpeedKmh: number;
+  windGustsKmh: number;
+  windDirectionDeg: number;
+  temperatureC: number;
+  humidityPct: number;
+  vpdKpa: number;
+  fireRiskScore: number;
+  fireRiskLevel: FireRiskLevel;
+}
+
+export interface WeatherForecastFrame {
+  offsetHours: number;
+  timestampIso: string;
+  label: string;
+  shortLabel: string;
+  maxRainMm: number;
+  maxRainProbPct: number;
+  maxWindKmh: number;
+  maxGustsKmh: number;
+  avgCloudCoverPct: number;
+  maxFireRiskScore: number;
+  nodes: WeatherGridNode[];
+}
+
+export interface SatelliteRadarFrame {
+  ts: string;
+  timeSec: number;
+  label: string;
+  type: 'satellite_ir' | 'radar';
+}
+
+export interface FireRiskZone {
+  id: string;
+  name: string;
+  shortName: string;
+  municipio: string;
+  eje: string;
+  biome: string;
+  lat: number;
+  lng: number;
+  radiusKm: number;
+  score: number;
+  level: FireRiskLevel;
+  temperatureC: number;
+  humidityPct: number;
+  windGustsKmh: number;
+  vpdKpa: number;
+  rain24hMm: number;
+  advisory: string;
+  hourlyScores: number[];
 }
 
 export interface MarineCoastStation {
@@ -80,6 +149,10 @@ export interface StrategicFacilityStatus {
 
 export interface FalconTelemetryPayload {
   weather: WeatherAxisStation[];
+  weatherTimeline: WeatherForecastFrame[];
+  satelliteFrames: SatelliteRadarFrame[];
+  radarFrames: SatelliteRadarFrame[];
+  fireRiskZones: FireRiskZone[];
   marine: MarineCoastStation[];
   earthquakes: SeismicEventItem[];
   seismicSummary: {
@@ -101,13 +174,206 @@ const WEATHER_STATIONS: ReadonlyArray<{
   municipio: string;
   lat: number;
   lng: number;
+  isPrimaryAxis: boolean;
 }> = [
-  { id: 'central', eje: 'Eje Central', city: 'Santa Ana de Coro', municipio: 'Miranda', lat: 11.4045, lng: -69.6734 },
-  { id: 'peninsula', eje: 'Eje Península', city: 'Punto Fijo · CRP', municipio: 'Carirubana', lat: 11.6919, lng: -70.1995 },
-  { id: 'oriental', eje: 'Eje Oriental', city: 'Tucacas · Morrocoy', municipio: 'Silva', lat: 10.7908, lng: -68.3256 },
-  { id: 'occidental', eje: 'Eje Occidental', city: 'Dabajuro', municipio: 'Dabajuro', lat: 11.0233, lng: -70.6789 },
-  { id: 'sierra', eje: 'Eje La Sierra', city: 'Churuguara', municipio: 'Federación', lat: 10.8167, lng: -69.5381 },
+  { id: 'central', eje: 'Eje Central', city: 'Santa Ana de Coro', municipio: 'Miranda', lat: 11.4045, lng: -69.6734, isPrimaryAxis: true },
+  { id: 'peninsula', eje: 'Eje Península', city: 'Punto Fijo · CRP', municipio: 'Carirubana', lat: 11.6919, lng: -70.1995, isPrimaryAxis: true },
+  { id: 'oriental', eje: 'Eje Oriental', city: 'Tucacas · Morrocoy', municipio: 'Silva', lat: 10.7908, lng: -68.3256, isPrimaryAxis: true },
+  { id: 'occidental', eje: 'Eje Occidental', city: 'Dabajuro', municipio: 'Dabajuro', lat: 11.0233, lng: -70.6789, isPrimaryAxis: true },
+  { id: 'sierra', eje: 'Eje La Sierra', city: 'Churuguara', municipio: 'Federación', lat: 10.8167, lng: -69.5381, isPrimaryAxis: true },
+  // Spatial coverage nodes for smooth Falcón precipitation, wind & wildfire interpolation
+  { id: 'adicora', eje: 'Eje Península', city: 'Adícora · Pueblo Nuevo', municipio: 'Falcón', lat: 11.9436, lng: -69.8056, isPrimaryAxis: false },
+  { id: 'mauroa', eje: 'Eje Occidental', city: 'Mene de Mauroa', municipio: 'Mauroa', lat: 10.7289, lng: -71.0319, isPrimaryAxis: false },
+  { id: 'san_luis', eje: 'Eje La Sierra', city: 'San Luis · Cabure', municipio: 'Bolívar', lat: 11.1167, lng: -69.6983, isPrimaryAxis: false },
+  { id: 'cumarebo', eje: 'Eje Central', city: 'Puerto Cumarebo', municipio: 'Zamora', lat: 11.4889, lng: -69.3514, isPrimaryAxis: false },
+  { id: 'piritu', eje: 'Eje Oriental', city: 'Píritu · Tocópero', municipio: 'Píritu', lat: 11.3711, lng: -69.1322, isPrimaryAxis: false },
+  { id: 'mirimire', eje: 'Eje Oriental', city: 'Mirimire · Jacura', municipio: 'San Francisco', lat: 11.1583, lng: -68.7269, isPrimaryAxis: false },
+  { id: 'chichiriviche', eje: 'Eje Oriental', city: 'Chichiriviche · Cuare', municipio: 'Monseñor Iturriza', lat: 10.9317, lng: -68.2739, isPrimaryAxis: false },
+  { id: 'pedregal', eje: 'Eje Occidental', city: 'Pedregal · Urumaco', municipio: 'Democracia', lat: 11.0189, lng: -70.1194, isPrimaryAxis: false },
+  { id: 'yaracal', eje: 'Eje Oriental', city: 'Yaracal · San Juan de los Cayos', municipio: 'Cacique Manaure', lat: 10.9736, lng: -68.5892, isPrimaryAxis: false },
 ];
+
+const FIRE_RISK_ZONE_SPECS: ReadonlyArray<{
+  id: string;
+  name: string;
+  shortName: string;
+  municipio: string;
+  eje: string;
+  biome: string;
+  lat: number;
+  lng: number;
+  radiusKm: number;
+  stationId: string;
+  fuelBonus: number;
+}> = [
+  {
+    id: 'sierra_san_luis',
+    name: 'Parque Nacional Sierra de San Luis',
+    shortName: 'Sierra de San Luis',
+    municipio: 'Bolívar / Petit / Miranda',
+    eje: 'Eje La Sierra',
+    biome: 'Bosque montano y sabanas de piedemonte',
+    lat: 11.155,
+    lng: -69.695,
+    radiusKm: 18,
+    stationId: 'san_luis',
+    fuelBonus: 8,
+  },
+  {
+    id: 'paraguana_arida',
+    name: 'Península de Paraguaná · Corredor Xerófilo y CRP',
+    shortName: 'Paraguaná / CRP',
+    municipio: 'Carirubana / Los Taques',
+    eje: 'Eje Península',
+    biome: 'Matorral espinoso seco y zona perimetral industrial',
+    lat: 11.735,
+    lng: -70.125,
+    radiusKm: 19,
+    stationId: 'peninsula',
+    fuelBonus: 12,
+  },
+  {
+    id: 'cerro_santa_ana',
+    name: 'Monumento Natural Cerro Santa Ana',
+    shortName: 'Cerro Santa Ana',
+    municipio: 'Falcón / Carirubana',
+    eje: 'Eje Península',
+    biome: 'Vegetación xerófila y bosque seco premontano',
+    lat: 11.815,
+    lng: -69.948,
+    radiusKm: 13,
+    stationId: 'adicora',
+    fuelBonus: 10,
+  },
+  {
+    id: 'medanos_coro',
+    name: 'Corredor Xerófilo de Coro · La Vela',
+    shortName: 'Coro / El Isiro',
+    municipio: 'Miranda / Colina',
+    eje: 'Eje Central',
+    biome: 'Cardonal-espinal y vegetación seca periurbana',
+    lat: 11.385,
+    lng: -69.64,
+    radiusKm: 16,
+    stationId: 'central',
+    fuelBonus: 11,
+  },
+  {
+    id: 'morrocoy_cuare',
+    name: 'Parque Nacional Morrocoy y Refugio de Cuare',
+    shortName: 'Morrocoy / Cuare',
+    municipio: 'Silva / Monseñor Iturriza',
+    eje: 'Eje Oriental',
+    biome: 'Bosque seco costero, sabana y borde de manglar',
+    lat: 10.875,
+    lng: -68.315,
+    radiusKm: 16,
+    stationId: 'chichiriviche',
+    fuelBonus: 7,
+  },
+  {
+    id: 'churuguara_sur',
+    name: 'Sierra de Churuguara y Piedemonte Sur',
+    shortName: 'Sierra Churuguara',
+    municipio: 'Federación / Unión',
+    eje: 'Eje La Sierra',
+    biome: 'Bosque tropófilo y zonas agrícolas de quema',
+    lat: 10.815,
+    lng: -69.51,
+    radiusKm: 20,
+    stationId: 'sierra',
+    fuelBonus: 8,
+  },
+  {
+    id: 'llanuras_occidente',
+    name: 'Llanuras Semiáridas de Dabajuro y Mauroa',
+    shortName: 'Eje Occidental Seco',
+    municipio: 'Dabajuro / Buchivacoa / Mauroa',
+    eje: 'Eje Occidental',
+    biome: 'Sabana seca, pastizales y matorral semiárido',
+    lat: 10.94,
+    lng: -70.79,
+    radiusKm: 24,
+    stationId: 'occidental',
+    fuelBonus: 12,
+  },
+  {
+    id: 'pedregal_urumaco',
+    name: 'Serranía de Pedregal y Urumaco',
+    shortName: 'Pedregal / Urumaco',
+    municipio: 'Democracia / Urumaco',
+    eje: 'Eje Occidental',
+    biome: 'Matorral árido y colinas secas con alta insolación',
+    lat: 11.05,
+    lng: -70.16,
+    radiusKm: 18,
+    stationId: 'pedregal',
+    fuelBonus: 11,
+  },
+  {
+    id: 'cuenca_tocuyo',
+    name: 'Cuenca del Río Tocuyo · Yaracal y Mirimire',
+    shortName: 'Cuenca Río Tocuyo',
+    municipio: 'Acosta / Jacura / Cacique Manaure',
+    eje: 'Eje Oriental',
+    biome: 'Bosque seco tropical y corredores agropecuarios',
+    lat: 11.06,
+    lng: -68.67,
+    radiusKm: 19,
+    stationId: 'mirimire',
+    fuelBonus: 8,
+  },
+  {
+    id: 'cumarebo_piritu',
+    name: 'Colinas Costeras Cumarebo · Píritu',
+    shortName: 'Cumarebo / Píritu',
+    municipio: 'Zamora / Píritu / Tocópero',
+    eje: 'Eje Central',
+    biome: 'Matorral costero y bosque deciduo',
+    lat: 11.425,
+    lng: -69.255,
+    radiusKm: 15,
+    stationId: 'cumarebo',
+    fuelBonus: 9,
+  },
+];
+
+function computeFireRiskScore(params: {
+  temperatureC: number;
+  humidityPct: number;
+  windGustsKmh: number;
+  vpdKpa: number;
+  rain24hMm: number;
+  fuelBonus?: number;
+}): { score: number; level: FireRiskLevel } {
+  const tempPts = Math.max(0, Math.min(25, ((params.temperatureC - 22) / 18) * 25));
+  const dryPts = Math.max(0, Math.min(30, ((88 - params.humidityPct) / 58) * 30));
+  const windPts = Math.max(0, Math.min(20, ((params.windGustsKmh - 8) / 47) * 20));
+  const vpdPts = Math.max(0, Math.min(15, (params.vpdKpa / 3.2) * 15));
+  const fuelPts = Math.max(0, Math.min(12, params.fuelBonus ?? 8));
+  // Active or accumulated rain significantly dampens vegetation ignition risk
+  const rainDamping = Math.min(38, params.rain24hMm * 4.5);
+
+  const score = Math.round(
+    Math.max(5, Math.min(100, tempPts + dryPts + windPts + vpdPts + fuelPts - rainDamping))
+  );
+  const level: FireRiskLevel =
+    score >= 75 ? 'EXTREMO' : score >= 55 ? 'ALTO' : score >= 35 ? 'MODERADO' : 'BAJO';
+  return { score, level };
+}
+
+function buildFireAdvisory(level: FireRiskLevel, tempC: number, humidityPct: number, gustsKmh: number): string {
+  if (level === 'EXTREMO') {
+    return `Riesgo extremo de propagación rápida (${tempC}°C · HR ${humidityPct}% · ráfagas ${gustsKmh} km/h). Activar alerta preventiva Bomberos/INPARQUES y prohibir quemas.`;
+  }
+  if (level === 'ALTO') {
+    return `Alta susceptibilidad por calor, baja humedad (${humidityPct}%) y viento (${gustsKmh} km/h). Mantener vigilancia forestal y patrullaje perimetral.`;
+  }
+  if (level === 'MODERADO') {
+    return `Susceptibilidad moderada en vegetación seca. Recomendar monitoreo en horas de mayor insolación (11:00–16:00).`;
+  }
+  return `Condición controlada por humedad ambiental (${humidityPct}%) o presencia de lluvias recientes.`;
+}
 
 const MARINE_STATIONS: ReadonlyArray<{
   id: string;
@@ -332,25 +598,94 @@ function parseInfraRss(xml: string, fallbackSource: string, stripDash: boolean):
   return out;
 }
 
-async function fetchWeatherStations(): Promise<WeatherAxisStation[]> {
+interface WeatherBundleResult {
+  weather: WeatherAxisStation[];
+  weatherTimeline: WeatherForecastFrame[];
+  fireRiskZones: FireRiskZone[];
+}
+
+function formatCaracasHourLabel(isoLocal: string, offsetHours: number): { label: string; shortLabel: string } {
+  const timePart = isoLocal.includes('T') ? isoLocal.slice(11, 16) : '';
+  if (offsetHours === 0) {
+    return {
+      label: timePart ? `Ahora (${timePart} HLV)` : 'Ahora',
+      shortLabel: 'Ahora',
+    };
+  }
+  return {
+    label: timePart ? `+${offsetHours}h (${timePart} HLV)` : `+${offsetHours}h`,
+    shortLabel: `+${offsetHours}h`,
+  };
+}
+
+async function fetchWeatherBundle(): Promise<WeatherBundleResult> {
   const lats = WEATHER_STATIONS.map((s) => s.lat).join(',');
   const lngs = WEATHER_STATIONS.map((s) => s.lng).join(',');
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lngs}` +
-    `&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,wind_gusts_10m` +
-    `&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max` +
-    `&forecast_days=1&timezone=America%2FCaracas`;
+    `&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,cloud_cover,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,vapour_pressure_deficit` +
+    `&hourly=temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m,vapour_pressure_deficit` +
+    `&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum` +
+    `&forecast_days=2&timezone=America%2FCaracas`;
 
-  const raw = await fetchJsonWithTimeout(url, 6500);
+  const raw = await fetchJsonWithTimeout(url, 8000);
   const arr = Array.isArray(raw) ? raw : [raw];
 
-  return WEATHER_STATIONS.map((st, idx) => {
+  const primaryStations: WeatherAxisStation[] = [];
+  const stationEntryById = new Map<
+    string,
+    {
+      current: Record<string, number>;
+      currentTime: string;
+      hourly: Record<string, unknown[]>;
+      daily: Record<string, number[]>;
+      startHourIdx: number;
+      rain24hMm: number;
+    }
+  >();
+
+  WEATHER_STATIONS.forEach((st, idx) => {
     const entry = (arr[idx] ?? {}) as {
-      current?: Record<string, number>;
+      current?: Record<string, unknown>;
+      hourly?: Record<string, unknown[]>;
       daily?: Record<string, number[]>;
     };
-    const cur = entry.current ?? {};
+    const rawCur = entry.current ?? {};
+    const cur: Record<string, number> = {};
+    for (const [k, v] of Object.entries(rawCur)) {
+      if (typeof v === 'number' && Number.isFinite(v)) cur[k] = v;
+    }
+    const currentTime = typeof rawCur.time === 'string' ? rawCur.time : '';
+    const hourly = entry.hourly ?? {};
     const daily = entry.daily ?? {};
+    const hourlyTimes = Array.isArray(hourly.time) ? (hourly.time as string[]) : [];
+
+    // Locate the hourly slot closest to current Caracas hour
+    const curHourPrefix = currentTime ? currentTime.slice(0, 13) : '';
+    let startHourIdx = curHourPrefix
+      ? hourlyTimes.findIndex((t) => typeof t === 'string' && t.startsWith(curHourPrefix))
+      : 0;
+    if (startHourIdx < 0) startHourIdx = 0;
+
+    const hourlyPrecip = Array.isArray(hourly.precipitation) ? (hourly.precipitation as number[]) : [];
+    let rain24hMm = 0;
+    for (let h = Math.max(0, startHourIdx - 6); h < Math.min(hourlyPrecip.length, startHourIdx + 18); h++) {
+      const p = hourlyPrecip[h];
+      if (typeof p === 'number' && Number.isFinite(p)) rain24hMm += p;
+    }
+    rain24hMm = Number(rain24hMm.toFixed(1));
+
+    stationEntryById.set(st.id, {
+      current: cur,
+      currentTime,
+      hourly,
+      daily,
+      startHourIdx,
+      rain24hMm,
+    });
+
+    if (!st.isPrimaryAxis) return;
+
     const temp = Number.isFinite(cur.temperature_2m) ? Number(cur.temperature_2m.toFixed(1)) : 29.0;
     const apparent = Number.isFinite(cur.apparent_temperature)
       ? Number(cur.apparent_temperature.toFixed(1))
@@ -361,6 +696,11 @@ async function fetchWeatherStations(): Promise<WeatherAxisStation[]> {
     const precip = Number.isFinite(cur.precipitation) ? Number(cur.precipitation.toFixed(1)) : 0;
     const wind = Number.isFinite(cur.wind_speed_10m) ? Number(cur.wind_speed_10m.toFixed(1)) : 0;
     const gusts = Number.isFinite(cur.wind_gusts_10m) ? Number(cur.wind_gusts_10m.toFixed(1)) : wind;
+    const windDir = Number.isFinite(cur.wind_direction_10m) ? Math.round(cur.wind_direction_10m) : 75;
+    const cloudCover = Number.isFinite(cur.cloud_cover) ? Math.round(cur.cloud_cover) : 25;
+    const vpd = Number.isFinite(cur.vapour_pressure_deficit)
+      ? Number(cur.vapour_pressure_deficit.toFixed(2))
+      : 1.4;
     const code = Number.isFinite(cur.weather_code) ? cur.weather_code : 1;
     const tempMax = Number.isFinite(daily.temperature_2m_max?.[0])
       ? Number(daily.temperature_2m_max[0].toFixed(1))
@@ -371,6 +711,15 @@ async function fetchWeatherStations(): Promise<WeatherAxisStation[]> {
     const rainProb = Number.isFinite(daily.precipitation_probability_max?.[0])
       ? Math.round(daily.precipitation_probability_max[0])
       : null;
+
+    const fire = computeFireRiskScore({
+      temperatureC: temp,
+      humidityPct: humidity,
+      windGustsKmh: gusts,
+      vpdKpa: vpd,
+      rain24hMm,
+      fuelBonus: st.id === 'peninsula' || st.id === 'occidental' ? 11 : 8,
+    });
 
     let status: 'NORMAL' | 'PRECAUCION' | 'ALERTA' = 'NORMAL';
     let alertReason: string | undefined;
@@ -397,7 +746,7 @@ async function fetchWeatherStations(): Promise<WeatherAxisStation[]> {
               : `Probabilidad de lluvia ${rainProb}%`;
     }
 
-    return {
+    primaryStations.push({
       id: st.id,
       eje: st.eje,
       city: st.city,
@@ -410,15 +759,258 @@ async function fetchWeatherStations(): Promise<WeatherAxisStation[]> {
       precipitationMm: precip,
       windSpeedKmh: wind,
       windGustsKmh: gusts,
+      windDirectionDeg: windDir,
+      windCompass: degToCompass(windDir),
+      cloudCoverPct: cloudCover,
       weatherCode: code,
       weatherLabel: decodeWmoCodeEs(code),
       tempMaxC: tempMax,
       tempMinC: tempMin,
       rainProbMaxPct: rainProb,
+      fireRiskScore: fire.score,
+      fireRiskLevel: fire.level,
       status,
       alertReason,
+    });
+  });
+
+  // Build 9 forecast timeline frames (Ahora through +24h every 3 hours) across all 14 Falcón grid nodes
+  const OFFSETS = [0, 3, 6, 9, 12, 15, 18, 21, 24];
+  const weatherTimeline: WeatherForecastFrame[] = OFFSETS.map((offsetHours) => {
+    let frameIso = '';
+    const nodes: WeatherGridNode[] = WEATHER_STATIONS.map((st) => {
+      const info = stationEntryById.get(st.id);
+      const hourly = info?.hourly ?? {};
+      const times = Array.isArray(hourly.time) ? (hourly.time as string[]) : [];
+      const slotIdx = Math.min(
+        Math.max(0, (info?.startHourIdx ?? 0) + offsetHours),
+        Math.max(0, times.length - 1)
+      );
+      if (!frameIso && typeof times[slotIdx] === 'string') {
+        frameIso = times[slotIdx];
+      }
+
+      const pickNum = (arrKey: string, fallback: number): number => {
+        const list = hourly[arrKey];
+        const v = Array.isArray(list) ? list[slotIdx] : undefined;
+        return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+      };
+
+      const cur = info?.current ?? {};
+      const useCur = offsetHours === 0;
+      const precipitationMm = Number(
+        (useCur && Number.isFinite(cur.precipitation)
+          ? cur.precipitation
+          : pickNum('precipitation', 0)
+        ).toFixed(2)
+      );
+      const rainProbPct = Math.round(pickNum('precipitation_probability', precipitationMm > 0.2 ? 65 : 15));
+      const cloudCoverPct = Math.round(
+        useCur && Number.isFinite(cur.cloud_cover) ? cur.cloud_cover : pickNum('cloud_cover', 30)
+      );
+      const windSpeedKmh = Number(
+        (useCur && Number.isFinite(cur.wind_speed_10m)
+          ? cur.wind_speed_10m
+          : pickNum('wind_speed_10m', 18)
+        ).toFixed(1)
+      );
+      const windGustsKmh = Number(
+        (useCur && Number.isFinite(cur.wind_gusts_10m)
+          ? cur.wind_gusts_10m
+          : pickNum('wind_gusts_10m', windSpeedKmh + 8)
+        ).toFixed(1)
+      );
+      const windDirectionDeg = Math.round(
+        useCur && Number.isFinite(cur.wind_direction_10m)
+          ? cur.wind_direction_10m
+          : pickNum('wind_direction_10m', 72)
+      );
+      const temperatureC = Number(
+        (useCur && Number.isFinite(cur.temperature_2m)
+          ? cur.temperature_2m
+          : pickNum('temperature_2m', 29)
+        ).toFixed(1)
+      );
+      const humidityPct = Math.round(
+        useCur && Number.isFinite(cur.relative_humidity_2m)
+          ? cur.relative_humidity_2m
+          : pickNum('relative_humidity_2m', 64)
+      );
+      const vpdKpa = Number(
+        (useCur && Number.isFinite(cur.vapour_pressure_deficit)
+          ? cur.vapour_pressure_deficit
+          : pickNum('vapour_pressure_deficit', 1.4)
+        ).toFixed(2)
+      );
+
+      const fire = computeFireRiskScore({
+        temperatureC,
+        humidityPct,
+        windGustsKmh,
+        vpdKpa,
+        rain24hMm: Math.max(precipitationMm * 2, (info?.rain24hMm ?? 0) * (offsetHours === 0 ? 1 : 0.65)),
+        fuelBonus: st.eje === 'Eje Península' || st.eje === 'Eje Occidental' ? 11 : 8,
+      });
+
+      return {
+        id: st.id,
+        label: st.city,
+        municipio: st.municipio,
+        eje: st.eje,
+        lat: st.lat,
+        lng: st.lng,
+        precipitationMm,
+        rainProbPct,
+        cloudCoverPct,
+        windSpeedKmh,
+        windGustsKmh,
+        windDirectionDeg,
+        temperatureC,
+        humidityPct,
+        vpdKpa,
+        fireRiskScore: fire.score,
+        fireRiskLevel: fire.level,
+      };
+    });
+
+    const { label, shortLabel } = formatCaracasHourLabel(frameIso, offsetHours);
+    const maxRainMm = nodes.length > 0 ? Math.max(...nodes.map((n) => n.precipitationMm)) : 0;
+    const maxRainProbPct = nodes.length > 0 ? Math.max(...nodes.map((n) => n.rainProbPct)) : 0;
+    const maxWindKmh = nodes.length > 0 ? Math.max(...nodes.map((n) => n.windSpeedKmh)) : 0;
+    const maxGustsKmh = nodes.length > 0 ? Math.max(...nodes.map((n) => n.windGustsKmh)) : 0;
+    const avgCloudCoverPct =
+      nodes.length > 0
+        ? Math.round(nodes.reduce((sum, n) => sum + n.cloudCoverPct, 0) / nodes.length)
+        : 0;
+    const maxFireRiskScore = nodes.length > 0 ? Math.max(...nodes.map((n) => n.fireRiskScore)) : 0;
+
+    return {
+      offsetHours,
+      timestampIso: frameIso || new Date(Date.now() + offsetHours * 3600_000).toISOString(),
+      label,
+      shortLabel,
+      maxRainMm: Number(maxRainMm.toFixed(1)),
+      maxRainProbPct,
+      maxWindKmh: Number(maxWindKmh.toFixed(1)),
+      maxGustsKmh: Number(maxGustsKmh.toFixed(1)),
+      avgCloudCoverPct,
+      maxFireRiskScore,
+      nodes,
     };
   });
+
+  // Compute live & forecast wildfire susceptibility for 10 ecological/operational zones in Falcón
+  const fireRiskZones: FireRiskZone[] = FIRE_RISK_ZONE_SPECS.map((spec) => {
+    const info = stationEntryById.get(spec.stationId) ?? stationEntryById.get('central');
+    const curNode =
+      weatherTimeline[0]?.nodes.find((n) => n.id === spec.stationId) ?? weatherTimeline[0]?.nodes[0];
+
+    const temperatureC = curNode?.temperatureC ?? 30;
+    const humidityPct = curNode?.humidityPct ?? 60;
+    const windGustsKmh = curNode?.windGustsKmh ?? 24;
+    const vpdKpa = curNode?.vpdKpa ?? 1.5;
+    const rain24hMm = info?.rain24hMm ?? 0;
+
+    const currentFire = computeFireRiskScore({
+      temperatureC,
+      humidityPct,
+      windGustsKmh,
+      vpdKpa,
+      rain24hMm,
+      fuelBonus: spec.fuelBonus,
+    });
+
+    const hourlyScores = weatherTimeline.map((frame, fIdx) => {
+      const node = frame.nodes.find((n) => n.id === spec.stationId) ?? frame.nodes[0];
+      if (!node) return currentFire.score;
+      return computeFireRiskScore({
+        temperatureC: node.temperatureC,
+        humidityPct: node.humidityPct,
+        windGustsKmh: node.windGustsKmh,
+        vpdKpa: node.vpdKpa,
+        rain24hMm: fIdx === 0 ? rain24hMm : Math.max(node.precipitationMm * 2.5, rain24hMm * 0.5),
+        fuelBonus: spec.fuelBonus,
+      }).score;
+    });
+
+    return {
+      id: spec.id,
+      name: spec.name,
+      shortName: spec.shortName,
+      municipio: spec.municipio,
+      eje: spec.eje,
+      biome: spec.biome,
+      lat: spec.lat,
+      lng: spec.lng,
+      radiusKm: spec.radiusKm,
+      score: currentFire.score,
+      level: currentFire.level,
+      temperatureC,
+      humidityPct,
+      windGustsKmh,
+      vpdKpa,
+      rain24hMm,
+      advisory: buildFireAdvisory(currentFire.level, temperatureC, humidityPct, windGustsKmh),
+      hourlyScores,
+    };
+  }).sort((a, b) => b.score - a.score);
+
+  return {
+    weather: primaryStations,
+    weatherTimeline,
+    fireRiskZones,
+  };
+}
+
+async function fetchRainViewerFrames(): Promise<{
+  satelliteFrames: SatelliteRadarFrame[];
+  radarFrames: SatelliteRadarFrame[];
+}> {
+  const raw = (await fetchJsonWithTimeout(
+    'https://api.rainviewer.com/public/weather-maps.json',
+    4500
+  )) as {
+    satellite?: { infrared?: Array<{ time?: number }> };
+    radar?: { past?: Array<{ time?: number }>; nowcast?: Array<{ time?: number }> };
+  };
+
+  const formatTimeEs = (sec: number): string => {
+    try {
+      return new Date(sec * 1000).toLocaleTimeString('es-VE', {
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'America/Caracas',
+      });
+    } catch {
+      return new Date(sec * 1000).toISOString().slice(11, 16);
+    }
+  };
+
+  const irRaw = Array.isArray(raw?.satellite?.infrared) ? raw.satellite!.infrared! : [];
+  const satelliteFrames: SatelliteRadarFrame[] = irRaw
+    .map((f) => (typeof f?.time === 'number' && Number.isFinite(f.time) ? Math.floor(f.time) : 0))
+    .filter((t) => /^\d{10}$/.test(String(t)))
+    .slice(-6)
+    .map((timeSec) => ({
+      ts: String(timeSec),
+      timeSec,
+      label: `Satélite IR · ${formatTimeEs(timeSec)} HLV`,
+      type: 'satellite_ir' as const,
+    }));
+
+  const radarPast = Array.isArray(raw?.radar?.past) ? raw.radar!.past! : [];
+  const radarNowcast = Array.isArray(raw?.radar?.nowcast) ? raw.radar!.nowcast! : [];
+  const radarFrames: SatelliteRadarFrame[] = [...radarPast.slice(-4), ...radarNowcast.slice(0, 2)]
+    .map((f) => (typeof f?.time === 'number' && Number.isFinite(f.time) ? Math.floor(f.time) : 0))
+    .filter((t) => /^\d{10}$/.test(String(t)))
+    .map((timeSec) => ({
+      ts: String(timeSec),
+      timeSec,
+      label: `Radar · ${formatTimeEs(timeSec)} HLV`,
+      type: 'radar' as const,
+    }));
+
+  return { satelliteFrames, radarFrames };
 }
 
 async function fetchMarineStations(): Promise<MarineCoastStation[]> {
@@ -593,17 +1185,34 @@ export async function getFalconTelemetryPayload(
   }
 
   try {
-    const [weatherRes, marineRes, quakesRes, infraRes] = await Promise.allSettled([
-      fetchWeatherStations(),
+    const [weatherRes, marineRes, quakesRes, infraRes, rainViewerRes] = await Promise.allSettled([
+      fetchWeatherBundle(),
       fetchMarineStations(),
       fetchEarthquakes(),
       fetchStrategicInfraReports(),
+      fetchRainViewerFrames(),
     ]);
 
     const weather =
       weatherRes.status === 'fulfilled'
-        ? weatherRes.value
+        ? weatherRes.value.weather
         : (telemetryCache?.payload.weather ?? []);
+    const weatherTimeline =
+      weatherRes.status === 'fulfilled'
+        ? weatherRes.value.weatherTimeline
+        : (telemetryCache?.payload.weatherTimeline ?? []);
+    const fireRiskZones =
+      weatherRes.status === 'fulfilled'
+        ? weatherRes.value.fireRiskZones
+        : (telemetryCache?.payload.fireRiskZones ?? []);
+    const satelliteFrames =
+      rainViewerRes.status === 'fulfilled'
+        ? rainViewerRes.value.satelliteFrames
+        : (telemetryCache?.payload.satelliteFrames ?? []);
+    const radarFrames =
+      rainViewerRes.status === 'fulfilled'
+        ? rainViewerRes.value.radarFrames
+        : (telemetryCache?.payload.radarFrames ?? []);
     const marine =
       marineRes.status === 'fulfilled'
         ? marineRes.value
@@ -702,6 +1311,10 @@ export async function getFalconTelemetryPayload(
 
     const payload: FalconTelemetryPayload = {
       weather,
+      weatherTimeline,
+      satelliteFrames,
+      radarFrames,
+      fireRiskZones,
       marine,
       earthquakes,
       seismicSummary: {

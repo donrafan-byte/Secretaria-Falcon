@@ -5,6 +5,8 @@ const ALLOWED_PROVIDERS = new Set([
   'sat_labels',
   'terrain',
   'dem',
+  'rainviewer_ir',
+  'rainviewer_radar',
 ] as const);
 
 export type MapTileProvider =
@@ -13,7 +15,9 @@ export type MapTileProvider =
   | 'satellite'
   | 'sat_labels'
   | 'terrain'
-  | 'dem';
+  | 'dem'
+  | 'rainviewer_ir'
+  | 'rainviewer_radar';
 
 interface CachedTile {
   buffer: Buffer;
@@ -22,8 +26,9 @@ interface CachedTile {
 }
 
 const TILE_CACHE = new Map<string, CachedTile>();
-const MAX_CACHE_ENTRIES = 600;
+const MAX_CACHE_ENTRIES = 750;
 const CACHE_TTL_MS = 1000 * 60 * 30; // 30 minutes
+const WEATHER_CACHE_TTL_MS = 1000 * 60 * 10; // 10 minutes for live weather satellite/radar tiles
 const MAX_TILE_BYTES = 2 * 1024 * 1024; // 2 MB safety cap
 const UPSTREAM_TIMEOUT_MS = 7000;
 
@@ -47,8 +52,11 @@ export function parseAndValidateTileCoords(
   provider: MapTileProvider,
   zRaw: string,
   xRaw: string,
-  yRaw: string
-): { ok: true; z: number; x: number; y: number } | { ok: false; error: string } {
+  yRaw: string,
+  tsRaw = ''
+):
+  | { ok: true; z: number; x: number; y: number; ts?: string }
+  | { ok: false; error: string } {
   if (!/^\d+$/.test(zRaw) || !/^\d+$/.test(xRaw) || !/^\d+$/.test(yRaw)) {
     return { ok: false, error: 'Coordenadas de mosaico inválidas' };
   }
@@ -56,7 +64,14 @@ export function parseAndValidateTileCoords(
   const x = Number.parseInt(xRaw, 10);
   const y = Number.parseInt(yRaw, 10);
 
-  const maxZoom = provider === 'dem' ? 14 : 17;
+  const maxZoom =
+    provider === 'rainviewer_ir'
+      ? 7
+      : provider === 'rainviewer_radar'
+        ? 12
+        : provider === 'dem'
+          ? 14
+          : 17;
   if (z < 0 || z > maxZoom) {
     return { ok: false, error: 'Nivel de zoom fuera de rango' };
   }
@@ -64,6 +79,21 @@ export function parseAndValidateTileCoords(
   if (x < 0 || x >= maxIndex || y < 0 || y >= maxIndex) {
     return { ok: false, error: 'Índices X/Y fuera de rango' };
   }
+
+  if (provider === 'rainviewer_ir' || provider === 'rainviewer_radar') {
+    const cleanedTs = tsRaw.trim();
+    if (!/^\d{10}$/.test(cleanedTs)) {
+      return { ok: false, error: 'Marca de tiempo satelital inválida' };
+    }
+    const tsSec = Number.parseInt(cleanedTs, 10);
+    const nowSec = Math.floor(Date.now() / 1000);
+    // Only allow timestamps within 48h window around current time
+    if (Math.abs(nowSec - tsSec) > 48 * 3600) {
+      return { ok: false, error: 'Marca de tiempo satelital fuera de ventana operativa' };
+    }
+    return { ok: true, z, x, y, ts: cleanedTs };
+  }
+
   return { ok: true, z, x, y };
 }
 
@@ -71,7 +101,8 @@ function getUpstreamCandidateUrls(
   provider: MapTileProvider,
   z: number,
   x: number,
-  y: number
+  y: number,
+  ts?: string
 ): string[] {
   const topoSub = ['a', 'b', 'c'][(x + y) % 3];
 
@@ -104,6 +135,16 @@ function getUpstreamCandidateUrls(
       return [
         `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`,
       ];
+    case 'rainviewer_ir':
+      if (!ts) return [];
+      return [
+        `https://tilecache.rainviewer.com/v2/satellite/${ts}/256/${z}/${x}/${y}/0/0_0.png`,
+      ];
+    case 'rainviewer_radar':
+      if (!ts) return [];
+      return [
+        `https://tilecache.rainviewer.com/v2/radar/${ts}/256/${z}/${x}/${y}/2/1_1.png`,
+      ];
   }
 }
 
@@ -119,9 +160,13 @@ export async function fetchProxiedMapTile(
   provider: MapTileProvider,
   z: number,
   x: number,
-  y: number
+  y: number,
+  ts?: string
 ): Promise<{ status: number; buffer: Buffer; contentType: string; cacheControl: string }> {
-  const cacheKey = `v2/${provider}/${z}/${x}/${y}`;
+  const isWeatherLayer = provider === 'rainviewer_ir' || provider === 'rainviewer_radar';
+  const cacheKey = isWeatherLayer
+    ? `v2/${provider}/${ts}/${z}/${x}/${y}`
+    : `v2/${provider}/${z}/${x}/${y}`;
   const now = Date.now();
   const cached = TILE_CACHE.get(cacheKey);
   if (cached && cached.expiresAt > now) {
@@ -129,11 +174,11 @@ export async function fetchProxiedMapTile(
       status: 200,
       buffer: cached.buffer,
       contentType: cached.contentType,
-      cacheControl: 'public, max-age=86400',
+      cacheControl: isWeatherLayer ? 'public, max-age=600' : 'public, max-age=86400',
     };
   }
 
-  const candidates = getUpstreamCandidateUrls(provider, z, x, y);
+  const candidates = getUpstreamCandidateUrls(provider, z, x, y, ts);
 
   for (const url of candidates) {
     try {
@@ -167,14 +212,14 @@ export async function fetchProxiedMapTile(
       setCachedTile(cacheKey, {
         buffer,
         contentType,
-        expiresAt: now + CACHE_TTL_MS,
+        expiresAt: now + (isWeatherLayer ? WEATHER_CACHE_TTL_MS : CACHE_TTL_MS),
       });
 
       return {
         status: 200,
         buffer,
         contentType,
-        cacheControl: 'public, max-age=86400',
+        cacheControl: isWeatherLayer ? 'public, max-age=600' : 'public, max-age=86400',
       };
     } catch {
       // Try next upstream fallback candidate

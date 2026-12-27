@@ -1,6 +1,7 @@
 const ALLOWED_PROVIDERS = new Set([
   'dark',
   'dark_labels',
+  'osm_standard',
   'satellite',
   'sat_labels',
   'terrain',
@@ -12,6 +13,7 @@ const ALLOWED_PROVIDERS = new Set([
 export type MapTileProvider =
   | 'dark'
   | 'dark_labels'
+  | 'osm_standard'
   | 'satellite'
   | 'sat_labels'
   | 'terrain'
@@ -117,6 +119,11 @@ function getUpstreamCandidateUrls(
       // Esri World Dark Gray Reference labels overlay (transparent PNG)
       return [
         `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/${z}/${y}/${x}`,
+      ];
+    case 'osm_standard':
+      return [
+        `https://tile.openstreetmap.org/${z}/${x}/${y}.png`,
+        `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`,
       ];
     case 'satellite':
       return [

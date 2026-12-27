@@ -733,7 +733,7 @@ service cloud.firestore {
         && data.entidad in [
           'sesion', 'perfil', 'commission', 'incident', 'patrolPoint',
           'gangZone', 'friendlyForce', 'zoneUnit', 'fleetVehicle', 'wantedRecord', 'verificationLog',
-          'shiftHandover', 'ovsWeeklyReport', 'cuadrantePaz', 'pacCheckpoint', 'planCandado', 'osintAlert', 'preventionActivity', 'acceso', 'codigo_secreto'
+          'shiftHandover', 'ovsWeeklyReport', 'cuadrantePaz', 'pacCheckpoint', 'planCandado', 'osintAlert', 'preventionActivity', 'aeromarCapture', 'acceso', 'codigo_secreto'
         ]
         && data.entidadId is string && data.entidadId.size() <= 128
         && data.resumen is string && data.resumen.size() >= 2 && data.resumen.size() <= 300
@@ -1003,6 +1003,40 @@ service cloud.firestore {
         && data.observacion is string && data.observacion.size() <= 600
         && isValidGeoCoords(data.lat, data.lng)
         && data.fechaActividad is string && data.fechaActividad.size() == 10 && data.fechaActividad.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.registradoPor is string && data.registradoPor.size() >= 2 && data.registradoPor.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAeroMarCapture(data) {
+      return data.keys().hasAll([
+          'ownerId', 'trackId', 'domain', 'callsign', 'identifier', 'modelName',
+          'geofenceId', 'geofenceName', 'severity', 'lat', 'lng', 'headingDeg',
+          'speedKts', 'altitudeFt', 'source', 'observacion', 'registradoPor',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'userId', 'userEmail', 'organismo', 'trackId', 'domain',
+          'callsign', 'identifier', 'modelName', 'geofenceId', 'geofenceName',
+          'severity', 'lat', 'lng', 'headingDeg', 'speedKts', 'altitudeFt',
+          'source', 'observacion', 'registradoPor', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.trackId is string && data.trackId.size() >= 2 && data.trackId.size() <= 80
+        && data.domain in ['aereo', 'maritimo']
+        && data.callsign is string && data.callsign.size() >= 1 && data.callsign.size() <= 48
+        && data.identifier is string && data.identifier.size() >= 1 && data.identifier.size() <= 48
+        && data.modelName is string && data.modelName.size() >= 2 && data.modelName.size() <= 120
+        && data.geofenceId is string && data.geofenceId.size() >= 2 && data.geofenceId.size() <= 64
+        && data.geofenceName is string && data.geofenceName.size() >= 2 && data.geofenceName.size() <= 160
+        && data.severity in ['informativa', 'atencion', 'alerta']
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.headingDeg is number && data.headingDeg >= 0 && data.headingDeg <= 360
+        && data.speedKts is number && data.speedKts >= 0 && data.speedKts <= 2000
+        && data.altitudeFt is number && data.altitudeFt >= 0 && data.altitudeFt <= 80000
+        && data.source in ['simulado', 'opensky_live']
+        && data.observacion is string && data.observacion.size() <= 600
         && data.registradoPor is string && data.registradoPor.size() >= 2 && data.registradoPor.size() <= 120
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -1644,6 +1678,28 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isAdmin();
       allow delete: if isVerified() && isValidId(activityId) && isAdmin();
+    }
+
+    // AeroMar Monitor Tactical Radar Captures (Read: Authorized Officers | Create/Update/Delete: Admin ONLY)
+    match /aeromarCaptures/{captureId} {
+      allow get: if isVerified() && isValidId(captureId) && isAuthorizedOfficer();
+      allow list: if isVerified() && isAuthorizedOfficer();
+      allow create: if isVerified()
+        && isValidId(captureId)
+        && isValidAeroMarCapture(incoming())
+        && incoming().ownerId == request.auth.uid
+        && hasValidAuditMetadata(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerified()
+        && isValidId(captureId)
+        && isValidAeroMarCapture(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if isVerified() && isValidId(captureId) && isAdmin();
     }
   }
 }

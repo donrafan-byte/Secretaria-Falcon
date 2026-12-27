@@ -324,10 +324,13 @@ import {
   PreventionActivityFormModal,
   type PreventionActivityFormData,
 } from './components/PreventionActivityFormModal';
+import { AeroMarMonitorView } from './components/AeroMarMonitorView';
+import type { AeroMarCaptureRecord } from './data/aeromarData';
 
 type AppTab =
   | 'mapa'
   | 'monitor'
+  | 'radar_aereo_maritimo'
   | 'comando'
   | 'estadisticas'
   | 'prevencion'
@@ -410,12 +413,18 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [idleSignedOutNotice, setIdleSignedOutNotice] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<AppTab>('mapa');
+  const [activeTab, setActiveTab] = useState<AppTab>(() => {
+    if (typeof window !== 'undefined' && window.location.pathname === '/radar-aereo-maritimo') {
+      return 'radar_aereo_maritimo';
+    }
+    return 'mapa';
+  });
   const [mobileMapPane, setMobileMapPane] = useState<MobileMapPane>('mapa');
   const [commissions, setCommissions] = useState<Commission[]>([]);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [patrolPoints, setPatrolPoints] = useState<PatrolPoint[]>([]);
   const [preventionActivities, setPreventionActivities] = useState<PreventionActivity[]>([]);
+  const [aeromarCaptures, setAeromarCaptures] = useState<AeroMarCaptureRecord[]>([]);
   const [liveLocations, setLiveLocations] = useState<LiveLocation[]>([]);
   const [gangZones, setGangZones] = useState<GangZone[]>([]);
   const [friendlyForces, setFriendlyForces] = useState<FriendlyForce[]>([]);
@@ -518,6 +527,32 @@ export default function App() {
     }, 120);
     return () => window.clearTimeout(timer);
   }, [isFullscreen, isExpandedFallback]);
+
+  // Synchronize dedicated route /radar-aereo-maritimo with activeTab cleanly
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const currentPath = window.location.pathname;
+      if (activeTab === 'radar_aereo_maritimo' && currentPath !== '/radar-aereo-maritimo') {
+        window.history.replaceState(null, '', '/radar-aereo-maritimo');
+      } else if (activeTab !== 'radar_aereo_maritimo' && currentPath === '/radar-aereo-maritimo') {
+        window.history.replaceState(null, '', '/');
+      }
+    } catch {
+      // Ignore history restrictions inside sandboxed iframes
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      if (window.location.pathname === '/radar-aereo-maritimo') {
+        setActiveTab('radar_aereo_maritimo');
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   useEffect(() => {
     if (!isExpandedFallback) return;
@@ -2377,6 +2412,17 @@ export default function App() {
       (err) => console.error('Snapshot auditLogs error:', err)
     );
 
+    const unsubAeroMarCaptures = onSnapshot(
+      query(collection(db, 'aeromarCaptures'), orderBy('createdAt', 'desc'), limit(60)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<AeroMarCaptureRecord, 'id'>) }))
+          .sort((a, b) => toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt));
+        setAeromarCaptures(list);
+      },
+      (err) => console.error('Snapshot aeromarCaptures error:', err)
+    );
+
     const unsubAccessCodes = adminUser
       ? onSnapshot(
           query(collection(db, 'accessCodes'), limit(200)),
@@ -2404,6 +2450,7 @@ export default function App() {
       unsubCuadrantes();
       unsubPatrols();
       unsubPrevention();
+      unsubAeroMarCaptures();
       unsubLiveUsers();
       unsubWanted();
       unsubVerifications();
@@ -6244,6 +6291,86 @@ export default function App() {
     }
   };
 
+  const handleSaveAeroMarCapture = async (payload: {
+    trackId: string;
+    domain: 'aereo' | 'maritimo';
+    callsign: string;
+    identifier: string;
+    modelName: string;
+    geofenceId: string;
+    geofenceName: string;
+    severity: 'informativa' | 'atencion' | 'alerta';
+    lat: number;
+    lng: number;
+    headingDeg: number;
+    speedKts: number;
+    altitudeFt: number;
+    source: 'simulado' | 'opensky_live';
+    observacion: string;
+  }) => {
+    if (!user || !isCommandAdmin) {
+      showNotice('Solo el Mando Superior / Administrador puede registrar capturas en AeroMar Monitor.');
+      return;
+    }
+    const id = makeSafeId('aeromar');
+    try {
+      await setDoc(doc(db, 'aeromarCaptures', id), {
+        ownerId: user.uid,
+        userId: user.uid,
+        userEmail: (user.email || '').slice(0, 150),
+        organismo: activeUserOrganismo,
+        trackId: payload.trackId.slice(0, 80),
+        domain: payload.domain,
+        callsign: payload.callsign.slice(0, 48),
+        identifier: payload.identifier.slice(0, 48),
+        modelName: payload.modelName.slice(0, 120),
+        geofenceId: payload.geofenceId.slice(0, 64),
+        geofenceName: payload.geofenceName.slice(0, 160),
+        severity: payload.severity,
+        lat: Number(payload.lat.toFixed(5)),
+        lng: Number(payload.lng.toFixed(5)),
+        headingDeg: Math.max(0, Math.min(360, Math.round(payload.headingDeg))),
+        speedKts: Math.max(0, Math.min(2000, Math.round(payload.speedKts))),
+        altitudeFt: Math.max(0, Math.min(80000, Math.round(payload.altitudeFt))),
+        source: payload.source,
+        observacion: payload.observacion.trim().slice(0, 600),
+        registradoPor: myOfficerDisplayLabel.slice(0, 120),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void writeAuditLog({
+        accion: 'crear',
+        entidad: 'aeromarCapture',
+        entidadId: id,
+        resumen: `Registró captura AeroMar ${payload.callsign} (${payload.domain}) en ${payload.geofenceName}.`,
+        severidad: payload.severity === 'alerta' ? 'sensible' : 'normal',
+      });
+      showNotice(`Captura táctica AeroMar guardada (${payload.callsign}).`);
+    } catch (err) {
+      showNotice(logFirestoreError(err, OperationType.CREATE, `aeromarCaptures/${id}`));
+    }
+  };
+
+  const handleDeleteAeroMarCapture = async (captureId: string) => {
+    if (!user || !isCommandAdmin) {
+      showNotice('Solo el Administrador puede eliminar capturas tácticas AeroMar.');
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, 'aeromarCaptures', captureId));
+      void writeAuditLog({
+        accion: 'eliminar',
+        entidad: 'aeromarCapture',
+        entidadId: captureId,
+        resumen: `Eliminó captura táctica AeroMar (${captureId}).`,
+        severidad: 'sensible',
+      });
+      showNotice('Captura AeroMar eliminada.');
+    } catch (err) {
+      showNotice(logFirestoreError(err, OperationType.DELETE, `aeromarCaptures/${captureId}`));
+    }
+  };
+
   const handleDeleteOsintAlert = async (alert: OsintAlert) => {
     if (!user || !canDeleteRecords) return;
     if (alert.id.startsWith('seed_osint_')) {
@@ -7035,6 +7162,12 @@ export default function App() {
             icon: Radar,
             badge: unverifiedOsintCount,
           },
+          {
+            id: 'radar_aereo_maritimo',
+            label: 'AeroMar Monitor',
+            icon: Anchor,
+            badge: 0,
+          },
           ...(canViewOperationalOverview ? [
             { id: 'comando', label: 'Comando C2', icon: BarChart3, badge: 0 },
             { id: 'estadisticas', label: 'Estadísticas BI', icon: TrendingUp, badge: 0 },
@@ -7088,6 +7221,7 @@ export default function App() {
             { id: 'prevencion', label: 'Prevención', icon: ShieldCheck },
             { id: 'vial', label: 'Vial', icon: TrafficCone },
             { id: 'monitor', label: 'Clima/OSINT', icon: Radar },
+            { id: 'radar_aereo_maritimo', label: 'AeroMar', icon: Anchor },
             { id: 'unidades', label: 'OSC & GEDO', icon: Building2 },
             { id: 'comisiones', label: 'Comisiones', icon: Radio },
             { id: 'verificacion', label: 'SIIPOL', icon: UserCheck },
@@ -8789,6 +8923,21 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'radar_aereo_maritimo' && (
+              <div className="p-3 sm:p-5 max-w-[1680px] mx-auto">
+                <AeroMarMonitorView
+                  isCommandAdmin={isCommandAdmin}
+                  officerLabel={myOfficerDisplayLabel}
+                  captures={aeromarCaptures}
+                  onSaveCapture={isCommandAdmin ? handleSaveAeroMarCapture : undefined}
+                  onDeleteCapture={isCommandAdmin ? handleDeleteAeroMarCapture : undefined}
+                  onLocateOnMainMap={(lat, lng, zoom) => {
+                    focusOnCoords(lat, lng, zoom ?? 10);
+                  }}
+                />
+              </div>
+            )}
+
             {activeTab === 'comando' && canViewOperationalOverview && (
               <CommandDashboardView
                 commissions={commissions}
@@ -9396,6 +9545,13 @@ export default function App() {
                         subtitle: 'Telemetría Open-Meteo, prensa en vivo y alertas OSINT',
                         Icon: Radar,
                         accent: 'text-cyan-300 bg-cyan-500/12 border-cyan-500/30',
+                      },
+                      {
+                        id: 'radar_aereo_maritimo' as const,
+                        title: 'AeroMar Monitor',
+                        subtitle: 'Radar aéreo ADS-B OpenSky y tráfico marítimo Golfo/Lago',
+                        Icon: Anchor,
+                        accent: 'text-sky-300 bg-sky-500/12 border-sky-500/30',
                       },
                       {
                         id: 'unidades' as const,

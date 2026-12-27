@@ -14,6 +14,7 @@ import {
   isAllowedTileProvider,
   parseAndValidateTileCoords,
 } from './lib/mapTileProxyCore.ts';
+import { fetchOpenSkyProxyData } from './api/opensky.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -105,6 +106,14 @@ app.get('/api/map-tiles/:provider/:z/:x/:y', async (req: Request, res: Response)
     String(req.query.ts ?? ''),
     res
   );
+});
+
+app.get('/api/opensky', async (_req: Request, res: Response) => {
+  const result = await fetchOpenSkyProxyData();
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.status(result.status).json(result.body);
 });
 
 app.post(

@@ -1855,6 +1855,7 @@ export type AuditEntity =
   | 'planCandado'
   | 'osintAlert'
   | 'preventionActivity'
+  | 'aeromarCapture'
   | 'acceso'
   | 'codigo_secreto';
 
@@ -1963,6 +1964,7 @@ export const AUDIT_ENTITY_LABELS: Record<AuditEntity, string> = {
   planCandado: 'Plan Candado Digital',
   osintAlert: 'Alerta OSINT / Medios',
   preventionActivity: 'Actividad de Prevención',
+  aeromarCapture: 'Captura Radar AeroMar',
   acceso: 'Control de Acceso',
   codigo_secreto: 'Código Secreto',
 };

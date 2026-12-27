@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/radar-aereo-maritimo",
+      "destination": "/index.html"
+    }
+  ]
+}

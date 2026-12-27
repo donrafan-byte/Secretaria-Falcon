@@ -669,6 +669,7 @@
             "planCandado",
             "osintAlert",
             "preventionActivity",
+            "aeromarCapture",
             "acceso",
             "codigo_secreto"
           ]
@@ -1068,6 +1069,53 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AeroMarCapture": {
+      "title": "AeroMarCapture",
+      "description": "Tactical aerial or maritime radar track capture recorded by Command Administration inside AeroMar Monitor (FIR Maiquetía, Lake Maracaibo, Gulf of Venezuela, Caribbean).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackId": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "domain": { "type": "string", "enum": ["aereo", "maritimo"] },
+        "callsign": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "identifier": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "modelName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "geofenceId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "geofenceName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "severity": { "type": "string", "enum": ["informativa", "atencion", "alerta"] },
+        "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+        "lng": { "type": "number", "minimum": -180, "maximum": 180 },
+        "headingDeg": { "type": "number", "minimum": 0, "maximum": 360 },
+        "speedKts": { "type": "number", "minimum": 0, "maximum": 2000 },
+        "altitudeFt": { "type": "number", "minimum": 0, "maximum": 80000 },
+        "source": { "type": "string", "enum": ["simulado", "opensky_live"] },
+        "observacion": { "type": "string", "maxLength": 600 },
+        "registradoPor": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "trackId",
+        "domain",
+        "callsign",
+        "identifier",
+        "modelName",
+        "geofenceId",
+        "geofenceName",
+        "severity",
+        "lat",
+        "lng",
+        "headingDeg",
+        "speedKts",
+        "altitudeFt",
+        "source",
+        "observacion",
+        "registradoPor",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1158,6 +1206,10 @@
     "/preventionActivities/{activityId}": {
       "schema": { "$ref": "#/entities/PreventionActivity" },
       "description": "Crime prevention activities (deployments, patrols, community talks, prevention campaigns, road safety devices) registered by field operators and analyzed/managed by Command Administration."
+    },
+    "/aeromarCaptures/{captureId}": {
+      "schema": { "$ref": "#/entities/AeroMarCapture" },
+      "description": "Tactical aerial and maritime radar captures recorded exclusively by Command Administration in AeroMar Monitor; readable in read-only mode by authorized officers."
     }
   }
 }

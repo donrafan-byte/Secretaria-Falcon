@@ -31,8 +31,11 @@ import {
   INITIAL_SIMULATED_AIRCRAFT,
   INITIAL_SIMULATED_SHIPS,
   advanceSimulatedTrack,
+  extrapolateLiveTrack,
+  mergeLiveOpenSkyTracks,
   type AeroMarCaptureRecord,
   type AeroMarCategory,
+  type AeroMarDomain,
   type AeroMarTrack,
 } from '../data/aeromarData';
 import type { PhotoCacheEntry } from '../lib/aeromarMedia';
@@ -191,7 +194,12 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
   // Global non-intrusive error banner
   const [radarError, setRadarError] = useState<string | null>(null);
 
-  // Imperative Leaflet refs (hardened architecture)
+  // Live radar sweep clock
+  const [lastTickTimeStr, setLastTickTimeStr] = useState<string>(() =>
+    new Date().toLocaleTimeString('es-VE', { hour12: false })
+  );
+
+  // Imperative Leaflet refs (hardened architecture + persistent in-place marker registry)
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const baseLayersRef = useRef<Record<BaseLayerKey, L.Layer> | null>(null);
@@ -199,6 +207,20 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
   const shipsLayerRef = useRef<L.LayerGroup | null>(null);
   const trailLayerRef = useRef<L.LayerGroup | null>(null);
   const geofenceLayerRef = useRef<L.LayerGroup | null>(null);
+  const markersRegistryRef = useRef<
+    Map<
+      string,
+      {
+        marker: L.Marker;
+        domain: AeroMarDomain;
+        headingDeg: number;
+        selected: boolean;
+        callsign: string;
+        source: 'simulado' | 'opensky_live';
+      }
+    >
+  >(new Map());
+  const trailsRegistryRef = useRef<Map<string, L.Polyline>>(new Map());
 
   // Combined track list
   const allTracks = useMemo(() => {
@@ -282,7 +304,7 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
       const report = await fetchOpenSky();
       setOpenSkyReport(report);
       if (report.ok) {
-        setLiveTracks(report.tracks);
+        setLiveTracks((prev) => mergeLiveOpenSkyTracks(prev, report.tracks));
         if (report.syncedAtIso) {
           setLastSuccessfulSyncIso(report.syncedAtIso);
         }
@@ -295,29 +317,33 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
     }
   }, []);
 
-  // Initial OpenSky fetch + 45s auto-refresh while module is mounted
+  // Initial OpenSky fetch + 15s auto-refresh (matching OpenSky proxy cache TTL)
   useEffect(() => {
     void handleSyncOpenSky();
     const intervalId = window.setInterval(() => {
       void handleSyncOpenSky();
-    }, 45_000);
+    }, 15_000);
     return () => window.clearInterval(intervalId);
   }, [handleSyncOpenSky]);
 
-  // Local simulation tick loop (1x / 5x / 10x, pauseable)
+  // Continuous 500ms radar sweep: advances simulated routes (1x/5x/10x) AND dead-reckons live ADS-B aircraft
   useEffect(() => {
     if (paused) return;
     const timer = window.setInterval(() => {
       try {
         setSimTracks((prev) =>
-          prev.map((track) => advanceSimulatedTrack(track, 1, speedMultiplier))
+          prev.map((track) => advanceSimulatedTrack(track, 0.5, speedMultiplier))
         );
+        setLiveTracks((prev) =>
+          prev.length === 0 ? prev : prev.map((track) => extrapolateLiveTrack(track, 0.5))
+        );
+        setLastTickTimeStr(new Date().toLocaleTimeString('es-VE', { hour12: false }));
       } catch (err) {
         setRadarError(
-          `Advertencia en motor de simulación: ${err instanceof Error ? err.message : 'error interno'}`
+          `Advertencia en motor de actualización radar: ${err instanceof Error ? err.message : 'error interno'}`
         );
       }
-    }, 1000);
+    }, 500);
     return () => window.clearInterval(timer);
   }, [paused, speedMultiplier]);
 
@@ -443,6 +469,8 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
         trailLayerRef.current = null;
         shipsLayerRef.current = null;
         aircraftLayerRef.current = null;
+        markersRegistryRef.current.clear();
+        trailsRegistryRef.current.clear();
       };
     } catch (err) {
       setRadarError(
@@ -501,7 +529,7 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
     return () => window.clearTimeout(id);
   }, [expandedMap, safeInvalidateMapSize]);
 
-  // Synchronize aircraftLayer, shipsLayer (in shipsPane), and trailLayer with filtered tracks
+  // Synchronize aircraftLayer, shipsLayer (in shipsPane), and trailLayer smoothly IN-PLACE (zero flicker)
   useEffect(() => {
     try {
       const map = mapRef.current;
@@ -510,53 +538,117 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
       const trailLayer = trailLayerRef.current;
       if (!map || !aircraftLayer || !shipsLayer || !trailLayer) return;
 
-      aircraftLayer.clearLayers();
-      shipsLayer.clearLayers();
-      trailLayer.clearLayers();
+      const markersRegistry = markersRegistryRef.current;
+      const trailsRegistry = trailsRegistryRef.current;
+      const visibleIds = new Set<string>();
 
       for (const track of filteredTracks) {
         const isShip = track.domain === 'maritimo';
         if (isShip && !showShipsLayer) continue;
         if (!isShip && !showAircraftLayer) continue;
 
+        visibleIds.add(track.id);
         const isSelected = selectedTrack?.id === track.id;
         const accent = getTrackAccentColor(track);
 
-        // Render trail
+        // Smooth in-place trail update
+        const existingTrail = trailsRegistry.get(track.id);
         if (showTrailsLayer && track.trail.length >= 2) {
           const coords = track.trail.map((pt) => [pt.lat, pt.lng] as [number, number]);
-          L.polyline(coords, {
-            color: accent,
-            weight: isSelected ? 3 : 1.7,
-            opacity: isSelected ? 0.92 : 0.45,
-            dashArray: isShip ? '4 5' : undefined,
-          }).addTo(trailLayer);
+          if (existingTrail) {
+            existingTrail.setLatLngs(coords);
+            existingTrail.setStyle({
+              color: accent,
+              weight: isSelected ? 3 : 1.7,
+              opacity: isSelected ? 0.92 : 0.45,
+            });
+          } else {
+            const poly = L.polyline(coords, {
+              color: accent,
+              weight: isSelected ? 3 : 1.7,
+              opacity: isSelected ? 0.92 : 0.45,
+              dashArray: isShip ? '4 5' : undefined,
+            }).addTo(trailLayer);
+            trailsRegistry.set(track.id, poly);
+          }
+        } else if (existingTrail) {
+          trailLayer.removeLayer(existingTrail);
+          trailsRegistry.delete(track.id);
         }
 
-        // Render marker (ships explicitly in shipsPane zIndex: 650)
-        const marker = L.marker([track.lat, track.lng], {
-          icon: createTrackDivIcon(track, isSelected),
-          pane: isShip ? 'shipsPane' : 'markerPane',
-          zIndexOffset: isSelected ? 1000 : isShip ? 200 : 100,
-        });
-
-        marker.on('click', () => {
-          setSelectedTrackId(track.id);
-          setRightTab('ficha');
-        });
-
+        // Smooth in-place marker update (ships explicitly in shipsPane zIndex: 650)
         const tooltipText = isShip
           ? `${escapeHtml(track.callsign)} · ${track.speedKts} kts · Rumbo ${track.headingDeg}°`
           : `${escapeHtml(track.callsign)} · ${track.altitudeFt.toLocaleString('es-VE')} ft · ${track.speedKts} kts`;
-        marker.bindTooltip(tooltipText, {
-          direction: 'top',
-          offset: [0, -14],
-        });
 
-        if (isShip) {
-          marker.addTo(shipsLayer);
+        const existingEntry = markersRegistry.get(track.id);
+        if (existingEntry && existingEntry.domain === track.domain) {
+          existingEntry.marker.setLatLng([track.lat, track.lng]);
+          existingEntry.marker.setZIndexOffset(isSelected ? 1000 : isShip ? 200 : 100);
+          existingEntry.marker.setTooltipContent(tooltipText);
+
+          if (
+            Math.abs(existingEntry.headingDeg - track.headingDeg) >= 2 ||
+            existingEntry.selected !== isSelected ||
+            existingEntry.callsign !== track.callsign ||
+            existingEntry.source !== track.source
+          ) {
+            existingEntry.marker.setIcon(createTrackDivIcon(track, isSelected));
+            existingEntry.headingDeg = track.headingDeg;
+            existingEntry.selected = isSelected;
+            existingEntry.callsign = track.callsign;
+            existingEntry.source = track.source;
+          }
         } else {
-          marker.addTo(aircraftLayer);
+          if (existingEntry) {
+            aircraftLayer.removeLayer(existingEntry.marker);
+            shipsLayer.removeLayer(existingEntry.marker);
+          }
+          const marker = L.marker([track.lat, track.lng], {
+            icon: createTrackDivIcon(track, isSelected),
+            pane: isShip ? 'shipsPane' : 'markerPane',
+            zIndexOffset: isSelected ? 1000 : isShip ? 200 : 100,
+          });
+
+          marker.on('click', () => {
+            setSelectedTrackId(track.id);
+            setRightTab('ficha');
+          });
+
+          marker.bindTooltip(tooltipText, {
+            direction: 'top',
+            offset: [0, -14],
+          });
+
+          if (isShip) {
+            marker.addTo(shipsLayer);
+          } else {
+            marker.addTo(aircraftLayer);
+          }
+
+          markersRegistry.set(track.id, {
+            marker,
+            domain: track.domain,
+            headingDeg: track.headingDeg,
+            selected: isSelected,
+            callsign: track.callsign,
+            source: track.source,
+          });
+        }
+      }
+
+      // Remove markers & trails that are no longer visible under active filters
+      for (const [id, entry] of markersRegistry.entries()) {
+        if (!visibleIds.has(id)) {
+          aircraftLayer.removeLayer(entry.marker);
+          shipsLayer.removeLayer(entry.marker);
+          markersRegistry.delete(id);
+        }
+      }
+      for (const [id, poly] of trailsRegistry.entries()) {
+        if (!visibleIds.has(id)) {
+          trailLayer.removeLayer(poly);
+          trailsRegistry.delete(id);
         }
       }
     } catch (err) {
@@ -722,6 +814,14 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
                 </h2>
                 <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold uppercase tracking-wider">
                   Radar Aéreo &amp; Marítimo
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700/80 text-[10px] font-mono text-cyan-300">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      paused ? 'bg-amber-400' : 'bg-emerald-400 animate-pulse'
+                    }`}
+                  />
+                  {paused ? 'PAUSA' : `BARRIDO ${lastTickTimeStr}`}
                 </span>
                 {!isCommandAdmin && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-slate-300 text-[10px] font-semibold">

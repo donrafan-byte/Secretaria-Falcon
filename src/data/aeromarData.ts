@@ -52,11 +52,13 @@ export interface AeroMarTrack {
   lengthM?: number;
   tonnageOrMtow?: string;
   squawk?: string;
+  onGround?: boolean;
   statusLabel: string;
   trail: Waypoint[];
   waypoints?: Waypoint[];
   waypointIdx?: number;
   segmentProgress?: number;
+  direction?: 1 | -1;
   geofenceIds: string[];
   lastUpdatedMs: number;
 }
@@ -898,7 +900,8 @@ export function haversineNm(lat1: number, lng1: number, lat2: number, lng2: numb
 }
 
 /**
- * Advances a simulated track smoothly along its waypoints according to real knots & speed multiplier (1x/5x/10x).
+ * Advances a simulated track smoothly along its waypoints using ping-pong traversal
+ * (so water-only maritime routes reverse along the exact channel and never cross land).
  */
 export function advanceSimulatedTrack(
   track: AeroMarTrack,
@@ -910,26 +913,40 @@ export function advanceSimulatedTrack(
   }
 
   const wps = track.waypoints;
-  let wpIdx = track.waypointIdx ?? 0;
-  let progress = track.segmentProgress ?? 0;
+  let dir: 1 | -1 = track.direction ?? 1;
+  let wpIdx = Math.max(0, Math.min(wps.length - 1, track.waypointIdx ?? 0));
+  let progress = Math.max(0, Math.min(1, track.segmentProgress ?? 0));
 
-  // Exaggerate visual movement gently for maritime vessels at 1x so motion is perceptible, scaling linearly with 5x/10x
-  const visualBoost = track.domain === 'maritimo' ? 12 : 1.5;
-  const distanceStepNm = (track.speedKts / 3600) * dtSec * speedMultiplier * visualBoost;
+  // Ensure clear visual movement at 1x on zoom 7-8, scaling cleanly with 5x and 10x
+  const visualBoost = track.domain === 'maritimo' ? 30 : 6;
+  const distanceStepNm = (Math.max(8, track.speedKts) / 3600) * dtSec * speedMultiplier * visualBoost;
 
   let remainingNm = distanceStepNm;
   let guard = 0;
 
-  while (remainingNm > 0 && guard < 6) {
+  while (remainingNm > 0 && guard < 8) {
     guard++;
-    const fromWp = wps[wpIdx % wps.length];
-    const toWp = wps[(wpIdx + 1) % wps.length];
+    let nextIdx = wpIdx + dir;
+    if (nextIdx >= wps.length) {
+      dir = -1;
+      wpIdx = wps.length - 1;
+      nextIdx = wpIdx - 1;
+      progress = 0;
+    } else if (nextIdx < 0) {
+      dir = 1;
+      wpIdx = 0;
+      nextIdx = 1;
+      progress = 0;
+    }
+
+    const fromWp = wps[wpIdx];
+    const toWp = wps[nextIdx];
     const segDistNm = Math.max(0.2, haversineNm(fromWp.lat, fromWp.lng, toWp.lat, toWp.lng));
     const leftInSegNm = segDistNm * (1 - progress);
 
     if (remainingNm >= leftInSegNm) {
       remainingNm -= leftInSegNm;
-      wpIdx = (wpIdx + 1) % wps.length;
+      wpIdx = nextIdx;
       progress = 0;
     } else {
       progress += remainingNm / segDistNm;
@@ -937,8 +954,21 @@ export function advanceSimulatedTrack(
     }
   }
 
-  const fromWp = wps[wpIdx % wps.length];
-  const toWp = wps[(wpIdx + 1) % wps.length];
+  let targetIdx = wpIdx + dir;
+  if (targetIdx >= wps.length) {
+    dir = -1;
+    wpIdx = wps.length - 1;
+    targetIdx = wpIdx - 1;
+    progress = 0;
+  } else if (targetIdx < 0) {
+    dir = 1;
+    wpIdx = 0;
+    targetIdx = 1;
+    progress = 0;
+  }
+
+  const fromWp = wps[wpIdx];
+  const toWp = wps[targetIdx];
   const nextLat = Number((fromWp.lat + (toWp.lat - fromWp.lat) * progress).toFixed(5));
   const nextLng = Number((fromWp.lng + (toWp.lng - fromWp.lng) * progress).toFixed(5));
   const nextHeading = computeBearingDeg(fromWp.lat, fromWp.lng, toWp.lat, toWp.lng);
@@ -946,9 +976,9 @@ export function advanceSimulatedTrack(
   const prevTrail = track.trail;
   const lastTrail = prevTrail[prevTrail.length - 1];
   const movedEnough =
-    !lastTrail || Math.abs(lastTrail.lat - nextLat) + Math.abs(lastTrail.lng - nextLng) > 0.008;
+    !lastTrail || Math.abs(lastTrail.lat - nextLat) + Math.abs(lastTrail.lng - nextLng) > 0.012;
   const nextTrail = movedEnough
-    ? [...prevTrail.slice(-24), { lat: nextLat, lng: nextLng }]
+    ? [...prevTrail.slice(-26), { lat: nextLat, lng: nextLng }]
     : prevTrail;
 
   const geofenceIds = detectGeofencesForPoint(nextLat, nextLng, track.domain);
@@ -960,8 +990,74 @@ export function advanceSimulatedTrack(
     headingDeg: nextHeading,
     waypointIdx: wpIdx,
     segmentProgress: progress,
+    direction: dir,
     trail: nextTrail,
     geofenceIds,
     lastUpdatedMs: Date.now(),
   };
+}
+
+/**
+ * Real-time geodesic dead-reckoning for live OpenSky ADS-B aircraft between 15s API polls
+ * so airborne aircraft glide continuously along their real heading and speed instead of freezing.
+ */
+export function extrapolateLiveTrack(track: AeroMarTrack, dtSec: number): AeroMarTrack {
+  if (track.source !== 'opensky_live' || track.onGround || track.speedKts < 20) {
+    return track;
+  }
+
+  // Real physical displacement in nautical miles (1 deg lat ≈ 60 NM)
+  const distNm = (track.speedKts / 3600) * dtSec;
+  const hdgRad = (track.headingDeg * Math.PI) / 180;
+  const latRad = (track.lat * Math.PI) / 180;
+
+  const dLat = (distNm * Math.cos(hdgRad)) / 60;
+  const cosLat = Math.max(0.2, Math.cos(latRad));
+  const dLng = (distNm * Math.sin(hdgRad)) / (60 * cosLat);
+
+  const nextLat = Number(Math.max(-85, Math.min(85, track.lat + dLat)).toFixed(5));
+  const nextLng = Number(Math.max(-180, Math.min(180, track.lng + dLng)).toFixed(5));
+
+  const prevTrail = track.trail;
+  const lastTrail = prevTrail[prevTrail.length - 1];
+  const movedEnough =
+    !lastTrail || Math.abs(lastTrail.lat - nextLat) + Math.abs(lastTrail.lng - nextLng) > 0.015;
+  const nextTrail = movedEnough
+    ? [...prevTrail.slice(-29), { lat: nextLat, lng: nextLng }]
+    : prevTrail;
+
+  return {
+    ...track,
+    lat: nextLat,
+    lng: nextLng,
+    trail: nextTrail,
+    geofenceIds: detectGeofencesForPoint(nextLat, nextLng, track.domain),
+    lastUpdatedMs: Date.now(),
+  };
+}
+
+/**
+ * Merges freshly polled OpenSky ADS-B tracks with existing live tracks so flight trails
+ * accumulate smoothly across refreshes instead of resetting on each poll.
+ */
+export function mergeLiveOpenSkyTracks(
+  prevTracks: AeroMarTrack[],
+  incomingTracks: AeroMarTrack[]
+): AeroMarTrack[] {
+  const prevById = new Map(prevTracks.map((t) => [t.id, t]));
+  return incomingTracks.map((next) => {
+    const prev = prevById.get(next.id);
+    if (!prev) return next;
+    const prevTrail = prev.trail;
+    const last = prevTrail[prevTrail.length - 1];
+    const moved =
+      !last || Math.abs(last.lat - next.lat) + Math.abs(last.lng - next.lng) > 0.004;
+    const mergedTrail = moved
+      ? [...prevTrail.slice(-29), { lat: next.lat, lng: next.lng }]
+      : prevTrail;
+    return {
+      ...next,
+      trail: mergedTrail,
+    };
+  });
 }

@@ -262,7 +262,11 @@ export default async function handler(req, res) {
   const result = await fetchOpenSkyProxyData();
   res.statusCode = result.status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
+  if (result.status === 200 && result.body?.ok && !result.body?.stale) {
+    res.setHeader('Cache-Control', 'public, s-maxage=15, max-age=0, must-revalidate');
+  } else {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+  }
   res.setHeader('X-Content-Type-Options', 'nosniff');
 
   if (req.method === 'HEAD') {

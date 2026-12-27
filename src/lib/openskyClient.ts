@@ -110,6 +110,7 @@ function mapVectorToTrack(v: OpenSkyAircraftVector): AeroMarTrack {
     altitudeFt: v.altitudeFt,
     verticalRateFpm: Math.round(v.verticalRateMs * 196.85),
     squawk: v.squawk || '—',
+    onGround: v.onGround,
     statusLabel: v.onGround ? 'En Tierra (ADS-B)' : `En Vuelo · FL${Math.round(v.altitudeFt / 100)}`,
     trail: [{ lat: v.lat, lng: v.lng }],
     geofenceIds,
@@ -170,12 +171,13 @@ function parseRawOpenSkyStates(rawStates: unknown): OpenSkyAircraftVector[] {
 export async function fetchOpenSky(): Promise<OpenSkySyncReport> {
   let proxyAttemptDetail = 'No ejecutado';
 
-  // Attempt 1: Same-origin proxy (/api/opensky)
+  // Attempt 1: Same-origin proxy (/api/opensky) with cache bypass
   const proxyCtrl = new AbortController();
   const proxyTimer = window.setTimeout(() => proxyCtrl.abort(), 9000);
   try {
-    const resp = await fetch('/api/opensky', {
+    const resp = await fetch(`/api/opensky?_t=${Date.now()}`, {
       method: 'GET',
+      cache: 'no-store',
       headers: { Accept: 'application/json' },
       signal: proxyCtrl.signal,
     });
@@ -222,6 +224,7 @@ export async function fetchOpenSky(): Promise<OpenSkySyncReport> {
   try {
     const directResp = await fetch(OPENSKY_DIRECT_URL, {
       method: 'GET',
+      cache: 'no-store',
       headers: { Accept: 'application/json' },
       signal: directCtrl.signal,
     });

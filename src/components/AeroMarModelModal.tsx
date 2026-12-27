@@ -282,7 +282,12 @@ export const AeroMarLightboxModal: React.FC<AeroMarLightboxModalProps> = ({
           <div className="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800">
             <div className="text-[10px] text-slate-400 uppercase">Capacidad / Fuente</div>
             <div className="font-medium text-slate-200 mt-0.5">
-              {track.tonnageOrMtow || (track.source === 'opensky_live' ? 'OpenSky ADS-B' : 'Simulación')}
+              {track.tonnageOrMtow ||
+                (track.source === 'ais_live'
+                  ? 'AIS Real (OpenWaters)'
+                  : track.source === 'opensky_live'
+                    ? 'ADS-B en Vivo'
+                    : 'Simulación Táctica')}
             </div>
           </div>
         </div>
@@ -325,7 +330,9 @@ interface AeroMarOpenSkyModalProps {
   open: boolean;
   syncing: boolean;
   report: OpenSkySyncReport | null;
+  aisReport: import('../lib/aisClient').AisSyncReport | null;
   lastSuccessfulSyncIso: string | null;
+  lastSuccessfulAisSyncIso: string | null;
   onSyncNow: () => void;
   onClose: () => void;
 }
@@ -334,7 +341,9 @@ export const AeroMarOpenSkyModal: React.FC<AeroMarOpenSkyModalProps> = ({
   open,
   syncing,
   report,
+  aisReport,
   lastSuccessfulSyncIso,
+  lastSuccessfulAisSyncIso,
   onSyncNow,
   onClose,
 }) => {
@@ -365,27 +374,29 @@ export const AeroMarOpenSkyModal: React.FC<AeroMarOpenSkyModalProps> = ({
     }
   };
 
+  const breakdownEntries = Object.entries(report?.providerBreakdown ?? {});
+
   return (
     <div
       className="fixed inset-0 z-[1400] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="Diagnóstico y estado de conexión OpenSky Network"
+      aria-label="Diagnóstico de enlaces ADS-B y AIS en tiempo real"
     >
       <div
-        className="w-full max-w-xl rounded-2xl border border-slate-700 bg-[#08121c] shadow-2xl overflow-hidden"
+        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700 bg-[#08121c] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800 bg-[#0b1824]">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800 bg-[#0b1824] sticky top-0 z-10">
           <div className="flex items-center gap-2.5">
             <Radio className="w-5 h-5 text-emerald-400" />
             <div>
               <h3 className="text-sm font-bold text-white">
-                Estado de Enlace OpenSky Network (ADS-B)
+                Enlaces en Tiempo Real: Aéreo (ADS-B) &amp; Marítimo (AIS)
               </h3>
               <p className="text-[11px] text-slate-400">
-                Proxy Vercel `/api/opensky` (caché 15s · timeout 8s) + respaldo local
+                Proxy Vercel `/api/opensky` (multi-red 15s) y `/api/ais` (OpenWaters 30s)
               </p>
             </div>
           </div>
@@ -393,104 +404,150 @@ export const AeroMarOpenSkyModal: React.FC<AeroMarOpenSkyModalProps> = ({
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
-            aria-label="Cerrar modal OpenSky"
+            aria-label="Cerrar modal diagnóstico"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="p-5 space-y-4 text-xs">
-          {/* Status badge */}
-          <div
-            className={`p-3.5 rounded-xl border flex items-start gap-3 ${
-              report?.ok
-                ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
-                : 'bg-amber-950/35 border-amber-500/40 text-amber-200'
-            }`}
-          >
-            {report?.ok ? (
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-            ) : (
-              <WifiOff className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
-            )}
-            <div className="space-y-1">
-              <div className="font-bold text-sm">
-                {report?.ok
-                  ? report.channel === 'proxy'
-                    ? report.provider === 'adsb.fi'
-                      ? 'Enlace ADS-B en Vivo vía Proxy (/api/opensky · adsb.fi)'
-                      : 'Enlace Activo vía Proxy Serverless (/api/opensky · OpenSky)'
-                    : 'Enlace Activo vía Fallback Directo OpenSky'
-                  : 'OpenSky sin respuesta — Simulación Local Activa'}
+          {/* Dual status cards: Air ADS-B + Sea AIS */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div
+              className={`p-3.5 rounded-xl border flex items-start gap-2.5 ${
+                report?.ok
+                  ? 'bg-emerald-950/35 border-emerald-500/40 text-emerald-200'
+                  : 'bg-amber-950/35 border-amber-500/40 text-amber-200'
+              }`}
+            >
+              {report?.ok ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              ) : (
+                <WifiOff className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              )}
+              <div className="space-y-1 min-w-0">
+                <div className="font-bold text-xs flex items-center gap-1.5">
+                  <Plane className="w-3.5 h-3.5" />
+                  Aéreo ADS-B: {report?.ok ? `${report.aircraftCount} aeronaves` : 'Sin señal'}
+                </div>
+                <div className="text-[11px] opacity-90">
+                  {report?.ok
+                    ? `Redes activas: ${(report.activeProviders || []).join(' + ') || 'ADS-B'}`
+                    : 'Sin respuesta de receptores abiertos'}
+                </div>
+                <div className="text-[10px] font-mono opacity-75 flex items-center gap-1">
+                  <Clock className="w-3 h-3" /> {formatTimestamp(lastSuccessfulSyncIso)}
+                </div>
               </div>
-              <p className="text-[11px] opacity-90">
-                {report?.ok
-                  ? `${report.aircraftCount} aeronaves ADS-B reales recibidas en tiempo real para el corredor Falcón / Venezuela / Caribe.`
-                  : 'La simulación táctica local aérea y marítima se mantiene operativa para garantizar continuidad situacional.'}
-              </p>
+            </div>
+
+            <div
+              className={`p-3.5 rounded-xl border flex items-start gap-2.5 ${
+                aisReport?.ok
+                  ? 'bg-cyan-950/35 border-cyan-500/40 text-cyan-200'
+                  : 'bg-amber-950/35 border-amber-500/40 text-amber-200'
+              }`}
+            >
+              {aisReport?.ok ? (
+                <CheckCircle2 className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+              ) : (
+                <WifiOff className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              )}
+              <div className="space-y-1 min-w-0">
+                <div className="font-bold text-xs flex items-center gap-1.5">
+                  <Ship className="w-3.5 h-3.5" />
+                  Marítimo AIS: {aisReport?.ok ? `${aisReport.vesselCount} buques` : 'Sin señal'}
+                </div>
+                <div className="text-[11px] opacity-90">
+                  {aisReport?.ok
+                    ? 'Red abierta OpenWaters AIS (Aruba · Curazao · Caribe)'
+                    : aisReport?.lastErrorReason || 'Pendiente de consulta'}
+                </div>
+                <div className="text-[10px] font-mono opacity-75 flex items-center gap-1">
+                  <Clock className="w-3 h-3" /> {formatTimestamp(lastSuccessfulAisSyncIso)}
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* Exact reason if failed or warning */}
-          {report?.lastErrorReason && (
+          {/* Exact errors or warnings */}
+          {(report?.lastErrorReason || aisReport?.lastErrorReason) && (
             <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-200 flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-              <div>
+              <div className="space-y-1">
                 <div className="font-bold text-[11px] uppercase tracking-wider text-rose-300">
-                  Motivo exacto del fallo
+                  Motivo de fallo / diagnóstico
                 </div>
-                <div className="font-mono text-xs mt-0.5">{report.lastErrorReason}</div>
+                {report?.lastErrorReason && (
+                  <div className="font-mono text-[11px]">ADS-B: {report.lastErrorReason}</div>
+                )}
+                {aisReport?.lastErrorReason && (
+                  <div className="font-mono text-[11px]">AIS: {aisReport.lastErrorReason}</div>
+                )}
               </div>
             </div>
           )}
 
-          {report?.warning && !report.lastErrorReason && (
-            <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/30 text-amber-200 text-[11px]">
-              {report.warning}
+          {/* Per-provider live breakdown */}
+          {breakdownEntries.length > 0 && (
+            <div className="p-3 rounded-xl bg-slate-900/75 border border-slate-800 space-y-2">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Desglose por Receptor / Red Abierta ADS-B
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {breakdownEntries.map(([name, info]) => (
+                  <div
+                    key={name}
+                    className="px-2.5 py-2 rounded-lg bg-slate-950/80 border border-slate-800 flex items-center justify-between gap-2"
+                  >
+                    <span className="font-mono font-semibold text-slate-200">{name}</span>
+                    <span
+                      className={`font-mono text-[10px] truncate ${
+                        info.ok ? 'text-emerald-300' : 'text-amber-300'
+                      }`}
+                    >
+                      {info.detail}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
-          {/* Diagnostics details */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="p-3 rounded-xl bg-slate-900/70 border border-slate-800">
-              <div className="text-[10px] text-slate-400 uppercase flex items-center gap-1">
-                <Clock className="w-3 h-3 text-emerald-400" /> Última sincronización exitosa
-              </div>
-              <div className="font-mono font-semibold text-slate-100 mt-1">
-                {formatTimestamp(lastSuccessfulSyncIso)}
-              </div>
-            </div>
-            <div className="p-3 rounded-xl bg-slate-900/70 border border-slate-800">
-              <div className="text-[10px] text-slate-400 uppercase">Canal de datos actual</div>
-              <div className="font-semibold text-slate-100 mt-1">
-                {report?.channel === 'proxy'
-                  ? `Proxy /api/opensky · ${report.provider === 'adsb.fi' ? 'adsb.fi' : 'OpenSky'} ${
-                      report.cached ? '(Caché 15s)' : '(En vivo)'
-                    }`
-                  : report?.channel === 'direct_fallback'
-                    ? 'Fallback Directo OpenSky'
-                    : 'Simulación Táctica Local'}
-              </div>
-            </div>
-          </div>
-
+          {/* Raw attempt trace */}
           <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800/90 space-y-1.5 font-mono text-[11px] text-slate-300">
             <div>
-              <span className="text-slate-500">1. Proxy Vercel:</span>{' '}
-              {report?.proxyAttemptDetail || 'Pendiente de primera consulta'}
+              <span className="text-slate-500">1. Proxy Aéreo (/api/opensky):</span>{' '}
+              {report?.proxyAttemptDetail || 'Pendiente'}
             </div>
             <div>
-              <span className="text-slate-500">2. Fallback directo:</span>{' '}
+              <span className="text-slate-500">2. OpenSky Directo (IP local):</span>{' '}
               {report?.directFallbackDetail || 'No requerido'}
             </div>
             <div>
-              <span className="text-slate-500">3. Cobertura BBOX:</span>{' '}
-              lamin=0.6 · lomin=-73.5 · lamax=12.8 · lomax=-59.5
+              <span className="text-slate-500">3. Proxy Marítimo (/api/ais):</span>{' '}
+              {aisReport?.detail || 'Pendiente'}
             </div>
+          </div>
+
+          {/* Honest coverage transparency box */}
+          <div className="p-3 rounded-xl bg-sky-950/30 border border-sky-500/30 text-sky-200/90 space-y-1 text-[11px] leading-relaxed">
+            <div className="font-bold text-sky-200">
+              Nota operativa sobre cobertura abierta vs Flightradar24 / MarineTraffic
+            </div>
+            <p>
+              AeroMar Monitor en modo <strong>En Vivo (Real)</strong> consulta redes abiertas gratuitas
+              de receptores terrestres comunitarios (<strong>OpenSky</strong>, <strong>adsb.fi</strong>,{' '}
+              <strong>adsb.lol</strong> y <strong>OpenWaters AIS</strong>). Las apps comerciales como
+              Flightradar24 y MarineTraffic (Kpler) utilizan satélites comerciales de pago (Aireon S-ADS-B,
+              MLAT propietario y S-AIS satelital), por lo que aeronaves a baja altura sobre Coro/Maracaibo
+              o tanqueros fondeados frente a Amuay solo aparecerán aquí cuando un receptor terrestre abierto
+              los capte. Para ejercicios sin cobertura, utilice el modo <strong>Simulación Táctica</strong>.
+            </p>
           </div>
         </div>
 
-        <div className="px-5 py-3.5 border-t border-slate-800 bg-[#0b1824] flex items-center justify-between gap-3">
+        <div className="px-5 py-3.5 border-t border-slate-800 bg-[#0b1824] flex items-center justify-between gap-3 sticky bottom-0">
           <button
             type="button"
             onClick={onSyncNow}
@@ -498,7 +555,7 @@ export const AeroMarOpenSkyModal: React.FC<AeroMarOpenSkyModalProps> = ({
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold text-xs transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            {syncing ? 'Sincronizando OpenSky...' : 'Sincronizar OpenSky ahora'}
+            {syncing ? 'Sincronizando ADS-B + AIS...' : 'Sincronizar ADS-B + AIS ahora'}
           </button>
           <button
             type="button"
@@ -512,3 +569,4 @@ export const AeroMarOpenSkyModal: React.FC<AeroMarOpenSkyModalProps> = ({
     </div>
   );
 };
+

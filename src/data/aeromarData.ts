@@ -26,11 +26,15 @@ export interface Waypoint {
   lng: number;
 }
 
+export type AeroMarSource = 'simulado' | 'opensky_live' | 'ais_live';
+
 export interface AeroMarTrack {
   id: string;
   domain: AeroMarDomain;
   category: AeroMarCategory;
-  source: 'simulado' | 'opensky_live';
+  source: AeroMarSource;
+  feedLabel?: string;
+  seenIso?: string;
   callsign: string;
   registration: string;
   identifier: string; // ICAO24 for aircraft, MMSI for vessels
@@ -1000,11 +1004,15 @@ export function advanceSimulatedTrack(
 }
 
 /**
- * Real-time geodesic dead-reckoning for live OpenSky ADS-B aircraft between 15s API polls
- * so airborne aircraft glide continuously along their real heading and speed instead of freezing.
+ * Real-time geodesic dead-reckoning for live ADS-B aircraft & moving AIS vessels between API polls
+ * so airborne aircraft and underway ships glide continuously along their real heading and speed.
  */
 export function extrapolateLiveTrack(track: AeroMarTrack, dtSec: number): AeroMarTrack {
-  if (track.source !== 'opensky_live' || track.onGround || track.speedKts < 20) {
+  if (track.source === 'simulado') return track;
+  if (track.domain === 'aereo' && (track.onGround || track.speedKts < 20)) {
+    return track;
+  }
+  if (track.domain === 'maritimo' && track.speedKts < 2) {
     return track;
   }
 

@@ -1,24 +1,29 @@
 /**
  * Vercel Serverless Function & shared Express handler: /api/opensky
- * Proxies live ADS-B aircraft telemetry over Venezuela / Falcón / FIR Maiquetía & Caribbean.
+ * Multi-source live ADS-B aggregator over Falcón, Aruba, Curaçao, Maracaibo, FIR Maiquetía & Caribbean.
  *
  * Strategy:
  * 1) Checks 15-second in-memory cache first.
- * 2) Queries OpenSky Network (optional OPENSKY_USERNAME/OPENSKY_PASSWORD; public if omitted)
- *    with a bounded timeout.
- * 3) If OpenSky times out, throttles (429), or fails (5xx/datacenter block), transparently falls back
- *    to the open real-time ADS-B community feed (opendata.adsb.fi · 250 NM radius over Falcón/Caribe)
- *    so live aircraft keep updating without interruption.
+ * 2) Queries OpenSky Network (optional OPENSKY_USERNAME/OPENSKY_PASSWORD; public if omitted),
+ *    opendata.adsb.fi (single rate-limit-safe radius over Falcón/Maracaibo/Aruba), and
+ *    api.adsb.lol (2 overlapping radii covering West/Aruba/Maracaibo + East/Curaçao/Coro/Caracas)
+ *    in parallel with bounded timeouts (AbortController).
+ * 3) Merges & deduplicates all live aircraft by ICAO24, retaining the richest metadata
+ *    (registration, ICAO aircraft type, model description, freshest position).
  */
 
 const OPENSKY_URL =
-  'https://opensky-network.org/api/states/all?lamin=0.6&lomin=-73.5&lamax=12.8&lomax=-59.5';
-const ADSB_FI_URL = 'https://opendata.adsb.fi/api/v2/lat/11.2/lon/-70.0/dist/250';
+  'https://opensky-network.org/api/states/all?lamin=7.5&lomin=-73.8&lamax=14.2&lomax=-65.2';
+const ADSB_FI_URL = 'https://opendata.adsb.fi/api/v2/lat/11.0/lon/-70.2/dist/250';
+const ADSB_LOL_WEST_URL = 'https://api.adsb.lol/v2/lat/11.2/lon/-70.8/dist/250';
+const ADSB_LOL_EAST_URL = 'https://api.adsb.lol/v2/lat/11.0/lon/-68.2/dist/250';
 
 const CACHE_TTL_MS = 15_000;
 const STALE_FALLBACK_MAX_MS = 180_000;
-const OPENSKY_TIMEOUT_MS = 4_000;
-const ADSB_FI_TIMEOUT_MS = 4_500;
+const OPENSKY_TIMEOUT_MS = 3_800;
+const COMMUNITY_TIMEOUT_MS = 4_200;
+
+const USER_AGENT = 'SSC-Falcon-AeroMar-Monitor/1.0 (https://sscfalcon.com)';
 
 let memoryCache = {
   payload: null,
@@ -33,7 +38,7 @@ function sanitizeOpenSkyVector(raw) {
   const lng = typeof raw[5] === 'number' && Number.isFinite(raw[5]) ? raw[5] : null;
   const lat = typeof raw[6] === 'number' && Number.isFinite(raw[6]) ? raw[6] : null;
   if (!icao24 || lat === null || lng === null) return null;
-  if (lat < 0.4 || lat > 15.5 || lng < -76.0 || lng > -58.0) return null;
+  if (lat < 6.0 || lat > 15.5 || lng < -76.0 || lng > -63.0) return null;
 
   const baroAltitudeM =
     typeof raw[7] === 'number' && Number.isFinite(raw[7]) ? Math.round(raw[7]) : null;
@@ -69,6 +74,7 @@ function sanitizeOpenSkyVector(raw) {
     verticalRateMs,
     onGround,
     squawk,
+    feedSource: 'opensky',
   };
 }
 
@@ -80,6 +86,7 @@ function inferCountryFromRegistration(reg, hex) {
   if (r.startsWith('P4')) return 'Aruba';
   if (r.startsWith('PJ')) return 'Curazao / Antillas';
   if (r.startsWith('N')) return 'Estados Unidos';
+  if (r.startsWith('C-')) return 'Canadá';
   if (r.startsWith('CC')) return 'Chile';
   if (r.startsWith('PP') || r.startsWith('PR') || r.startsWith('PT') || r.startsWith('PS')) {
     return 'Brasil';
@@ -96,15 +103,17 @@ function inferCountryFromRegistration(reg, hex) {
   if (h.startsWith('0d')) return 'Venezuela';
   if (h.startsWith('0a')) return 'Colombia';
   if (h.startsWith('0c2')) return 'Panamá';
+  if (h.startsWith('48')) return 'Países Bajos / Antillas';
   return 'Internacional (ADS-B)';
 }
 
-function sanitizeAdsbFiAircraft(raw) {
+function sanitizeTar1090Aircraft(raw, feedSource) {
   if (!raw || typeof raw !== 'object') return null;
   const icao24 = typeof raw.hex === 'string' ? raw.hex.trim().toLowerCase().slice(0, 12) : '';
   const lat = typeof raw.lat === 'number' && Number.isFinite(raw.lat) ? raw.lat : null;
   const lng = typeof raw.lon === 'number' && Number.isFinite(raw.lon) ? raw.lon : null;
   if (!icao24 || lat === null || lng === null) return null;
+  if (lat < 6.0 || lat > 15.5 || lng < -76.0 || lng > -63.0) return null;
 
   const registration = typeof raw.r === 'string' ? raw.r.trim().slice(0, 16) : '';
   const callsign =
@@ -158,6 +167,7 @@ function sanitizeAdsbFiAircraft(raw) {
     verticalRateMs,
     onGround,
     squawk,
+    feedSource,
   };
 }
 
@@ -167,7 +177,7 @@ async function queryOpenSkyNetwork() {
 
   try {
     const baseHeaders = {
-      'User-Agent': 'SSC-Falcon-AeroMar-Monitor/1.0 (https://sscfalcon.com)',
+      'User-Agent': USER_AGENT,
       Accept: 'application/json',
     };
 
@@ -191,7 +201,6 @@ async function queryOpenSkyNetwork() {
       signal: controller.signal,
     });
 
-    // If optional credentials are rejected (401/403), retry publicly without auth
     if (hasCredentials && (upstream.status === 401 || upstream.status === 403)) {
       authMode = 'public';
       upstream = await fetch(OPENSKY_URL, {
@@ -205,19 +214,21 @@ async function queryOpenSkyNetwork() {
     if (!upstream.ok) {
       return {
         ok: false,
+        provider: 'opensky',
         authMode,
         httpStatus: upstream.status,
         reason:
           upstream.status === 429
-            ? 'OpenSky HTTP 429 (límite de tasa alcanzado)'
+            ? 'OpenSky HTTP 429 (límite de tasa)'
             : `OpenSky HTTP ${upstream.status}`,
+        aircraft: [],
       };
     }
 
     const rawJson = await upstream.json();
     const rawStates = Array.isArray(rawJson?.states) ? rawJson.states : [];
     const aircraft = [];
-    for (let i = 0; i < rawStates.length && aircraft.length < 180; i++) {
+    for (let i = 0; i < rawStates.length && aircraft.length < 220; i++) {
       const parsed = sanitizeOpenSkyVector(rawStates[i]);
       if (parsed) aircraft.push(parsed);
     }
@@ -234,27 +245,29 @@ async function queryOpenSkyNetwork() {
       err instanceof Error && (err.name === 'AbortError' || /abort|timeout/i.test(err.message));
     return {
       ok: false,
+      provider: 'opensky',
       authMode: 'public',
       httpStatus: isAbort ? 504 : 502,
       reason: isAbort
-        ? `OpenSky timeout (>${OPENSKY_TIMEOUT_MS / 1000}s)`
-        : 'Error de red consultando OpenSky',
+        ? `OpenSky timeout (>${(OPENSKY_TIMEOUT_MS / 1000).toFixed(1)}s desde IP cloud)`
+        : 'OpenSky sin respuesta de red',
+      aircraft: [],
     };
   } finally {
     clearTimeout(timeoutId);
   }
 }
 
-async function queryAdsbFiFallback() {
+async function queryTar1090Feed(url, providerName) {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), ADSB_FI_TIMEOUT_MS);
+  const timeoutId = setTimeout(() => controller.abort(), COMMUNITY_TIMEOUT_MS);
 
   try {
-    const upstream = await fetch(ADSB_FI_URL, {
+    const upstream = await fetch(url, {
       method: 'GET',
       redirect: 'error',
       headers: {
-        'User-Agent': 'SSC-Falcon-AeroMar-Monitor/1.0 (https://sscfalcon.com)',
+        'User-Agent': USER_AGENT,
         Accept: 'application/json',
       },
       signal: controller.signal,
@@ -263,24 +276,32 @@ async function queryAdsbFiFallback() {
     if (!upstream.ok) {
       return {
         ok: false,
+        provider: providerName,
         httpStatus: upstream.status,
-        reason: `adsb.fi HTTP ${upstream.status}`,
+        reason: `${providerName} HTTP ${upstream.status}`,
+        aircraft: [],
       };
     }
 
     const rawJson = await upstream.json();
-    const rawList = Array.isArray(rawJson?.aircraft) ? rawJson.aircraft : [];
+    const rawList = Array.isArray(rawJson?.aircraft)
+      ? rawJson.aircraft
+      : Array.isArray(rawJson?.ac)
+        ? rawJson.ac
+        : [];
     const aircraft = [];
-    for (let i = 0; i < rawList.length && aircraft.length < 180; i++) {
-      const parsed = sanitizeAdsbFiAircraft(rawList[i]);
+    for (let i = 0; i < rawList.length && aircraft.length < 220; i++) {
+      const parsed = sanitizeTar1090Aircraft(rawList[i], providerName);
       if (parsed) aircraft.push(parsed);
     }
 
     return {
       ok: true,
-      provider: 'adsb.fi',
-      authMode: 'public',
-      openskyTime: typeof rawJson?.now === 'number' ? Math.floor(rawJson.now) : Math.floor(Date.now() / 1000),
+      provider: providerName,
+      openskyTime:
+        typeof rawJson?.now === 'number'
+          ? Math.floor(rawJson.now > 1e12 ? rawJson.now / 1000 : rawJson.now)
+          : Math.floor(Date.now() / 1000),
       aircraft,
     };
   } catch (err) {
@@ -288,18 +309,59 @@ async function queryAdsbFiFallback() {
       err instanceof Error && (err.name === 'AbortError' || /abort|timeout/i.test(err.message));
     return {
       ok: false,
+      provider: providerName,
       httpStatus: isAbort ? 504 : 502,
-      reason: isAbort ? 'adsb.fi timeout' : 'Error de red consultando adsb.fi',
+      reason: isAbort ? `${providerName} timeout` : `${providerName} error de red`,
+      aircraft: [],
     };
   } finally {
     clearTimeout(timeoutId);
   }
 }
 
+function mergeAircraftVectors(lists) {
+  const byHex = new Map();
+  for (const list of lists) {
+    for (const item of list) {
+      const existing = byHex.get(item.icao24);
+      if (!existing) {
+        byHex.set(item.icao24, item);
+        continue;
+      }
+      // Prefer richer aircraft metadata (registration, aircraftType, modelDescription)
+      const merged = {
+        ...existing,
+        callsign:
+          existing.callsign && existing.callsign !== existing.icao24.toUpperCase()
+            ? existing.callsign
+            : item.callsign,
+        registration: existing.registration || item.registration,
+        aircraftType: existing.aircraftType || item.aircraftType,
+        modelDescription: existing.modelDescription || item.modelDescription,
+        originCountry:
+          existing.originCountry && existing.originCountry !== 'Internacional (ADS-B)'
+            ? existing.originCountry
+            : item.originCountry,
+        squawk: existing.squawk || item.squawk,
+        altitudeFt: existing.altitudeFt || item.altitudeFt,
+        altitudeM: existing.altitudeM || item.altitudeM,
+        speedKts: existing.speedKts || item.speedKts,
+        speedKmh: existing.speedKmh || item.speedKmh,
+        headingDeg: existing.headingDeg || item.headingDeg,
+        feedSource:
+          existing.feedSource === item.feedSource
+            ? existing.feedSource
+            : `${existing.feedSource}+${item.feedSource}`,
+      };
+      byHex.set(item.icao24, merged);
+    }
+  }
+  return Array.from(byHex.values()).slice(0, 260);
+}
+
 export async function fetchOpenSkyProxyData() {
   const now = Date.now();
 
-  // 15-second fresh memory cache
   if (memoryCache.payload && now - memoryCache.fetchedAtMs < CACHE_TTL_MS) {
     return {
       status: 200,
@@ -312,42 +374,83 @@ export async function fetchOpenSkyProxyData() {
     };
   }
 
-  // Primary: OpenSky Network (public or optional credentials)
-  const openSkyRes = await queryOpenSkyNetwork();
-  if (openSkyRes.ok) {
-    const payload = {
-      ok: true,
-      source: 'proxy:/api/opensky',
-      provider: 'opensky',
-      authMode: openSkyRes.authMode,
-      openskyTime: openSkyRes.openskyTime,
-      fetchedAt: new Date(now).toISOString(),
-      bbox: { lamin: 0.6, lomin: -73.5, lamax: 12.8, lomax: -59.5 },
+  // Query all free open ADS-B feeds in parallel (bounded timeouts, zero rate-limit bursts per provider)
+  const [openSkyRes, adsbFiRes, adsbLolWestRes, adsbLolEastRes] = await Promise.all([
+    queryOpenSkyNetwork(),
+    queryTar1090Feed(ADSB_FI_URL, 'adsb.fi'),
+    queryTar1090Feed(ADSB_LOL_WEST_URL, 'adsb.lol'),
+    queryTar1090Feed(ADSB_LOL_EAST_URL, 'adsb.lol'),
+  ]);
+
+  const adsbLolMerged = mergeAircraftVectors([adsbLolWestRes.aircraft, adsbLolEastRes.aircraft]);
+  const adsbLolOk = adsbLolWestRes.ok || adsbLolEastRes.ok;
+
+  const providerBreakdown = {
+    opensky: {
+      ok: openSkyRes.ok,
       count: openSkyRes.aircraft.length,
-      aircraft: openSkyRes.aircraft,
-      warning: null,
-    };
-    memoryCache = { payload, fetchedAtMs: now };
-    return {
-      status: 200,
-      body: { ...payload, cached: false, stale: false, cacheAgeMs: 0 },
-    };
-  }
+      detail: openSkyRes.ok ? `${openSkyRes.aircraft.length} aeronaves` : openSkyRes.reason,
+    },
+    'adsb.fi': {
+      ok: adsbFiRes.ok,
+      count: adsbFiRes.aircraft.length,
+      detail: adsbFiRes.ok ? `${adsbFiRes.aircraft.length} aeronaves` : adsbFiRes.reason,
+    },
+    'adsb.lol': {
+      ok: adsbLolOk,
+      count: adsbLolMerged.length,
+      detail: adsbLolOk
+        ? `${adsbLolMerged.length} aeronaves`
+        : adsbLolWestRes.reason || adsbLolEastRes.reason,
+    },
+  };
 
-  // Secondary real-time ADS-B fallback: opendata.adsb.fi (works reliably on cloud/Vercel IPs)
-  const adsbFiRes = await queryAdsbFiFallback();
-  if (adsbFiRes.ok) {
+  const anyOk = openSkyRes.ok || adsbFiRes.ok || adsbLolOk;
+
+  if (anyOk) {
+    // Merge prioritizing tar1090 metadata (registration/model) combined with OpenSky coverage
+    const mergedAircraft = mergeAircraftVectors([
+      adsbFiRes.aircraft,
+      adsbLolMerged,
+      openSkyRes.aircraft,
+    ]);
+
+    const activeProviders = [];
+    if (openSkyRes.ok) activeProviders.push('OpenSky');
+    if (adsbFiRes.ok) activeProviders.push('adsb.fi');
+    if (adsbLolOk) activeProviders.push('adsb.lol');
+
+    const primaryProvider = openSkyRes.ok
+      ? activeProviders.length > 1
+        ? 'multi_adsb'
+        : 'opensky'
+      : activeProviders.length > 1
+        ? 'multi_adsb'
+        : adsbFiRes.ok
+          ? 'adsb.fi'
+          : 'adsb.lol';
+
+    const warning = !openSkyRes.ok
+      ? `${openSkyRes.reason}. Agregación ADS-B en vivo activa vía ${activeProviders.join(' + ')}.`
+      : null;
+
     const payload = {
       ok: true,
-      source: 'proxy:/api/opensky (adsb.fi)',
-      provider: 'adsb.fi',
-      authMode: 'public',
-      openskyTime: adsbFiRes.openskyTime,
+      source: `proxy:/api/opensky (${activeProviders.join('+')})`,
+      provider: primaryProvider,
+      activeProviders,
+      providerBreakdown,
+      authMode: openSkyRes.authMode || 'public',
+      openskyTime:
+        openSkyRes.openskyTime ||
+        adsbFiRes.openskyTime ||
+        adsbLolWestRes.openskyTime ||
+        Math.floor(now / 1000),
       fetchedAt: new Date(now).toISOString(),
-      bbox: { lamin: 7.0, lomin: -74.5, lamax: 15.5, lomax: -65.5 },
-      count: adsbFiRes.aircraft.length,
-      aircraft: adsbFiRes.aircraft,
-      warning: `${openSkyRes.reason} — enlace ADS-B en vivo activo automáticamente vía red abierta adsb.fi.`,
+      bbox: { lamin: 7.5, lomin: -73.8, lamax: 14.2, lomax: -65.2 },
+      count: mergedAircraft.length,
+      aircraft: mergedAircraft,
+      warning,
     };
     memoryCache = { payload, fetchedAtMs: now };
     return {
@@ -356,7 +459,6 @@ export async function fetchOpenSkyProxyData() {
     };
   }
 
-  // Stale cache grace fallback if both upstreams fail temporarily
   if (memoryCache.payload && now - memoryCache.fetchedAtMs <= STALE_FALLBACK_MAX_MS) {
     return {
       status: 200,
@@ -364,7 +466,8 @@ export async function fetchOpenSkyProxyData() {
         ...memoryCache.payload,
         cached: true,
         stale: true,
-        warning: `${openSkyRes.reason} / ${adsbFiRes.reason}. Mostrando última caché válida.`,
+        providerBreakdown,
+        warning: `Sin respuesta temporal de redes ADS-B (${openSkyRes.reason} / ${adsbFiRes.reason}). Mostrando última caché válida.`,
       },
     };
   }
@@ -373,10 +476,11 @@ export async function fetchOpenSkyProxyData() {
     status: openSkyRes.httpStatus || 504,
     body: {
       ok: false,
-      authMode: openSkyRes.authMode,
+      authMode: openSkyRes.authMode || 'public',
       errorType: openSkyRes.httpStatus === 429 ? 'rate_limit' : 'timeout',
       httpStatus: openSkyRes.httpStatus || 504,
-      message: `${openSkyRes.reason}; respaldo ADS-B (${adsbFiRes.reason}) tampoco respondió.`,
+      providerBreakdown,
+      message: `${openSkyRes.reason}; adsb.fi (${adsbFiRes.reason}); adsb.lol (${adsbLolWestRes.reason || 'sin respuesta'}).`,
       fetchedAt: new Date(now).toISOString(),
     },
   };

@@ -36,10 +36,12 @@ import {
   type AeroMarCaptureRecord,
   type AeroMarCategory,
   type AeroMarDomain,
+  type AeroMarSource,
   type AeroMarTrack,
 } from '../data/aeromarData';
 import type { PhotoCacheEntry } from '../lib/aeromarMedia';
 import { fetchOpenSky, type OpenSkySyncReport } from '../lib/openskyClient';
+import { fetchLiveAis, type AisSyncReport } from '../lib/aisClient';
 import {
   AeroMarLightboxModal,
   AeroMarModelPhotoCard,
@@ -47,6 +49,7 @@ import {
 } from './AeroMarModelModal';
 
 type BaseLayerKey = 'oscuro' | 'estandar' | 'satelite';
+type RadarDataMode = 'live' | 'simulado';
 type FilterMode =
   | 'todos'
   | 'aereo'
@@ -90,12 +93,12 @@ function escapeHtml(raw: string): string {
 
 function getTrackAccentColor(track: AeroMarTrack): string {
   if (track.domain === 'maritimo') {
+    if (track.category === 'tanquero') return '#ef4444';
     if (track.category === 'guardacostas') return '#10b981';
-    if (track.category === 'tanquero') return '#38bdf8';
-    if (track.category === 'carguero') return '#60a5fa';
+    if (track.category === 'carguero') return '#38bdf8';
     return '#22d3ee';
   }
-  if (track.source === 'opensky_live') return '#34d399';
+  if (track.source === 'opensky_live') return '#fbbf24';
   if (track.category === 'militar_osc') return '#f43f5e';
   if (track.category === 'privado') return '#c084fc';
   return '#f59e0b';
@@ -105,16 +108,23 @@ function createTrackDivIcon(track: AeroMarTrack, selected: boolean): L.DivIcon {
   const color = getTrackAccentColor(track);
   const rot = Number.isFinite(track.headingDeg) ? track.headingDeg : 0;
   const safeCallsign = escapeHtml(track.callsign);
+  const isStationaryLiveShip =
+    track.domain === 'maritimo' && track.source === 'ais_live' && track.speedKts < 1;
+  const showLabel = selected || track.domain === 'aereo' || !isStationaryLiveShip;
   const ring = selected
     ? `<span style="position:absolute;inset:-6px;border-radius:9999px;border:2px solid #ffffff;box-shadow:0 0 12px ${color};pointer-events:none;"></span>`
     : '';
 
   const svgIcon =
     track.domain === 'maritimo'
-      ? `<svg width="26" height="26" viewBox="0 0 26 26" style="transform:rotate(${rot}deg);filter:drop-shadow(0 0 5px ${color}88);">
-          <path d="M13 2 L20 19 L13 23 L6 19 Z" fill="${color}" stroke="#041017" stroke-width="1.6"/>
-          <circle cx="13" cy="12" r="2.2" fill="#e0f2fe"/>
-        </svg>`
+      ? isStationaryLiveShip
+        ? `<svg width="16" height="16" viewBox="0 0 16 16" style="filter:drop-shadow(0 0 4px ${color}aa);">
+            <circle cx="8" cy="8" r="5.2" fill="${color}" stroke="#041017" stroke-width="1.8"/>
+          </svg>`
+        : `<svg width="24" height="24" viewBox="0 0 26 26" style="transform:rotate(${rot}deg);filter:drop-shadow(0 0 5px ${color}88);">
+            <path d="M13 2 L20 19 L13 23 L6 19 Z" fill="${color}" stroke="#041017" stroke-width="1.6"/>
+            <circle cx="13" cy="12" r="2.2" fill="#e0f2fe"/>
+          </svg>`
       : track.svgVariant === 'helicopter'
         ? `<svg width="26" height="26" viewBox="0 0 26 26" style="transform:rotate(${rot}deg);filter:drop-shadow(0 0 5px ${color}88);">
             <line x1="4" y1="13" x2="22" y2="13" stroke="#e2e8f0" stroke-width="1.8"/>
@@ -125,23 +135,28 @@ function createTrackDivIcon(track: AeroMarTrack, selected: boolean): L.DivIcon {
             <path d="M13 2 L15.4 9.5 L23.5 13.5 L23.5 15.8 L15.4 14.1 L15.1 20.2 L18.4 22.3 L18.4 24 L13 22.4 L7.6 24 L7.6 22.3 L10.9 20.2 L10.6 14.1 L2.5 15.8 L2.5 13.5 L10.6 9.5 Z" fill="${color}" stroke="#041017" stroke-width="1.2"/>
           </svg>`;
 
+  const labelHtml = showLabel
+    ? `<span style="margin-top:1px;padding:1px 5px;border-radius:4px;background:rgba(4,10,16,0.88);border:1px solid ${selected ? '#ffffff' : `${color}70`};color:#f8fafc;font-size:9px;font-weight:700;font-family:ui-monospace,monospace;white-space:nowrap;letter-spacing:0.02em;line-height:1.25;">
+        ${safeCallsign}
+      </span>`
+    : '';
+
+  const boxSize = isStationaryLiveShip ? 18 : 26;
   const html = `
     <div style="position:relative;display:flex;flex-direction:column;align-items:center;cursor:pointer;">
-      <div style="position:relative;width:26px;height:26px;display:flex;align-items:center;justify-content:center;">
+      <div style="position:relative;width:${boxSize}px;height:${boxSize}px;display:flex;align-items:center;justify-content:center;">
         ${ring}
         ${svgIcon}
       </div>
-      <span style="margin-top:1px;padding:1px 5px;border-radius:4px;background:rgba(4,10,16,0.88);border:1px solid ${selected ? '#ffffff' : `${color}70`};color:#f8fafc;font-size:9px;font-weight:700;font-family:ui-monospace,monospace;white-space:nowrap;letter-spacing:0.02em;line-height:1.25;">
-        ${safeCallsign}
-      </span>
+      ${labelHtml}
     </div>
   `;
 
   return L.divIcon({
     html,
     className: 'aeromar-track-marker',
-    iconSize: [28, 38],
-    iconAnchor: [14, 14],
+    iconSize: isStationaryLiveShip && !selected ? [18, 18] : [28, 38],
+    iconAnchor: isStationaryLiveShip && !selected ? [9, 9] : [14, 14],
   });
 }
 
@@ -153,12 +168,16 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
   onDeleteCapture,
   onLocateOnMainMap,
 }) => {
-  // Simulation & live OpenSky track state
+  // Data mode: default strictly to LIVE REAL feeds (ADS-B + AIS); Tactical Simulation is an explicit separate mode
+  const [radarMode, setRadarMode] = useState<RadarDataMode>('live');
+
+  // Simulation & live ADS-B + AIS track states
   const [simTracks, setSimTracks] = useState<AeroMarTrack[]>(() => [
     ...INITIAL_SIMULATED_SHIPS,
     ...INITIAL_SIMULATED_AIRCRAFT,
   ]);
-  const [liveTracks, setLiveTracks] = useState<AeroMarTrack[]>([]);
+  const [liveAircraft, setLiveAircraft] = useState<AeroMarTrack[]>([]);
+  const [liveVessels, setLiveVessels] = useState<AeroMarTrack[]>([]);
   const [speedMultiplier, setSpeedMultiplier] = useState<1 | 5 | 10>(1);
   const [paused, setPaused] = useState(false);
 
@@ -170,21 +189,21 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
   const [showShipsLayer, setShowShipsLayer] = useState(true);
   const [showTrailsLayer, setShowTrailsLayer] = useState(true);
   const [showGeofenceLayer, setShowGeofenceLayer] = useState(true);
-  const [showLiveOpenSky, setShowLiveOpenSky] = useState(true);
-  const [showSimAircraftWhenLive, setShowSimAircraftWhenLive] = useState(false);
 
   // Selection, panels & modals
-  const [selectedTrackId, setSelectedTrackId] = useState<string>('ship_paraguana_1');
+  const [selectedTrackId, setSelectedTrackId] = useState<string>('');
   const [rightTab, setRightTab] = useState<'ficha' | 'capturas'>('ficha');
   const [expandedMap, setExpandedMap] = useState(false);
   const [lightboxPhoto, setLightboxPhoto] = useState<PhotoCacheEntry | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [openSkyModalOpen, setOpenSkyModalOpen] = useState(false);
 
-  // OpenSky sync diagnostics
+  // Live ADS-B & AIS sync diagnostics
   const [openSkyReport, setOpenSkyReport] = useState<OpenSkySyncReport | null>(null);
-  const [openSkySyncing, setOpenSkySyncing] = useState(false);
+  const [aisReport, setAisReport] = useState<AisSyncReport | null>(null);
+  const [feedsSyncing, setFeedsSyncing] = useState(false);
   const [lastSuccessfulSyncIso, setLastSuccessfulSyncIso] = useState<string | null>(null);
+  const [lastSuccessfulAisSyncIso, setLastSuccessfulAisSyncIso] = useState<string | null>(null);
 
   // Admin geofence capture form
   const [captureSeverity, setCaptureSeverity] = useState<'informativa' | 'atencion' | 'alerta'>('atencion');
@@ -217,21 +236,17 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
         headingDeg: number;
         selected: boolean;
         callsign: string;
-        source: 'simulado' | 'opensky_live';
+        source: AeroMarSource;
       }
     >
   >(new Map());
   const trailsRegistryRef = useRef<Map<string, L.Polyline>>(new Map());
 
-  // Combined track list: when live ADS-B aircraft are active, show real aircraft instead of simulated planes
+  // Track dataset: strictly real live telemetry in 'live' mode; strictly local simulation in 'simulado' mode
   const allTracks = useMemo(() => {
-    const hasLiveAir = showLiveOpenSky && liveTracks.length > 0;
-    if (!hasLiveAir) return simTracks;
-    const baseSim = showSimAircraftWhenLive
-      ? simTracks
-      : simTracks.filter((t) => t.domain === 'maritimo');
-    return [...liveTracks, ...baseSim];
-  }, [simTracks, liveTracks, showLiveOpenSky, showSimAircraftWhenLive]);
+    if (radarMode === 'simulado') return simTracks;
+    return [...liveAircraft, ...liveVessels];
+  }, [radarMode, simTracks, liveAircraft, liveVessels]);
 
   // Exact counts for filters
   const counts = useMemo(() => {
@@ -302,46 +317,81 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
     }
   }, []);
 
-  // OpenSky sync handler (proxy first, direct fallback second, simulation always preserved)
+  // Sync live ADS-B aircraft (/api/opensky + direct OpenSky merge)
   const handleSyncOpenSky = useCallback(async () => {
-    setOpenSkySyncing(true);
     try {
       const report = await fetchOpenSky();
       setOpenSkyReport(report);
       if (report.ok) {
-        setLiveTracks((prev) => mergeLiveOpenSkyTracks(prev, report.tracks));
+        setLiveAircraft((prev) => mergeLiveOpenSkyTracks(prev, report.tracks));
         if (report.syncedAtIso) {
           setLastSuccessfulSyncIso(report.syncedAtIso);
         }
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Error inesperado al consultar OpenSky';
-      setRadarError(`Enlace OpenSky interrumpido (${msg}). La simulación local continúa activa.`);
-    } finally {
-      setOpenSkySyncing(false);
+      const msg = err instanceof Error ? err.message : 'Error inesperado al consultar ADS-B';
+      setRadarError(`Enlace ADS-B interrumpido (${msg}).`);
     }
   }, []);
 
-  // Initial OpenSky fetch + 15s auto-refresh (matching OpenSky proxy cache TTL)
+  // Sync live AIS maritime vessels (/api/ais · OpenWaters AIS)
+  const handleSyncAis = useCallback(async () => {
+    try {
+      const report = await fetchLiveAis();
+      setAisReport(report);
+      if (report.ok) {
+        setLiveVessels((prev) => mergeLiveOpenSkyTracks(prev, report.tracks));
+        if (report.syncedAtIso) {
+          setLastSuccessfulAisSyncIso(report.syncedAtIso);
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error inesperado al consultar AIS';
+      setRadarError(`Enlace AIS interrumpido (${msg}).`);
+    }
+  }, []);
+
+  const handleSyncAllFeeds = useCallback(async () => {
+    setFeedsSyncing(true);
+    try {
+      await Promise.all([handleSyncOpenSky(), handleSyncAis()]);
+    } finally {
+      setFeedsSyncing(false);
+    }
+  }, [handleSyncOpenSky, handleSyncAis]);
+
+  // Initial fetch for both ADS-B & AIS + periodic refresh (15s ADS-B, 30s AIS)
   useEffect(() => {
-    void handleSyncOpenSky();
-    const intervalId = window.setInterval(() => {
+    void handleSyncAllFeeds();
+    const adsbInterval = window.setInterval(() => {
       void handleSyncOpenSky();
     }, 15_000);
-    return () => window.clearInterval(intervalId);
-  }, [handleSyncOpenSky]);
+    const aisInterval = window.setInterval(() => {
+      void handleSyncAis();
+    }, 30_000);
+    return () => {
+      window.clearInterval(adsbInterval);
+      window.clearInterval(aisInterval);
+    };
+  }, [handleSyncAllFeeds, handleSyncOpenSky, handleSyncAis]);
 
-  // Continuous 500ms radar sweep: advances simulated routes (1x/5x/10x) AND dead-reckons live ADS-B aircraft
+  // Continuous 500ms radar sweep: advances simulated routes in simulation mode, and dead-reckons moving live targets
   useEffect(() => {
     if (paused) return;
     const timer = window.setInterval(() => {
       try {
-        setSimTracks((prev) =>
-          prev.map((track) => advanceSimulatedTrack(track, 0.5, speedMultiplier))
-        );
-        setLiveTracks((prev) =>
-          prev.length === 0 ? prev : prev.map((track) => extrapolateLiveTrack(track, 0.5))
-        );
+        if (radarMode === 'simulado') {
+          setSimTracks((prev) =>
+            prev.map((track) => advanceSimulatedTrack(track, 0.5, speedMultiplier))
+          );
+        } else {
+          setLiveAircraft((prev) =>
+            prev.length === 0 ? prev : prev.map((track) => extrapolateLiveTrack(track, 0.5))
+          );
+          setLiveVessels((prev) =>
+            prev.length === 0 ? prev : prev.map((track) => extrapolateLiveTrack(track, 0.5))
+          );
+        }
         setLastTickTimeStr(new Date().toLocaleTimeString('es-VE', { hour12: false }));
       } catch (err) {
         setRadarError(
@@ -350,7 +400,7 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
       }
     }, 500);
     return () => window.clearInterval(timer);
-  }, [paused, speedMultiplier]);
+  }, [paused, speedMultiplier, radarMode]);
 
   // Initialize hardened Leaflet map with explicit layers, shipsPane (zIndex: 650), and resize guards
   useEffect(() => {
@@ -669,7 +719,7 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
     showTrailsLayer,
   ]);
 
-  // "Ver Barcos" quick button: focus maritime filter + fit bounds over Lake Maracaibo, Gulf of Venezuela & Caribbean
+  // "Ver Barcos" quick button: focus maritime filter + fit bounds over Paraguaná, Aruba, Curaçao & Gulf
   const handleFocusShips = useCallback(() => {
     try {
       setActiveFilter('maritimo');
@@ -680,20 +730,24 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
       }
       const map = mapRef.current;
       if (map) {
-        map.fitBounds(
-          [
-            [9.32, -71.75],
-            [12.42, -68.02],
-          ],
-          { padding: [28, 28], maxZoom: 8, animate: true }
-        );
+        const bounds: L.LatLngBoundsExpression =
+          radarMode === 'live'
+            ? [
+                [11.2, -70.65],
+                [12.75, -68.55],
+              ]
+            : [
+                [9.32, -71.75],
+                [12.42, -68.02],
+              ];
+        map.fitBounds(bounds, { padding: [28, 28], maxZoom: 9, animate: true });
       }
     } catch (err) {
       setRadarError(
         `No se pudo enfocar el corredor marítimo: ${err instanceof Error ? err.message : 'error'}`
       );
     }
-  }, [allTracks]);
+  }, [allTracks, radarMode]);
 
   const handleCenterTrack = useCallback((track: AeroMarTrack) => {
     try {
@@ -736,7 +790,7 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
         headingDeg: selectedTrack.headingDeg,
         speedKts: selectedTrack.speedKts,
         altitudeFt: selectedTrack.altitudeFt,
-        source: selectedTrack.source,
+        source: selectedTrack.source === 'simulado' ? 'simulado' : 'opensky_live',
         observacion:
           captureNote.trim() ||
           `Captura táctica de ${selectedTrack.callsign} (${selectedTrack.modelName}) en ruta ${selectedTrack.routeLabel}.`,
@@ -778,9 +832,10 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
     { id: 'guardacostas', label: 'Guardacostas', count: counts.guardacostas },
   ];
 
-  const openSkyBadgeColor = openSkyReport?.ok
-    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-    : 'bg-amber-500/15 border-amber-500/40 text-amber-300';
+  const openSkyBadgeColor =
+    openSkyReport?.ok || aisReport?.ok
+      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+      : 'bg-amber-500/15 border-amber-500/40 text-amber-300';
 
   return (
     <div className="space-y-4">
@@ -843,7 +898,40 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
 
           {/* Right action controls */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Speed 1x / 5x / 10x + Pause */}
+            {/* Explicit Mode Toggle: En Vivo (Real) vs Simulación Táctica */}
+            <div className="inline-flex items-center rounded-xl bg-slate-900/95 border border-slate-700/90 p-1 gap-0.5">
+              <button
+                type="button"
+                onClick={() => setRadarMode('live')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                  radarMode === 'live'
+                    ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-500/50'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+                title="Mostrar únicamente aeronaves ADS-B y buques AIS reales recibidos en vivo"
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    radarMode === 'live' ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'
+                  }`}
+                />
+                En Vivo (Real)
+              </button>
+              <button
+                type="button"
+                onClick={() => setRadarMode('simulado')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                  radarMode === 'simulado'
+                    ? 'bg-amber-500/25 text-amber-200 border border-amber-500/50'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+                title="Cambiar a escenario de simulación táctica local (1x/5x/10x)"
+              >
+                Simulación
+              </button>
+            </div>
+
+            {/* Speed 1x / 5x / 10x + Pause (Simulation controls or Live freeze) */}
             <div className="inline-flex items-center rounded-xl bg-slate-900/90 border border-slate-800 p-1 gap-0.5">
               <button
                 type="button"
@@ -853,25 +941,26 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
                     ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                     : 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
                 }`}
-                title={paused ? 'Reanudar simulación' : 'Pausar simulación'}
+                title={paused ? 'Reanudar barrido' : 'Pausar barrido'}
               >
                 {paused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
                 {paused ? 'Pausado' : 'Activo'}
               </button>
-              {([1, 5, 10] as const).map((spd) => (
-                <button
-                  key={spd}
-                  type="button"
-                  onClick={() => setSpeedMultiplier(spd)}
-                  className={`px-2 py-1 rounded-lg text-[11px] font-mono font-bold transition-colors ${
-                    speedMultiplier === spd
-                      ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-500/40'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {spd}x
-                </button>
-              ))}
+              {radarMode === 'simulado' &&
+                ([1, 5, 10] as const).map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    onClick={() => setSpeedMultiplier(spd)}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-mono font-bold transition-colors ${
+                      speedMultiplier === spd
+                        ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-500/40'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {spd}x
+                  </button>
+                ))}
             </div>
 
             {/* Ver Barcos quick button */}
@@ -884,43 +973,26 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
               Ver Barcos ({counts.maritimo})
             </button>
 
-            {/* OpenSky / ADS-B live status & sync button */}
+            {/* Live ADS-B & AIS feeds diagnostics modal trigger */}
             <button
               type="button"
               onClick={() => setOpenSkyModalOpen(true)}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors ${openSkyBadgeColor}`}
             >
-              <Radio className={`w-3.5 h-3.5 ${openSkySyncing ? 'animate-pulse' : ''}`} />
-              {openSkyReport?.ok
-                ? `ADS-B Vivo: ${openSkyReport.aircraftCount} (${
-                    openSkyReport.provider === 'adsb.fi' ? 'adsb.fi' : 'OpenSky'
-                  })`
-                : 'OpenSky: Simulación'}
+              <Radio className={`w-3.5 h-3.5 ${feedsSyncing ? 'animate-pulse' : ''}`} />
+              <span>
+                ADS-B: {liveAircraft.length} · AIS: {liveVessels.length}
+              </span>
             </button>
-
-            {liveTracks.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowSimAircraftWhenLive((v) => !v)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition-colors ${
-                  showSimAircraftWhenLive
-                    ? 'bg-amber-500/20 border-amber-500/45 text-amber-200'
-                    : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
-                }`}
-                title="Mostrar u ocultar aeronaves simuladas cuando hay tráfico ADS-B real activo"
-              >
-                {showSimAircraftWhenLive ? 'Ocultar Sim. Aérea' : '+ Sim. Aérea'}
-              </button>
-            )}
 
             <button
               type="button"
-              onClick={() => void handleSyncOpenSky()}
-              disabled={openSkySyncing}
+              onClick={() => void handleSyncAllFeeds()}
+              disabled={feedsSyncing}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold disabled:opacity-50"
-              title="Actualizar señal ADS-B en vivo"
+              title="Actualizar señales ADS-B y AIS en vivo"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${openSkySyncing ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${feedsSyncing ? 'animate-spin' : ''}`} />
             </button>
           </div>
         </div>
@@ -1029,10 +1101,16 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
                           className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase ${
                             track.source === 'opensky_live'
                               ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                              : 'bg-slate-800 text-slate-400'
+                              : track.source === 'ais_live'
+                                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                                : 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
                           }`}
                         >
-                          {track.source === 'opensky_live' ? 'ADS-B' : 'SIM'}
+                          {track.source === 'opensky_live'
+                            ? 'ADS-B'
+                            : track.source === 'ais_live'
+                              ? 'AIS'
+                              : 'SIM'}
                         </span>
                       </div>
 
@@ -1152,19 +1230,6 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
               >
                 Geocercas
               </button>
-              {liveTracks.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowLiveOpenSky((v) => !v)}
-                  className={`px-2 py-1 rounded-lg text-[10px] font-semibold transition-colors ${
-                    showLiveOpenSky
-                      ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/40'
-                      : 'text-slate-500 hover:text-slate-300'
-                  }`}
-                >
-                  ADS-B Vivo
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => setExpandedMap((e) => !e)}
@@ -1186,16 +1251,17 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
           {/* Bottom-left tactical legend */}
           <div className="absolute bottom-3 left-3 z-[800] pointer-events-none flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-[#07111b]/90 backdrop-blur-md border border-slate-800 text-[10px] text-slate-300">
             <span className="inline-flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-amber-400" /> Aéreo Simulado
+              <span className="w-2 h-2 rounded-full bg-amber-400" />
+              {radarMode === 'live' ? 'Aéreo ADS-B Vivo' : 'Aéreo Simulado'}
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-emerald-400" /> ADS-B OpenSky
+              <span className="w-2 h-2 rounded-full bg-red-500" /> Tanqueros AIS
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-cyan-400" /> Marítimo (shipsPane 650)
+              <span className="w-2 h-2 rounded-full bg-cyan-400" /> Buques / Embarcaciones
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-rose-400" /> Seguridad CRP
+              <span className="w-2 h-2 rounded-full bg-emerald-400" /> Guardacostas
             </span>
           </div>
         </div>
@@ -1473,13 +1539,15 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
         onClose={() => setLightboxOpen(false)}
       />
 
-      {/* OpenSky Connection & Diagnostics Modal */}
+      {/* Live ADS-B & AIS Connection Diagnostics Modal */}
       <AeroMarOpenSkyModal
         open={openSkyModalOpen}
-        syncing={openSkySyncing}
+        syncing={feedsSyncing}
         report={openSkyReport}
+        aisReport={aisReport}
         lastSuccessfulSyncIso={lastSuccessfulSyncIso}
-        onSyncNow={() => void handleSyncOpenSky()}
+        lastSuccessfulAisSyncIso={lastSuccessfulAisSyncIso}
+        onSyncNow={() => void handleSyncAllFeeds()}
         onClose={() => setOpenSkyModalOpen(false)}
       />
     </div>

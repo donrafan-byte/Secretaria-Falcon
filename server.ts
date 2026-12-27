@@ -15,6 +15,7 @@ import {
   parseAndValidateTileCoords,
 } from './lib/mapTileProxyCore.ts';
 import { fetchOpenSkyProxyData } from './api/opensky.js';
+import { fetchAisProxyData } from './api/ais.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -111,7 +112,23 @@ app.get('/api/map-tiles/:provider/:z/:x/:y', async (req: Request, res: Response)
 app.get('/api/opensky', async (_req: Request, res: Response) => {
   const result = await fetchOpenSkyProxyData();
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
+  if (result.status === 200 && result.body?.ok && !result.body?.stale) {
+    res.setHeader('Cache-Control', 'public, s-maxage=15, max-age=0, must-revalidate');
+  } else {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+  }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.status(result.status).json(result.body);
+});
+
+app.get('/api/ais', async (_req: Request, res: Response) => {
+  const result = await fetchAisProxyData();
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  if (result.status === 200 && result.body?.ok && !result.body?.stale) {
+    res.setHeader('Cache-Control', 'public, s-maxage=30, max-age=0, must-revalidate');
+  } else {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+  }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.status(result.status).json(result.body);
 });

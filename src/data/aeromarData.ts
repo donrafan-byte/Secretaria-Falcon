@@ -900,8 +900,10 @@ export function haversineNm(lat1: number, lng1: number, lat2: number, lng2: numb
 }
 
 /**
- * Advances a simulated track smoothly along its waypoints using ping-pong traversal
- * (so water-only maritime routes reverse along the exact channel and never cross land).
+ * Advances a simulated track smoothly at realistic speed along its waypoints.
+ * - Closed patrol loops (patrol ships/helicopters) continue smoothly around their water/air circuit.
+ * - Point-to-point flights/voyages travel steadily one-way from origin to destination and restart
+ *   a new leg cleanly at origin (with a fresh trail) instead of making unnatural mid-air U-turns.
  */
 export function advanceSimulatedTrack(
   track: AeroMarTrack,
@@ -913,12 +915,19 @@ export function advanceSimulatedTrack(
   }
 
   const wps = track.waypoints;
-  let dir: 1 | -1 = track.direction ?? 1;
+  const isClosedCircuit =
+    track.id === 'ship_guaiqueri_po11' ||
+    track.id === 'ship_remolcador_amuay' ||
+    track.id === 'ship_lago_sur_patrol' ||
+    track.id === 'air_fanb014' ||
+    track.id === 'air_gnb921';
+
   let wpIdx = Math.max(0, Math.min(wps.length - 1, track.waypointIdx ?? 0));
   let progress = Math.max(0, Math.min(1, track.segmentProgress ?? 0));
+  let restartedLeg = false;
 
-  // Ensure clear visual movement at 1x on zoom 7-8, scaling cleanly with 5x and 10x
-  const visualBoost = track.domain === 'maritimo' ? 30 : 6;
+  // Realistic pace at 1x (1x = real airspeed, gentle 4x headway for ships), scaling smoothly with 5x/10x
+  const visualBoost = track.domain === 'maritimo' ? 4 : 1.2;
   const distanceStepNm = (Math.max(8, track.speedKts) / 3600) * dtSec * speedMultiplier * visualBoost;
 
   let remainingNm = distanceStepNm;
@@ -926,17 +935,13 @@ export function advanceSimulatedTrack(
 
   while (remainingNm > 0 && guard < 8) {
     guard++;
-    let nextIdx = wpIdx + dir;
-    if (nextIdx >= wps.length) {
-      dir = -1;
-      wpIdx = wps.length - 1;
-      nextIdx = wpIdx - 1;
-      progress = 0;
-    } else if (nextIdx < 0) {
-      dir = 1;
+    const nextIdx = isClosedCircuit ? (wpIdx + 1) % wps.length : wpIdx + 1;
+    if (!isClosedCircuit && nextIdx >= wps.length) {
+      // Completed point-to-point flight/voyage: begin next scheduled leg from origin cleanly
       wpIdx = 0;
-      nextIdx = 1;
       progress = 0;
+      restartedLeg = true;
+      break;
     }
 
     const fromWp = wps[wpIdx];
@@ -954,32 +959,30 @@ export function advanceSimulatedTrack(
     }
   }
 
-  let targetIdx = wpIdx + dir;
-  if (targetIdx >= wps.length) {
-    dir = -1;
-    wpIdx = wps.length - 1;
-    targetIdx = wpIdx - 1;
-    progress = 0;
-  } else if (targetIdx < 0) {
-    dir = 1;
+  if (!isClosedCircuit && wpIdx >= wps.length - 1) {
     wpIdx = 0;
-    targetIdx = 1;
     progress = 0;
+    restartedLeg = true;
   }
 
   const fromWp = wps[wpIdx];
-  const toWp = wps[targetIdx];
+  const toWp = wps[isClosedCircuit ? (wpIdx + 1) % wps.length : Math.min(wps.length - 1, wpIdx + 1)];
   const nextLat = Number((fromWp.lat + (toWp.lat - fromWp.lat) * progress).toFixed(5));
   const nextLng = Number((fromWp.lng + (toWp.lng - fromWp.lng) * progress).toFixed(5));
   const nextHeading = computeBearingDeg(fromWp.lat, fromWp.lng, toWp.lat, toWp.lng);
 
-  const prevTrail = track.trail;
-  const lastTrail = prevTrail[prevTrail.length - 1];
-  const movedEnough =
-    !lastTrail || Math.abs(lastTrail.lat - nextLat) + Math.abs(lastTrail.lng - nextLng) > 0.012;
-  const nextTrail = movedEnough
-    ? [...prevTrail.slice(-26), { lat: nextLat, lng: nextLng }]
-    : prevTrail;
+  let nextTrail: Waypoint[];
+  if (restartedLeg) {
+    nextTrail = [{ lat: nextLat, lng: nextLng }];
+  } else {
+    const prevTrail = track.trail;
+    const lastTrail = prevTrail[prevTrail.length - 1];
+    const movedEnough =
+      !lastTrail || Math.abs(lastTrail.lat - nextLat) + Math.abs(lastTrail.lng - nextLng) > 0.012;
+    nextTrail = movedEnough
+      ? [...prevTrail.slice(-26), { lat: nextLat, lng: nextLng }]
+      : prevTrail;
+  }
 
   const geofenceIds = detectGeofencesForPoint(nextLat, nextLng, track.domain);
 
@@ -990,7 +993,6 @@ export function advanceSimulatedTrack(
     headingDeg: nextHeading,
     waypointIdx: wpIdx,
     segmentProgress: progress,
-    direction: dir,
     trail: nextTrail,
     geofenceIds,
     lastUpdatedMs: Date.now(),

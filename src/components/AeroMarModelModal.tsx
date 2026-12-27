@@ -417,13 +417,15 @@ export const AeroMarOpenSkyModal: React.FC<AeroMarOpenSkyModalProps> = ({
               <div className="font-bold text-sm">
                 {report?.ok
                   ? report.channel === 'proxy'
-                    ? 'Enlace Activo vía Proxy Serverless (/api/opensky)'
+                    ? report.provider === 'adsb.fi'
+                      ? 'Enlace ADS-B en Vivo vía Proxy (/api/opensky · adsb.fi)'
+                      : 'Enlace Activo vía Proxy Serverless (/api/opensky · OpenSky)'
                     : 'Enlace Activo vía Fallback Directo OpenSky'
                   : 'OpenSky sin respuesta — Simulación Local Activa'}
               </div>
               <p className="text-[11px] opacity-90">
                 {report?.ok
-                  ? `${report.aircraftCount} aeronaves ADS-B recibidas para el cuadrante Venezuela / Caribe (0.6°N–12.8°N, 73.5°W–59.5°W).`
+                  ? `${report.aircraftCount} aeronaves ADS-B reales recibidas en tiempo real para el corredor Falcón / Venezuela / Caribe.`
                   : 'La simulación táctica local aérea y marítima se mantiene operativa para garantizar continuidad situacional.'}
               </p>
             </div>
@@ -462,7 +464,9 @@ export const AeroMarOpenSkyModal: React.FC<AeroMarOpenSkyModalProps> = ({
               <div className="text-[10px] text-slate-400 uppercase">Canal de datos actual</div>
               <div className="font-semibold text-slate-100 mt-1">
                 {report?.channel === 'proxy'
-                  ? `Proxy /api/opensky ${report.cached ? '(Caché 15s)' : '(En vivo)'}`
+                  ? `Proxy /api/opensky · ${report.provider === 'adsb.fi' ? 'adsb.fi' : 'OpenSky'} ${
+                      report.cached ? '(Caché 15s)' : '(En vivo)'
+                    }`
                   : report?.channel === 'direct_fallback'
                     ? 'Fallback Directo OpenSky'
                     : 'Simulación Táctica Local'}

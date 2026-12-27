@@ -171,6 +171,7 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
   const [showTrailsLayer, setShowTrailsLayer] = useState(true);
   const [showGeofenceLayer, setShowGeofenceLayer] = useState(true);
   const [showLiveOpenSky, setShowLiveOpenSky] = useState(true);
+  const [showSimAircraftWhenLive, setShowSimAircraftWhenLive] = useState(false);
 
   // Selection, panels & modals
   const [selectedTrackId, setSelectedTrackId] = useState<string>('ship_paraguana_1');
@@ -222,11 +223,15 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
   >(new Map());
   const trailsRegistryRef = useRef<Map<string, L.Polyline>>(new Map());
 
-  // Combined track list
+  // Combined track list: when live ADS-B aircraft are active, show real aircraft instead of simulated planes
   const allTracks = useMemo(() => {
-    if (!showLiveOpenSky || liveTracks.length === 0) return simTracks;
-    return [...simTracks, ...liveTracks];
-  }, [simTracks, liveTracks, showLiveOpenSky]);
+    const hasLiveAir = showLiveOpenSky && liveTracks.length > 0;
+    if (!hasLiveAir) return simTracks;
+    const baseSim = showSimAircraftWhenLive
+      ? simTracks
+      : simTracks.filter((t) => t.domain === 'maritimo');
+    return [...liveTracks, ...baseSim];
+  }, [simTracks, liveTracks, showLiveOpenSky, showSimAircraftWhenLive]);
 
   // Exact counts for filters
   const counts = useMemo(() => {
@@ -879,22 +884,41 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
               Ver Barcos ({counts.maritimo})
             </button>
 
-            {/* OpenSky status & sync button */}
+            {/* OpenSky / ADS-B live status & sync button */}
             <button
               type="button"
               onClick={() => setOpenSkyModalOpen(true)}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors ${openSkyBadgeColor}`}
             >
               <Radio className={`w-3.5 h-3.5 ${openSkySyncing ? 'animate-pulse' : ''}`} />
-              OpenSky: {openSkyReport?.ok ? `${openSkyReport.aircraftCount} vivo` : 'Simulación'}
+              {openSkyReport?.ok
+                ? `ADS-B Vivo: ${openSkyReport.aircraftCount} (${
+                    openSkyReport.provider === 'adsb.fi' ? 'adsb.fi' : 'OpenSky'
+                  })`
+                : 'OpenSky: Simulación'}
             </button>
+
+            {liveTracks.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowSimAircraftWhenLive((v) => !v)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition-colors ${
+                  showSimAircraftWhenLive
+                    ? 'bg-amber-500/20 border-amber-500/45 text-amber-200'
+                    : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                }`}
+                title="Mostrar u ocultar aeronaves simuladas cuando hay tráfico ADS-B real activo"
+              >
+                {showSimAircraftWhenLive ? 'Ocultar Sim. Aérea' : '+ Sim. Aérea'}
+              </button>
+            )}
 
             <button
               type="button"
               onClick={() => void handleSyncOpenSky()}
               disabled={openSkySyncing}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold disabled:opacity-50"
-              title="Actualizar señal ADS-B OpenSky"
+              title="Actualizar señal ADS-B en vivo"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${openSkySyncing ? 'animate-spin' : ''}`} />
             </button>

@@ -11,6 +11,9 @@ const OPENSKY_DIRECT_URL =
 export interface OpenSkyAircraftVector {
   icao24: string;
   callsign: string;
+  registration?: string;
+  aircraftType?: string;
+  modelDescription?: string;
   originCountry: string;
   lat: number;
   lng: number;
@@ -27,6 +30,7 @@ export interface OpenSkyAircraftVector {
 export interface OpenSkySyncReport {
   ok: boolean;
   channel: 'proxy' | 'direct_fallback' | 'simulado_only';
+  provider: 'opensky' | 'adsb.fi' | 'simulado';
   cached: boolean;
   stale: boolean;
   aircraftCount: number;
@@ -38,54 +42,101 @@ export interface OpenSkySyncReport {
   warning: string | null;
 }
 
-function classifyLiveAircraft(
-  callsign: string,
-  originCountry: string,
-  altitudeFt: number,
-  speedKts: number
-): {
+function classifyLiveAircraft(v: OpenSkyAircraftVector): {
   category: AeroMarCategory;
   modelName: string;
   modelKey: string;
   svgVariant: AeroMarSvgVariant;
 } {
-  const cs = callsign.toUpperCase();
-  if (/^(AMB|FANB|GNB|ARBV|FAV|MIL|PAT)/.test(cs)) {
+  const cs = v.callsign.toUpperCase();
+  const typeCode = (v.aircraftType || '').toUpperCase();
+  const desc = (v.modelDescription || '').trim();
+  const descUpper = desc.toUpperCase();
+
+  // Helicopter detection
+  if (
+    /^(B412|B407|B212|B206|AS50|AS55|EC35|EC45|S76|S92|AW13|UH1|MI17|R44|R66)/.test(typeCode) ||
+    /HELICOPTER|BELL 4|SIKORSKY|ROBINSON|EUROCOPTER/.test(descUpper)
+  ) {
+    return {
+      category: /^(AMB|FANB|GNB|ARBV|FAV|MIL|PAT)/.test(cs) ? 'militar_osc' : 'privado',
+      modelName: desc || 'Helicóptero ADS-B en Vivo',
+      modelKey: 'bell_412',
+      svgVariant: 'helicopter',
+    };
+  }
+
+  // Military / OSC patrol detection
+  if (/^(AMB|FANB|GNB|ARBV|FAV|MIL|PAT|RCH|CNV)/.test(cs)) {
     return {
       category: 'militar_osc',
-      modelName: speedKts < 150 ? 'Aeronave Patrulla / Ala Rotatoria' : 'Aeronave Oficial / Patrulla',
-      modelKey: speedKts < 150 ? 'bell_412' : 'king_air_350',
-      svgVariant: speedKts < 150 ? 'helicopter' : 'turboprop',
+      modelName:
+        desc || (v.speedKts < 160 ? 'Aeronave Patrulla / Ala Rotatoria' : 'Aeronave Oficial / Patrulla'),
+      modelKey: v.speedKts < 160 ? 'bell_412' : 'king_air_350',
+      svgVariant: v.speedKts < 160 ? 'helicopter' : 'turboprop',
     };
   }
-  if (/^(VCV|LRC|RUT|CMP|AVA|EST|AAL|UAL|DAL|KLM|IBE|TAP|WML|TUR)/.test(cs) || altitudeFt >= 22000) {
+
+  // Turboprop detection (ATR, King Air, Caravan, Dash-8, Twin Otter)
+  if (
+    /^(AT4|AT7|BE20|BE30|BE35|B350|C208|DH8|DHC|PC12|PA31|SF34|E120)/.test(typeCode) ||
+    /ATR|KING AIR|CARAVAN|TURBOPROP|DASH/.test(descUpper)
+  ) {
     return {
-      category: 'comercial',
-      modelName: cs.startsWith('VCV')
-        ? 'Embraer E190 / Comercial ADS-B'
-        : 'Aeronave Comercial ADS-B (Boeing / Airbus)',
-      modelKey: cs.startsWith('VCV') ? 'embraer_e190' : 'boeing_737',
-      svgVariant: 'airliner',
-    };
-  }
-  if (altitudeFt < 10000 && speedKts < 145) {
-    return {
-      category: 'privado',
-      modelName: `Aviación Ligera / Turbohélice (${originCountry})`,
+      category: /^(AT4|AT7|DH8|SF34|E120)/.test(typeCode) ? 'comercial' : 'privado',
+      modelName: desc || `Turbohélice ${typeCode || 'Regional'} (${v.originCountry})`,
       modelKey: 'king_air_350',
       svgVariant: 'turboprop',
     };
   }
+
+  // Business jet detection (Hawker, Citation, Learjet, Gulfstream, Challenger, Phenom)
+  if (
+    /^(H25|C5|C6|C7|LJ|GLF|CL3|CL6|E50|E55|FA|GLEX|F900|F2TH)/.test(typeCode) ||
+    /HAWKER|CITATION|LEARJET|GULFSTREAM|CHALLENGER|FALCON|PHENOM/.test(descUpper)
+  ) {
+    return {
+      category: 'privado',
+      modelName: desc || `Jet Ejecutivo ${typeCode || ''} (${v.originCountry})`,
+      modelKey: 'citation_jet',
+      svgVariant: 'business_jet',
+    };
+  }
+
+  // Commercial airliner detection (Boeing, Airbus, Embraer, MD-80)
+  if (
+    /^(B7|A3|A20|A21|E17|E19|E75|MD8|CRJ|BCS)/.test(typeCode) ||
+    /BOEING|AIRBUS|EMBRAER|MCDONNELL/.test(descUpper) ||
+    /^(VCV|LRC|RUT|CMP|AVA|RPB|JEC|EST|AAL|UAL|DAL|KLM|IBE|TAP|WML|TUR|NSE|VVC)/.test(cs) ||
+    v.altitudeFt >= 20000
+  ) {
+    const modelKey =
+      typeCode.startsWith('E19') || typeCode.startsWith('E17') || cs.startsWith('VCV')
+        ? 'embraer_e190'
+        : typeCode.startsWith('MD8')
+          ? 'md82'
+          : 'boeing_737';
+    return {
+      category: 'comercial',
+      modelName: desc || `Aeronave Comercial ADS-B ${typeCode ? `(${typeCode})` : ''}`.trim(),
+      modelKey,
+      svgVariant: 'airliner',
+    };
+  }
+
   return {
     category: 'privado',
-    modelName: `Jet Ejecutivo / Aviación General (${originCountry})`,
-    modelKey: 'citation_jet',
-    svgVariant: 'business_jet',
+    modelName: desc || `Aviación General (${v.originCountry})`,
+    modelKey: 'king_air_350',
+    svgVariant: 'turboprop',
   };
 }
 
-function mapVectorToTrack(v: OpenSkyAircraftVector): AeroMarTrack {
-  const meta = classifyLiveAircraft(v.callsign, v.originCountry, v.altitudeFt, v.speedKts);
+function mapVectorToTrack(
+  v: OpenSkyAircraftVector,
+  providerLabel: string
+): AeroMarTrack {
+  const meta = classifyLiveAircraft(v);
   const geofenceIds = detectGeofencesForPoint(v.lat, v.lng, 'aereo');
   return {
     id: `opensky_${v.icao24}`,
@@ -93,16 +144,16 @@ function mapVectorToTrack(v: OpenSkyAircraftVector): AeroMarTrack {
     category: meta.category,
     source: 'opensky_live',
     callsign: v.callsign || v.icao24.toUpperCase(),
-    registration: v.icao24.toUpperCase(),
+    registration: v.registration || v.icao24.toUpperCase(),
     identifier: v.icao24,
-    operator: `ADS-B OpenSky · ${v.originCountry}`,
+    operator: `ADS-B en Vivo (${providerLabel}) · ${v.originCountry}`,
     flag: v.originCountry,
     modelName: meta.modelName,
     modelKey: meta.modelKey,
     svgVariant: meta.svgVariant,
-    routeLabel: `Señal ADS-B en vivo · FIR Maiquetía / Caribe`,
+    routeLabel: `Tráfico ADS-B real · ${v.originCountry} (FIR Maiquetía / Caribe)`,
     origin: v.originCountry,
-    destination: 'Seguimiento ADS-B',
+    destination: 'Seguimiento ADS-B en vivo',
     lat: v.lat,
     lng: v.lng,
     headingDeg: v.headingDeg,
@@ -111,7 +162,9 @@ function mapVectorToTrack(v: OpenSkyAircraftVector): AeroMarTrack {
     verticalRateFpm: Math.round(v.verticalRateMs * 196.85),
     squawk: v.squawk || '—',
     onGround: v.onGround,
-    statusLabel: v.onGround ? 'En Tierra (ADS-B)' : `En Vuelo · FL${Math.round(v.altitudeFt / 100)}`,
+    statusLabel: v.onGround
+      ? 'En Tierra (ADS-B Vivo)'
+      : `En Vuelo Real · FL${Math.round(v.altitudeFt / 100)}`,
     trail: [{ lat: v.lat, lng: v.lng }],
     geofenceIds,
     lastUpdatedMs: Date.now(),
@@ -163,17 +216,15 @@ function parseRawOpenSkyStates(rawStates: unknown): OpenSkyAircraftVector[] {
 }
 
 /**
- * Fetches live aircraft from OpenSky Network:
- * 1) Attempts same-origin Vercel/Express proxy `/api/opensky` (15s cache, 8s upstream timeout, no CORS issues).
- * 2) If proxy fails, attempts direct fallback to OpenSky API with 8s AbortController timeout.
- * 3) Always returns an exact diagnostic reason (CORS, timeout, HTTP 429/5xx) so local simulation remains uninterrupted.
+ * Fetches live aircraft from the same-origin proxy `/api/opensky` (OpenSky + automatic adsb.fi fallback),
+ * falling back to direct OpenSky API if the proxy is unreachable.
  */
 export async function fetchOpenSky(): Promise<OpenSkySyncReport> {
   let proxyAttemptDetail = 'No ejecutado';
 
   // Attempt 1: Same-origin proxy (/api/opensky) with cache bypass
   const proxyCtrl = new AbortController();
-  const proxyTimer = window.setTimeout(() => proxyCtrl.abort(), 9000);
+  const proxyTimer = window.setTimeout(() => proxyCtrl.abort(), 10_000);
   try {
     const resp = await fetch(`/api/opensky?_t=${Date.now()}`, {
       method: 'GET',
@@ -187,19 +238,23 @@ export async function fetchOpenSky(): Promise<OpenSkySyncReport> {
 
     if (resp.ok && payload && payload.ok === true && Array.isArray(payload.aircraft)) {
       const vectors = payload.aircraft as OpenSkyAircraftVector[];
+      const provider: 'opensky' | 'adsb.fi' =
+        payload.provider === 'adsb.fi' ? 'adsb.fi' : 'opensky';
+      const providerLabel = provider === 'adsb.fi' ? 'adsb.fi' : 'OpenSky';
       return {
         ok: true,
         channel: 'proxy',
+        provider,
         cached: Boolean(payload.cached),
         stale: Boolean(payload.stale),
         aircraftCount: vectors.length,
-        tracks: vectors.map(mapVectorToTrack),
+        tracks: vectors.map((v) => mapVectorToTrack(v, providerLabel)),
         syncedAtIso:
           typeof payload.fetchedAt === 'string' ? payload.fetchedAt : new Date().toISOString(),
         lastErrorReason: null,
         proxyAttemptDetail: payload.cached
-          ? `OK via /api/opensky (caché ${Math.round(Number(payload.cacheAgeMs ?? 0) / 1000)}s)`
-          : 'OK via /api/opensky (en vivo)',
+          ? `OK vía /api/opensky (${providerLabel} · caché ${Math.round(Number(payload.cacheAgeMs ?? 0) / 1000)}s)`
+          : `OK vía /api/opensky (${providerLabel} en vivo · ${vectors.length} aeronaves)`,
         directFallbackDetail: null,
         warning: typeof payload.warning === 'string' ? payload.warning : null,
       };
@@ -214,11 +269,11 @@ export async function fetchOpenSky(): Promise<OpenSkySyncReport> {
     window.clearTimeout(proxyTimer);
     const isTimeout = err instanceof Error && err.name === 'AbortError';
     proxyAttemptDetail = isTimeout
-      ? 'Proxy /api/opensky falló: Timeout (>9s)'
+      ? 'Proxy /api/opensky falló: Timeout (>10s)'
       : `Proxy /api/opensky falló: Error de red (${err instanceof Error ? err.message : 'desconocido'})`;
   }
 
-  // Attempt 2: Direct browser fallback with 8s timeout
+  // Attempt 2: Direct browser fallback to OpenSky API with 8s timeout
   const directCtrl = new AbortController();
   const directTimer = window.setTimeout(() => directCtrl.abort(), 8000);
   try {
@@ -236,10 +291,11 @@ export async function fetchOpenSky(): Promise<OpenSkySyncReport> {
       return {
         ok: true,
         channel: 'direct_fallback',
+        provider: 'opensky',
         cached: false,
         stale: false,
         aircraftCount: vectors.length,
-        tracks: vectors.map(mapVectorToTrack),
+        tracks: vectors.map((v) => mapVectorToTrack(v, 'OpenSky')),
         syncedAtIso: new Date().toISOString(),
         lastErrorReason: null,
         proxyAttemptDetail,
@@ -258,6 +314,7 @@ export async function fetchOpenSky(): Promise<OpenSkySyncReport> {
     return {
       ok: false,
       channel: 'simulado_only',
+      provider: 'simulado',
       cached: false,
       stale: false,
       aircraftCount: 0,
@@ -278,6 +335,7 @@ export async function fetchOpenSky(): Promise<OpenSkySyncReport> {
     return {
       ok: false,
       channel: 'simulado_only',
+      provider: 'simulado',
       cached: false,
       stale: false,
       aircraftCount: 0,

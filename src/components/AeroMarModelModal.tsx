@@ -42,29 +42,40 @@ export const AeroMarModelPhotoCard: React.FC<AeroMarModelPhotoCardProps> = ({
   onOpenLightbox,
 }) => {
   const [photo, setPhoto] = useState<PhotoCacheEntry | null>(() =>
-    getCachedModelPhoto(track.modelKey)
+    getCachedModelPhoto(track.modelKey, track.svgVariant)
   );
+  const [renderError, setRenderError] = useState(false);
 
   useEffect(() => {
-    const cancel = loadModelPhotoCached(track.modelKey, (entry) => {
-      setPhoto(entry);
-    });
+    setRenderError(false);
+    const immediate = getCachedModelPhoto(track.modelKey, track.svgVariant);
+    if (immediate) {
+      setPhoto(immediate);
+    }
+    const cancel = loadModelPhotoCached(
+      track.modelKey,
+      (entry) => {
+        setPhoto(entry);
+      },
+      track.svgVariant
+    );
     return cancel;
-  }, [track.modelKey]);
+  }, [track.modelKey, track.svgVariant]);
 
   const accentColor = track.domain === 'maritimo' ? '#22d3ee' : '#f59e0b';
-  const showPhoto = photo?.status === 'loaded' && Boolean(photo.url);
+  const showPhoto = !renderError && photo?.status === 'loaded' && Boolean(photo.url);
 
   return (
     <div className="rounded-xl border border-slate-800/90 bg-[#071019] overflow-hidden">
-      <div className="relative h-40 w-full bg-[#050b11] group">
+      <div className="relative h-44 w-full bg-[#050b11] group">
         {showPhoto && photo ? (
           <img
             src={photo.url}
             alt={`${track.modelName} — ${track.callsign}`}
             referrerPolicy="no-referrer"
-            loading="lazy"
-            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            onError={() => setRenderError(true)}
+            className="w-full h-full object-cover cursor-pointer transition-transform duration-300 group-hover:scale-[1.03]"
+            onClick={() => onOpenLightbox(photo)}
           />
         ) : (
           <AeroMarTacticalSvg
@@ -79,19 +90,17 @@ export const AeroMarModelPhotoCard: React.FC<AeroMarModelPhotoCardProps> = ({
             <div className="text-[11px] font-bold text-slate-100 truncate">
               {track.modelName}
             </div>
-            <div className="text-[10px] text-slate-400 truncate">
+            <div className="text-[10px] text-slate-300 truncate">
               {showPhoto
-                ? photo?.credit || 'Referencia fotográfica en caché'
-                : photo?.status === 'loading'
-                  ? 'Cargando referencia del modelo...'
-                  : 'Respaldo vectorial táctico SVG activo'}
+                ? photo?.caption || 'Foto referencial del modelo'
+                : 'Respaldo vectorial táctico SVG activo'}
             </div>
           </div>
           <button
             type="button"
             onClick={() => onOpenLightbox(photo)}
             className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900/90 hover:bg-emerald-500/20 border border-slate-700/80 hover:border-emerald-500/50 text-[10px] font-semibold text-slate-200 hover:text-emerald-300 transition-colors"
-            title="Ampliar ficha visual del modelo"
+            title="Ampliar foto referencial del modelo"
           >
             <Maximize2 className="w-3 h-3" />
             Ampliar
@@ -105,7 +114,7 @@ export const AeroMarModelPhotoCard: React.FC<AeroMarModelPhotoCardProps> = ({
               : 'bg-sky-950/85 text-sky-300 border-sky-500/40'
           }`}
         >
-          {showPhoto ? 'Foto en Caché' : 'SVG Táctico'}
+          {showPhoto ? 'Foto Referencial' : 'SVG Táctico'}
         </span>
       </div>
     </div>
@@ -123,6 +132,12 @@ export const AeroMarLightboxModal: React.FC<AeroMarLightboxModalProps> = ({
   photo,
   onClose,
 }) => {
+  const [lightboxImgError, setLightboxImgError] = useState(false);
+
+  useEffect(() => {
+    setLightboxImgError(false);
+  }, [track?.id, photo?.url]);
+
   useEffect(() => {
     if (!track) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -134,8 +149,10 @@ export const AeroMarLightboxModal: React.FC<AeroMarLightboxModalProps> = ({
 
   if (!track) return null;
 
+  const resolvedPhoto = photo ?? getCachedModelPhoto(track.modelKey, track.svgVariant);
   const accentColor = track.domain === 'maritimo' ? '#22d3ee' : '#f59e0b';
-  const showPhoto = photo?.status === 'loaded' && Boolean(photo.url);
+  const showPhoto =
+    !lightboxImgError && resolvedPhoto?.status === 'loaded' && Boolean(resolvedPhoto.url);
   const activeGeofences = AEROMAR_GEOFENCES.filter((g) =>
     track.geofenceIds.includes(g.id)
   );
@@ -192,12 +209,13 @@ export const AeroMarLightboxModal: React.FC<AeroMarLightboxModalProps> = ({
         </div>
 
         <div className="relative h-72 sm:h-80 w-full bg-[#04090f] border-b border-slate-800">
-          {showPhoto && photo ? (
+          {showPhoto && resolvedPhoto ? (
             <img
-              src={photo.url}
+              src={resolvedPhoto.url}
               alt={`${track.modelName} (${track.callsign})`}
               referrerPolicy="no-referrer"
-              className="w-full h-full object-contain bg-[#04090f]"
+              onError={() => setLightboxImgError(true)}
+              className="w-full h-full object-cover bg-[#04090f]"
             />
           ) : (
             <AeroMarTacticalSvg
@@ -208,10 +226,10 @@ export const AeroMarLightboxModal: React.FC<AeroMarLightboxModalProps> = ({
           )}
           <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
             <span className="px-2.5 py-1 rounded-lg bg-slate-950/85 border border-slate-700/80 text-[11px] text-slate-200 font-medium">
-              {photo?.caption || track.modelName}
+              {resolvedPhoto?.caption || track.modelName}
             </span>
             <span className="px-2.5 py-1 rounded-lg bg-slate-950/85 border border-slate-700/80 text-[10px] text-slate-400">
-              {showPhoto ? photo?.credit : 'Silueta vectorial táctica (respaldo offline)'}
+              {showPhoto ? resolvedPhoto?.credit : 'Silueta vectorial táctica (respaldo offline)'}
             </span>
           </div>
         </div>

@@ -414,9 +414,9 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
 
     try {
       map = L.map(container, {
-        center: [11.18, -70.15],
-        zoom: 7,
-        minZoom: 5,
+        center: [11.35, -70.65],
+        zoom: 6,
+        minZoom: 4,
         maxZoom: 16,
         zoomControl: false,
         preferCanvas: true,
@@ -464,9 +464,11 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
       baseLayers.oscuro.addTo(map);
       baseLayersRef.current = baseLayers;
 
-      // Dedicated shipsPane with zIndex 650 so ships stay crisp above trails/geofences
+      // Dedicated shipsPane (zIndex 650) and aircraftPane (zIndex 680) so aircraft always remain crisp above ships/geofences
       const shipsPane = map.createPane('shipsPane');
       shipsPane.style.zIndex = '650';
+      const aircraftPane = map.createPane('aircraftPane');
+      aircraftPane.style.zIndex = '680';
 
       // Explicit tactical layers
       const geofenceLayer = L.layerGroup().addTo(map);
@@ -661,8 +663,8 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
           }
           const marker = L.marker([track.lat, track.lng], {
             icon: createTrackDivIcon(track, isSelected),
-            pane: isShip ? 'shipsPane' : 'markerPane',
-            zIndexOffset: isSelected ? 1000 : isShip ? 200 : 100,
+            pane: isShip ? 'shipsPane' : 'aircraftPane',
+            zIndexOffset: isSelected ? 1000 : isShip ? 200 : 400,
           });
 
           marker.on('click', () => {
@@ -718,6 +720,33 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
     showShipsLayer,
     showTrailsLayer,
   ]);
+
+  // "Ver Aviones" quick button: focus aviation filter + fit map bounds to all currently detected aircraft
+  const handleFocusAircraft = useCallback(() => {
+    try {
+      setActiveFilter('aereo');
+      setShowAircraftLayer(true);
+      const aircraftList = allTracks.filter((t) => t.domain === 'aereo');
+      if (aircraftList.length > 0) {
+        setSelectedTrackId(aircraftList[0].id);
+      }
+      const map = mapRef.current;
+      if (map) {
+        if (aircraftList.length > 0) {
+          const pts: Array<[number, number]> = aircraftList.map((a) => [a.lat, a.lng]);
+          // Include Falcón center as reference anchor when fitting bounds if aircraft are within regional corridor
+          pts.push([11.41, -69.68]);
+          map.fitBounds(pts, { padding: [36, 36], maxZoom: 8, animate: true });
+        } else {
+          map.setView([11.35, -70.65], 6, { animate: true });
+        }
+      }
+    } catch (err) {
+      setRadarError(
+        `No se pudo enfocar el tráfico aéreo: ${err instanceof Error ? err.message : 'error'}`
+      );
+    }
+  }, [allTracks]);
 
   // "Ver Barcos" quick button: focus maritime filter + fit bounds over Paraguaná, Aruba, Curaçao & Gulf
   const handleFocusShips = useCallback(() => {
@@ -962,6 +991,16 @@ export const AeroMarMonitorView: React.FC<AeroMarMonitorViewProps> = ({
                   </button>
                 ))}
             </div>
+
+            {/* Ver Aviones quick button */}
+            <button
+              type="button"
+              onClick={handleFocusAircraft}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/45 text-amber-200 text-xs font-semibold transition-colors"
+            >
+              <Plane className="w-3.5 h-3.5" />
+              Ver Aviones ({counts.aereo})
+            </button>
 
             {/* Ver Barcos quick button */}
             <button

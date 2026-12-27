@@ -6,7 +6,9 @@ import {
 } from '../data/aeromarData';
 
 const OPENSKY_DIRECT_URL =
-  'https://opensky-network.org/api/states/all?lamin=7.5&lomin=-73.8&lamax=14.2&lomax=-65.2';
+  'https://opensky-network.org/api/states/all?lamin=5.5&lomin=-76.0&lamax=18.0&lomax=-60.5';
+
+let lastDirectCache: { fetchedAtMs: number; ok: boolean; vectors: OpenSkyAircraftVector[]; detail: string } | null = null;
 
 export interface OpenSkyAircraftVector {
   icao24: string;
@@ -257,6 +259,13 @@ async function queryOpenSkyFromBrowser(timeoutMs: number): Promise<{
   vectors: OpenSkyAircraftVector[];
   detail: string;
 }> {
+  if (lastDirectCache && Date.now() - lastDirectCache.fetchedAtMs < 20_000) {
+    return {
+      ok: lastDirectCache.ok,
+      vectors: lastDirectCache.vectors,
+      detail: lastDirectCache.detail,
+    };
+  }
   const ctrl = new AbortController();
   const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -268,7 +277,7 @@ async function queryOpenSkyFromBrowser(timeoutMs: number): Promise<{
     });
     window.clearTimeout(timer);
     if (!resp.ok) {
-      return {
+      const res = {
         ok: false,
         vectors: [],
         detail:
@@ -276,32 +285,63 @@ async function queryOpenSkyFromBrowser(timeoutMs: number): Promise<{
             ? 'OpenSky directo HTTP 429 (límite de tasa)'
             : `OpenSky directo HTTP ${resp.status}`,
       };
+      lastDirectCache = { fetchedAtMs: Date.now(), ...res };
+      return res;
     }
     const rawJson = (await resp.json()) as { states?: unknown };
     const vectors = parseRawOpenSkyStates(rawJson?.states);
-    return {
+    const res = {
       ok: true,
       vectors,
       detail: `OpenSky directo desde navegador OK (${vectors.length} aeronaves)`,
     };
+    lastDirectCache = { fetchedAtMs: Date.now(), ...res };
+    return res;
   } catch (err) {
     window.clearTimeout(timer);
     const isTimeout = err instanceof Error && err.name === 'AbortError';
-    return {
+    const res = {
       ok: false,
       vectors: [],
       detail: isTimeout
         ? `OpenSky directo timeout (>${Math.round(timeoutMs / 1000)}s)`
         : 'OpenSky directo bloqueado por CORS/red del navegador',
     };
+    lastDirectCache = { fetchedAtMs: Date.now(), ...res };
+    return res;
   }
 }
 
 /**
  * Fetches live ADS-B aircraft from `/api/opensky` (OpenSky + adsb.fi + adsb.lol aggregated)
- * AND automatically supplements with direct browser OpenSky if cloud IP OpenSky timed out.
+ * AND runs direct browser OpenSky in parallel so residential/mobile IPs capture Aruba/Curacao/Venezuela
+ * receivers even when cloud datacenter IPs time out.
  */
 export async function fetchOpenSky(): Promise<OpenSkySyncReport> {
+  const proxyFetchPromise = (async () => {
+    const proxyCtrl = new AbortController();
+    const proxyTimer = window.setTimeout(() => proxyCtrl.abort(), 9_500);
+    try {
+      const resp = await fetch(`/api/opensky?_t=${Date.now()}`, {
+        method: 'GET',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+        signal: proxyCtrl.signal,
+      });
+      window.clearTimeout(proxyTimer);
+      const payload = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+      return { resp, payload, err: null as Error | null };
+    } catch (err) {
+      window.clearTimeout(proxyTimer);
+      return { resp: null, payload: null, err: err instanceof Error ? err : new Error('error de red') };
+    }
+  })();
+
+  const [proxyResult, directRes] = await Promise.all([
+    proxyFetchPromise,
+    queryOpenSkyFromBrowser(7_000),
+  ]);
+
   let proxyAttemptDetail = 'No ejecutado';
   let proxyVectors: OpenSkyAircraftVector[] = [];
   let proxyOk = false;
@@ -313,23 +353,16 @@ export async function fetchOpenSky(): Promise<OpenSkySyncReport> {
   let proxySyncedAt: string | null = null;
   let proxyWarning: string | null = null;
 
-  // Attempt 1: Same-origin multi-source proxy (/api/opensky)
-  const proxyCtrl = new AbortController();
-  const proxyTimer = window.setTimeout(() => proxyCtrl.abort(), 9_000);
-  try {
-    const resp = await fetch(`/api/opensky?_t=${Date.now()}`, {
-      method: 'GET',
-      cache: 'no-store',
-      headers: { Accept: 'application/json' },
-      signal: proxyCtrl.signal,
-    });
-    window.clearTimeout(proxyTimer);
-
-    const payload = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+  if (proxyResult.err) {
+    const isTimeout = proxyResult.err.name === 'AbortError';
+    proxyAttemptDetail = isTimeout
+      ? 'Proxy /api/opensky falló: Timeout (>9.5s)'
+      : `Proxy /api/opensky falló: Error de red (${proxyResult.err.message})`;
+  } else if (proxyResult.resp) {
+    const { resp, payload } = proxyResult;
     if (payload?.providerBreakdown && typeof payload.providerBreakdown === 'object') {
       proxyBreakdown = payload.providerBreakdown as Record<string, ProviderBreakdownItem>;
     }
-
     if (resp.ok && payload && payload.ok === true && Array.isArray(payload.aircraft)) {
       proxyOk = true;
       proxyVectors = payload.aircraft as OpenSkyAircraftVector[];
@@ -359,40 +392,31 @@ export async function fetchOpenSky(): Promise<OpenSkySyncReport> {
           : `HTTP ${resp.status} desde /api/opensky`;
       proxyAttemptDetail = `Proxy /api/opensky falló: HTTP ${resp.status} — ${msg}`;
     }
-  } catch (err) {
-    window.clearTimeout(proxyTimer);
-    const isTimeout = err instanceof Error && err.name === 'AbortError';
-    proxyAttemptDetail = isTimeout
-      ? 'Proxy /api/opensky falló: Timeout (>9s)'
-      : `Proxy /api/opensky falló: Error de red (${err instanceof Error ? err.message : 'desconocido'})`;
   }
 
-  // Attempt 2: If OpenSky failed on cloud datacenter IP (or proxy failed completely),
-  // try OpenSky directly from the user's browser IP and merge any extra aircraft (e.g. Aruba/Curacao/Coro)
-  const serverOpenSkyOk = Boolean(proxyBreakdown?.opensky?.ok);
-  let directDetail: string | null = null;
-  let directVectors: OpenSkyAircraftVector[] = [];
-  let directOk = false;
+  const directOk = directRes.ok;
+  const directVectors = directRes.vectors;
+  const directDetail = directRes.detail;
 
-  if (!serverOpenSkyOk) {
-    const directRes = await queryOpenSkyFromBrowser(proxyOk ? 4_500 : 7_500);
-    directOk = directRes.ok;
-    directVectors = directRes.vectors;
-    directDetail = directRes.detail;
-    if (directOk) {
-      proxyBreakdown = {
-        ...proxyBreakdown,
-        'opensky (navegador)': {
-          ok: true,
-          count: directVectors.length,
-          detail: `${directVectors.length} aeronaves desde IP local`,
-        },
-      };
-    }
+  if (directOk) {
+    proxyBreakdown = {
+      ...proxyBreakdown,
+      'opensky (navegador)': {
+        ok: true,
+        count: directVectors.length,
+        detail: `${directVectors.length} aeronaves desde IP local`,
+      },
+    };
   }
 
   if (proxyOk || directOk) {
     const mergedVectors = mergeVectorLists(proxyVectors, directVectors);
+    mergedVectors.sort((a, b) => {
+      const da = Math.hypot(a.lat - 11.4, a.lng + 69.7);
+      const db = Math.hypot(b.lat - 11.4, b.lng + 69.7);
+      return da - db;
+    });
+
     const activeProviders = [...proxyActiveProviders];
     if (directOk && !activeProviders.includes('OpenSky')) {
       activeProviders.unshift('OpenSky');

@@ -1,22 +1,22 @@
 /**
  * Vercel Serverless Function & shared Express handler: /api/opensky
- * Multi-source live ADS-B aggregator over Falcón, Aruba, Curaçao, Maracaibo, FIR Maiquetía & Caribbean.
+ * Multi-source live ADS-B aggregator over Venezuela, Falcón, Aruba, Curaçao, FIR Maiquetía & Southern Caribbean.
  *
  * Strategy:
  * 1) Checks 15-second in-memory cache first.
  * 2) Queries OpenSky Network (optional OPENSKY_USERNAME/OPENSKY_PASSWORD; public if omitted),
- *    opendata.adsb.fi (single rate-limit-safe radius over Falcón/Maracaibo/Aruba), and
- *    api.adsb.lol (2 overlapping radii covering West/Aruba/Maracaibo + East/Curaçao/Coro/Caracas)
- *    in parallel with bounded timeouts (AbortController).
- * 3) Merges & deduplicates all live aircraft by ICAO24, retaining the richest metadata
- *    (registration, ICAO aircraft type, model description, freshest position).
+ *    api.adsb.lol (West/Maracaibo/Falcón + East/Curaçao/Caracas + North Caribbean), and
+ *    opendata.adsb.fi (2 rate-limit-safe sectors spaced by 1.15s: West Zulia/Falcón/Colombia + North/East Caribe/ABC)
+ *    with bounded AbortController timeouts.
+ * 3) Merges & deduplicates all live aircraft by ICAO24, retaining the richest metadata.
  */
 
 const OPENSKY_URL =
-  'https://opensky-network.org/api/states/all?lamin=7.5&lomin=-73.8&lamax=14.2&lomax=-65.2';
-const ADSB_FI_URL = 'https://opendata.adsb.fi/api/v2/lat/11.0/lon/-70.2/dist/250';
-const ADSB_LOL_WEST_URL = 'https://api.adsb.lol/v2/lat/11.2/lon/-70.8/dist/250';
-const ADSB_LOL_EAST_URL = 'https://api.adsb.lol/v2/lat/11.0/lon/-68.2/dist/250';
+  'https://opensky-network.org/api/states/all?lamin=5.5&lomin=-76.0&lamax=18.0&lomax=-60.5';
+const ADSB_FI_WEST_URL = 'https://opendata.adsb.fi/api/v2/lat/10.5/lon/-71.8/dist/250';
+const ADSB_FI_CARIB_URL = 'https://opendata.adsb.fi/api/v2/lat/13.2/lon/-68.5/dist/250';
+const ADSB_LOL_WEST_URL = 'https://api.adsb.lol/v2/lat/11.0/lon/-71.0/dist/250';
+const ADSB_LOL_EAST_URL = 'https://api.adsb.lol/v2/lat/11.2/lon/-67.5/dist/250';
 
 const CACHE_TTL_MS = 15_000;
 const STALE_FALLBACK_MAX_MS = 180_000;
@@ -30,6 +30,10 @@ let memoryCache = {
   fetchedAtMs: 0,
 };
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function sanitizeOpenSkyVector(raw) {
   if (!Array.isArray(raw) || raw.length < 11) return null;
   const icao24 = typeof raw[0] === 'string' ? raw[0].trim().toLowerCase().slice(0, 12) : '';
@@ -38,7 +42,7 @@ function sanitizeOpenSkyVector(raw) {
   const lng = typeof raw[5] === 'number' && Number.isFinite(raw[5]) ? raw[5] : null;
   const lat = typeof raw[6] === 'number' && Number.isFinite(raw[6]) ? raw[6] : null;
   if (!icao24 || lat === null || lng === null) return null;
-  if (lat < 6.0 || lat > 15.5 || lng < -76.0 || lng > -63.0) return null;
+  if (lat < 5.0 || lat > 18.8 || lng < -76.5 || lng > -60.0) return null;
 
   const baroAltitudeM =
     typeof raw[7] === 'number' && Number.isFinite(raw[7]) ? Math.round(raw[7]) : null;
@@ -113,7 +117,7 @@ function sanitizeTar1090Aircraft(raw, feedSource) {
   const lat = typeof raw.lat === 'number' && Number.isFinite(raw.lat) ? raw.lat : null;
   const lng = typeof raw.lon === 'number' && Number.isFinite(raw.lon) ? raw.lon : null;
   if (!icao24 || lat === null || lng === null) return null;
-  if (lat < 6.0 || lat > 15.5 || lng < -76.0 || lng > -63.0) return null;
+  if (lat < 5.0 || lat > 18.8 || lng < -76.5 || lng > -60.0) return null;
 
   const registration = typeof raw.r === 'string' ? raw.r.trim().slice(0, 16) : '';
   const callsign =
@@ -228,7 +232,7 @@ async function queryOpenSkyNetwork() {
     const rawJson = await upstream.json();
     const rawStates = Array.isArray(rawJson?.states) ? rawJson.states : [];
     const aircraft = [];
-    for (let i = 0; i < rawStates.length && aircraft.length < 220; i++) {
+    for (let i = 0; i < rawStates.length && aircraft.length < 240; i++) {
       const parsed = sanitizeOpenSkyVector(rawStates[i]);
       if (parsed) aircraft.push(parsed);
     }
@@ -290,7 +294,7 @@ async function queryTar1090Feed(url, providerName) {
         ? rawJson.ac
         : [];
     const aircraft = [];
-    for (let i = 0; i < rawList.length && aircraft.length < 220; i++) {
+    for (let i = 0; i < rawList.length && aircraft.length < 240; i++) {
       const parsed = sanitizeTar1090Aircraft(rawList[i], providerName);
       if (parsed) aircraft.push(parsed);
     }
@@ -319,6 +323,21 @@ async function queryTar1090Feed(url, providerName) {
   }
 }
 
+// Query 2 staggered sectors on adsb.fi (respecting its 1 req/sec rate limit) to cover Zulia/Colombia/Falcón + Caribbean/ABC
+async function queryAdsbFiMultiSector() {
+  const west = await queryTar1090Feed(ADSB_FI_WEST_URL, 'adsb.fi');
+  await sleep(1_150);
+  const carib = await queryTar1090Feed(ADSB_FI_CARIB_URL, 'adsb.fi');
+  const merged = mergeAircraftVectors([west.aircraft, carib.aircraft]);
+  return {
+    ok: west.ok || carib.ok,
+    provider: 'adsb.fi',
+    openskyTime: west.openskyTime || carib.openskyTime,
+    reason: !west.ok && !carib.ok ? west.reason || carib.reason : undefined,
+    aircraft: merged,
+  };
+}
+
 function mergeAircraftVectors(lists) {
   const byHex = new Map();
   for (const list of lists) {
@@ -328,7 +347,6 @@ function mergeAircraftVectors(lists) {
         byHex.set(item.icao24, item);
         continue;
       }
-      // Prefer richer aircraft metadata (registration, aircraftType, modelDescription)
       const merged = {
         ...existing,
         callsign:
@@ -356,7 +374,7 @@ function mergeAircraftVectors(lists) {
       byHex.set(item.icao24, merged);
     }
   }
-  return Array.from(byHex.values()).slice(0, 260);
+  return Array.from(byHex.values()).slice(0, 280);
 }
 
 export async function fetchOpenSkyProxyData() {
@@ -374,10 +392,10 @@ export async function fetchOpenSkyProxyData() {
     };
   }
 
-  // Query all free open ADS-B feeds in parallel (bounded timeouts, zero rate-limit bursts per provider)
+  // Query all free open ADS-B feeds in parallel (adsb.fi runs 2 rate-limit-safe sectors while OpenSky & adsb.lol run alongside)
   const [openSkyRes, adsbFiRes, adsbLolWestRes, adsbLolEastRes] = await Promise.all([
     queryOpenSkyNetwork(),
-    queryTar1090Feed(ADSB_FI_URL, 'adsb.fi'),
+    queryAdsbFiMultiSector(),
     queryTar1090Feed(ADSB_LOL_WEST_URL, 'adsb.lol'),
     queryTar1090Feed(ADSB_LOL_EAST_URL, 'adsb.lol'),
   ]);
@@ -408,12 +426,18 @@ export async function fetchOpenSkyProxyData() {
   const anyOk = openSkyRes.ok || adsbFiRes.ok || adsbLolOk;
 
   if (anyOk) {
-    // Merge prioritizing tar1090 metadata (registration/model) combined with OpenSky coverage
     const mergedAircraft = mergeAircraftVectors([
       adsbFiRes.aircraft,
       adsbLolMerged,
       openSkyRes.aircraft,
     ]);
+
+    // Sort closest to Falcón (11.4, -69.7) first so nearest regional flights appear at top of track list
+    mergedAircraft.sort((a, b) => {
+      const da = Math.hypot(a.lat - 11.4, a.lng + 69.7);
+      const db = Math.hypot(b.lat - 11.4, b.lng + 69.7);
+      return da - db;
+    });
 
     const activeProviders = [];
     if (openSkyRes.ok) activeProviders.push('OpenSky');
@@ -447,7 +471,7 @@ export async function fetchOpenSkyProxyData() {
         adsbLolWestRes.openskyTime ||
         Math.floor(now / 1000),
       fetchedAt: new Date(now).toISOString(),
-      bbox: { lamin: 7.5, lomin: -73.8, lamax: 14.2, lomax: -65.2 },
+      bbox: { lamin: 5.5, lomin: -76.0, lamax: 18.0, lomax: -60.5 },
       count: mergedAircraft.length,
       aircraft: mergedAircraft,
       warning,
